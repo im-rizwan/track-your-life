@@ -7,16 +7,27 @@ info:
 
 
     **Auth lifetimes:** access token 15 minutes; refresh token 7 days (rotated
-    on every refresh; there is no "remember me" option). Email OTP codes
-    (verification, password reset, account deletion) are valid for 2 minutes;
-    there is no server-side resend cooldown, but each IP may request at most 3
-    emails per 15 minutes.
+    on every refresh; there is no "remember me" option). Email codes
+    (verification, password reset, account deletion, email change) are valid for
+    10 minutes; there is no server-side resend cooldown.
 
 
-    **Rate limits (per IP, per 15 minutes):** 500 requests overall; 5 failed
-    logins; 5 registrations; 10 OTP verification attempts; 3 email-sending
-    requests. Exceeding a limit returns HTTP 429 with `error.code =
-    RATE_LIMITED` and a `RateLimit-Reset` header.
+    **Rate limits (per 15 minutes).** Strict limits are counted per email
+    address (before sign-in) or per account (after sign-in), so people sharing a
+    network do not block each other: 10 code attempts per email, 5 code emails
+    per email address, 5 wrong current-password attempts per account (change
+    password / delete account). Looser per-network ceilings apply on top (100
+    failed sign-ins, 30 sign-ups, 500 requests overall). Exceeding a limit
+    returns HTTP 429 with `error.code = RATE_LIMITED` and a `RateLimit-Reset`
+    header.
+
+
+    **Wrong passwords at sign-in:** after 5 wrong passwords on an account within
+    15 minutes, sign-in is refused with `PASSWORD_RESET_REQUIRED` (even for the
+    correct password) and a reset code is emailed automatically (at most once
+    per 10 minutes). The user verifies the code (`POST /auth/verify-reset-otp`)
+    and sets a new password (`POST /auth/reset-password`), which signs them in
+    and clears the counter. Unknown emails behave identically.
 
 
     **Passwords:** 8-72 bytes (non-Latin characters take 2-4 bytes each), with
@@ -359,8 +370,8 @@ paths:
       description: >-
         Send a new verification OTP to the user's email address. Always responds
         200 with the same message, whether or not the email exists or is already
-        verified, so account existence is not revealed. Codes expire after 2
-        minutes; at most 3 emails per 15 minutes per IP.
+        verified, so account existence is not revealed. Codes expire after 10
+        minutes; at most 5 code emails per email address per 15 minutes.
       requestBody:
         required: true
         content:
@@ -439,8 +450,9 @@ paths:
         '401':
           description: >-
             Login refused. `error.code` is one of `INVALID_CREDENTIALS` (unknown
-            email or wrong password), `ACCOUNT_LOCKED` (5 failed attempts in 15
-            minutes; retry after 15 minutes), `EMAIL_NOT_VERIFIED` (route the
+            email or wrong password), `PASSWORD_RESET_REQUIRED` (5 wrong
+            passwords in 15 minutes: a code was emailed; send the user to the
+            verify code / new password screens), `EMAIL_NOT_VERIFIED` (route the
             user to the verify-email screen) or `ACCOUNT_DEACTIVATED`.
             `EMAIL_NOT_VERIFIED` and `ACCOUNT_DEACTIVATED` are only returned
             when the password is correct.
@@ -450,7 +462,7 @@ paths:
                 $ref: '#/components/schemas/Error'
         '429':
           description: >-
-            Too many failed login attempts from this IP (5 per 15 minutes;
+            Too many failed sign-ins from this network (100 per 15 minutes;
             successful logins are not counted). `error.code` is `RATE_LIMITED`;
             the `RateLimit-Reset` header gives seconds until the window resets.
           content:
@@ -750,8 +762,8 @@ paths:
       description: >-
         Changes the password. Every session is signed out (all refresh tokens
         deleted, all access tokens invalidated immediately) and a fresh session
-        for the current device is returned. Failed attempts are limited to 5 per
-        15 minutes per IP.
+        for the current device is returned. Wrong current-password attempts are
+        limited to 5 per 15 minutes per account.
       security:
         - BearerAuth: []
       requestBody:

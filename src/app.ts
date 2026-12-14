@@ -1,7 +1,8 @@
-import express, { Application, RequestHandler } from 'express';
+import express, { Application } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
+import { perIpLimiter, perEmailLimiter, rateLimitHandler } from './core/middleware/rate-limiters';
 import swaggerUi from 'swagger-ui-express';
 import { config } from './core/config/env.config';
 import { errorHandler, notFoundHandler } from './core/middleware/error-handler';
@@ -60,18 +61,6 @@ export const createApp = (): Application => {
     })
   );
 
-  // Rate-limit rejections use the same JSON error envelope as every other
-  // error response so clients can parse them uniformly. `RateLimit-Reset`
-  // (seconds until the window resets) is set by `standardHeaders: true`.
-  const rateLimitHandler =
-    (message: string): RequestHandler =>
-    (_req, res) => {
-      res.status(429).json({
-        success: false,
-        error: { code: 'RATE_LIMITED', message },
-      });
-    };
-
   // Rate limiting
   const limiter = rateLimit({
     windowMs: config.rateLimit.windowMs,
@@ -85,70 +74,65 @@ export const createApp = (): Application => {
   });
   app.use('/api/', limiter);
 
-  // Stricter rate limiting for auth endpoints.
-  // Login only counts failed attempts, so legitimate users (including many
-  // behind one shared IP) aren't locked out by successful logins. Register
-  // counts every request to limit account/email spam.
-  const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: config.env === 'test' ? 10000 : 5, // relaxed in test env
-    handler: rateLimitHandler('Too many authentication attempts, please try again later.'),
-    skipSuccessfulRequests: true,
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-  const registerLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: config.env === 'test' ? 10000 : 5,
-    handler: rateLimitHandler('Too many authentication attempts, please try again later.'),
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-  app.use('/api/v1/auth/login', loginLimiter);
-  app.use('/api/v1/auth/register', registerLimiter);
-
-  // Changing the password requires the current one: count only failed attempts
-  // so a stolen session can't be used to brute-force it.
-  const changePasswordLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: config.env === 'test' ? 10000 : 5,
-    handler: rateLimitHandler('Too many attempts, please try again later.'),
-    skipSuccessfulRequests: true,
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-  app.use('/api/v1/auth/password', changePasswordLimiter);
-
-  // OTP brute-force protection (10 attempts per 15 minutes)
-  const otpLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: config.env === 'test' ? 10000 : 10,
-    handler: rateLimitHandler('Too many OTP verification attempts, please try again later.'),
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-  app.use('/api/v1/auth/verify-email', otpLimiter);
-  app.use('/api/v1/auth/verify-reset-otp', otpLimiter);
-  app.use('/api/v1/auth/reset-password', otpLimiter);
-  app.use('/api/v1/auth/delete-account/confirm', otpLimiter);
-  app.use('/api/v1/users/email/confirm', otpLimiter);
-
-  // Email sending rate limit (3 per 15 minutes per IP)
-  const emailLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: config.env === 'test' ? 10000 : 3,
-    handler: rateLimitHandler('Too many email requests, please try again later.'),
-    standardHeaders: true,
-    legacyHeaders: false,
-  });
-  app.use('/api/v1/auth/resend-verification', emailLimiter);
-  app.use('/api/v1/auth/forgot-password', emailLimiter);
-  app.use('/api/v1/auth/resend-reset-otp', emailLimiter);
-  app.use('/api/v1/users/email/request', emailLimiter);
-
-  // Body parsing with configurable size limits
+  // Body parsing with configurable size limits (before the per-email limiters,
+  // which read `email` from the body)
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: true, limit: config.bodyLimit }));
+
+  // Sensitive endpoints. Strict limits are counted per email (here) or per
+  // signed-in user (on the routes themselves); per-IP limits are only a loose
+  // backstop so people sharing a network don't block each other. Per-IP runs
+  // first so the more specific per-email RateLimit headers win.
+  //
+  // Wrong passwords at sign-in are not limited here: after 5 wrong passwords an
+  // account requires email verification (see AuthService.login).
+  app.use(
+    '/api/v1/auth/login',
+    perIpLimiter({
+      max: 100,
+      failedOnly: true,
+      message: 'Too many sign-in attempts from this network, please try again later.',
+    })
+  );
+  app.use(
+    '/api/v1/auth/register',
+    perIpLimiter({
+      max: 30,
+      message: 'Too many sign-up attempts from this network, please try again later.',
+    })
+  );
+
+  // Code verification attempts: 10 per email per 15 minutes
+  for (const path of [
+    '/api/v1/auth/verify-email',
+    '/api/v1/auth/verify-reset-otp',
+    '/api/v1/auth/reset-password',
+  ]) {
+    app.use(
+      path,
+      perIpLimiter({ max: 200, message: 'Too many attempts, please try again later.' }),
+      perEmailLimiter({
+        max: 10,
+        message: 'Too many incorrect codes for this email, please try again later.',
+      })
+    );
+  }
+
+  // Emails sent: 5 per email address per 15 minutes
+  for (const path of [
+    '/api/v1/auth/resend-verification',
+    '/api/v1/auth/forgot-password',
+    '/api/v1/auth/resend-reset-otp',
+  ]) {
+    app.use(
+      path,
+      perIpLimiter({ max: 60, message: 'Too many email requests, please try again later.' }),
+      perEmailLimiter({
+        max: 5,
+        message: 'Too many codes requested for this email, please try again later.',
+      })
+    );
+  }
 
   // Request logging (skip health checks)
   app.use((req, _res, next) => {

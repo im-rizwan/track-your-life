@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { config } from '../../core/config/env.config';
+import { OTP_TTL_MS } from '../../core/config/otp.config';
 import {
   UnauthorizedError,
   ForbiddenError,
@@ -23,6 +24,61 @@ import { LoginDto } from './dto/login.dto';
 import { User, OtpPurpose } from '@prisma/client';
 import { AuthRepository } from './auth.repository';
 import { emailService, EmailPurpose } from '../../core/services/email.service';
+import { logger } from '../../core/utils/logger';
+
+// Wrong passwords allowed per account in a 15-minute window. The next attempt
+// requires verifying the email and choosing a new password instead.
+const MAX_FAILED_LOGINS = 5;
+const FAILED_LOGIN_WINDOW_MINUTES = 15;
+// Minimum gap between automatic "verify it's you" emails for one account
+const RESET_EMAIL_MIN_GAP_MINUTES = 10;
+
+/**
+ * Failed sign-ins for emails that have no account. Tracked in memory so an
+ * unknown email behaves exactly like a real one (same "verification required"
+ * response after 5 wrong passwords) and the response never reveals whether an
+ * account exists. Bounded in size; entries expire with the window.
+ */
+class UnknownEmailAttempts {
+  private attempts = new Map<string, number[]>();
+  private static readonly MAX_ENTRIES = 10000;
+
+  private recent(email: string): number[] {
+    const since = Date.now() - FAILED_LOGIN_WINDOW_MINUTES * 60 * 1000;
+    const times = (this.attempts.get(email) ?? []).filter((t) => t >= since);
+    if (times.length === 0) {
+      this.attempts.delete(email);
+    } else {
+      this.attempts.set(email, times);
+    }
+    return times;
+  }
+
+  isBlocked(email: string): boolean {
+    return this.recent(email).length >= MAX_FAILED_LOGINS;
+  }
+
+  /** Records a failed attempt; returns the number of recent failures. */
+  record(email: string): number {
+    if (this.attempts.size >= UnknownEmailAttempts.MAX_ENTRIES && !this.attempts.has(email)) {
+      // Drop the oldest entry rather than growing without bound
+      const oldest = this.attempts.keys().next().value;
+      if (oldest !== undefined) this.attempts.delete(oldest);
+    }
+    const times = this.recent(email);
+    times.push(Date.now());
+    this.attempts.set(email, times);
+    return times.length;
+  }
+}
+
+const unknownEmailAttempts = new UnknownEmailAttempts();
+
+const verificationRequired = (): UnauthorizedError =>
+  new UnauthorizedError(
+    "Too many incorrect passwords. We've emailed a code so you can verify it's you and choose a new password.",
+    'PASSWORD_RESET_REQUIRED'
+  );
 
 export class AuthService {
   private repository: AuthRepository;
@@ -178,7 +234,7 @@ export class AuthService {
     // Generate OTP before transaction
     const otp = this.generateOtp();
     const hashedOtp = await this.hashOtp(otp);
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
     // Use transaction for DB atomicity, send email after commit
     const result = await this.repository.transaction(async (tx) => {
@@ -276,7 +332,7 @@ export class AuthService {
     // Generate new OTP
     const otp = this.generateOtp();
     const hashedOtp = await this.hashOtp(otp);
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
     // Use transaction for DB atomicity, send email after commit
     await this.repository.transaction(async (tx) => {
@@ -327,7 +383,7 @@ export class AuthService {
     // Generate OTP
     const otp = this.generateOtp();
     const hashedOtp = await this.hashOtp(otp);
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
     // Use transaction for DB atomicity, send email after commit
     await this.repository.transaction(async (tx) => {
@@ -378,7 +434,7 @@ export class AuthService {
     // Generate new OTP
     const otp = this.generateOtp();
     const hashedOtp = await this.hashOtp(otp);
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
     // Use transaction for DB atomicity, send email after commit
     await this.repository.transaction(async (tx) => {
@@ -562,6 +618,7 @@ export class AuthService {
       password: hashedPassword,
       isEmailVerified: true,
     });
+    await this.repository.clearFailedLogins(user.id);
 
     const tokens = await this.startSession(updatedUser, meta);
 
@@ -631,7 +688,7 @@ export class AuthService {
     // Generate OTP
     const otp = this.generateOtp();
     const hashedOtp = await this.hashOtp(otp);
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
     // Use transaction for DB atomicity, send email after commit
     await this.repository.transaction(async (tx) => {
@@ -701,22 +758,56 @@ export class AuthService {
     };
   }
 
-  // Login user
+  // Send the "verify it's you" code after too many wrong passwords. At most
+  // one email per RESET_EMAIL_MIN_GAP_MINUTES per account, so failed sign-ins
+  // can't be used to flood someone's inbox. Never throws: a mail failure must
+  // not change the sign-in response.
+  private async sendVerificationCodeAfterFailures(user: User): Promise<void> {
+    try {
+      const alreadySent = await this.repository.hasRecentOtp(
+        user.id,
+        OtpPurpose.PASSWORD_RESET,
+        RESET_EMAIL_MIN_GAP_MINUTES
+      );
+      if (!alreadySent) {
+        await this.initiatePasswordReset(user.email);
+      }
+    } catch (error) {
+      logger.warn('Failed to send verification code after failed sign-ins', {
+        userId: user.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  // Login user.
+  //
+  // After MAX_FAILED_LOGINS wrong passwords on an account within 15 minutes the
+  // account stops accepting passwords (even the right one) and the owner must
+  // verify their email and choose a new password (PASSWORD_RESET_REQUIRED). A
+  // code is emailed automatically. Attempts refused this way are not recorded,
+  // so the window doesn't extend. Completing a reset clears the counter.
   async login(data: LoginDto, ipAddress?: string, userAgent?: string): Promise<AuthResponse> {
     // Find user by email
     const user = await this.repository.findUserByEmail(data.email);
 
     if (!user) {
+      // Behave exactly like a real account (see UnknownEmailAttempts)
+      if (unknownEmailAttempts.isBlocked(data.email)) {
+        throw verificationRequired();
+      }
+      if (unknownEmailAttempts.record(data.email) >= MAX_FAILED_LOGINS) {
+        throw verificationRequired();
+      }
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
-    // Check for account lockout (5 failed attempts in last 15 minutes)
-    const recentFailedAttempts = await this.repository.countRecentFailedAttempts(user.id, 15);
-    if (recentFailedAttempts >= 5) {
-      throw new UnauthorizedError(
-        'Too many failed login attempts. Account locked for 15 minutes.',
-        'ACCOUNT_LOCKED'
-      );
+    const recentFailedAttempts = await this.repository.countRecentFailedAttempts(
+      user.id,
+      FAILED_LOGIN_WINDOW_MINUTES
+    );
+    if (recentFailedAttempts >= MAX_FAILED_LOGINS) {
+      throw verificationRequired();
     }
 
     // Verify the password FIRST. Account state (unverified / deactivated) is
@@ -731,8 +822,16 @@ export class AuthService {
         userAgent,
       });
 
+      if (recentFailedAttempts + 1 >= MAX_FAILED_LOGINS) {
+        await this.sendVerificationCodeAfterFailures(user);
+        throw verificationRequired();
+      }
+
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
+
+    // Correct password: forget earlier typos
+    await this.repository.clearFailedLogins(user.id);
 
     // Check if account is active
     if (!user.isActive) {

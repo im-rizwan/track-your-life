@@ -4,6 +4,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from utils.auth_helpers import unique_email
+from utils.db import get_latest_otp
 from utils.assertions import (
     assert_success,
     assert_unauthorized,
@@ -116,16 +117,110 @@ class TestLoginErrorCodes:
         body = assert_unauthorized(resp)
         assert body["error"]["code"] == "INVALID_CREDENTIALS"
 
-    def test_locked_account_code(self, api_client, registered_user):
-        for _ in range(5):
-            api_client.login(registered_user["email"], "Wr0ng@Pass!")
-        resp = api_client.login(registered_user["email"], "Wr0ng@Pass!")
-        body = assert_unauthorized(resp)
-        assert body["error"]["code"] == "ACCOUNT_LOCKED"
+    def test_fifth_wrong_password_requires_verification(self, api_client, registered_user):
+        """Wrong passwords 1-4 are plain failures; the 5th switches to
+        PASSWORD_RESET_REQUIRED."""
+        for _ in range(4):
+            body = assert_unauthorized(api_client.login(registered_user["email"], "Wr0ng@Pass!"))
+            assert body["error"]["code"] == "INVALID_CREDENTIALS"
+        body = assert_unauthorized(api_client.login(registered_user["email"], "Wr0ng@Pass!"))
+        assert body["error"]["code"] == "PASSWORD_RESET_REQUIRED"
+
+
+class TestLoginVerificationAfterFailures:
+    """After 5 wrong passwords: verify by email and choose a new password."""
+
+    def _fail(self, api_client, email, times):
+        for _ in range(times):
+            api_client.login(email, "Wr0ng@Pass!")
+
+    def test_code_is_emailed_automatically(self, api_client, registered_user, db_connection):
+        db_connection.commit()
+        before = get_latest_otp(db_connection, registered_user["email"], "PASSWORD_RESET")
+        assert before is None
+
+        self._fail(api_client, registered_user["email"], 5)
+
+        db_connection.commit()
+        assert get_latest_otp(db_connection, registered_user["email"], "PASSWORD_RESET") is not None
+
+    def test_no_code_before_the_threshold(self, api_client, registered_user, db_connection):
+        self._fail(api_client, registered_user["email"], 4)
+        db_connection.commit()
+        assert get_latest_otp(db_connection, registered_user["email"], "PASSWORD_RESET") is None
+
+    def test_correct_password_is_refused_while_verification_is_required(
+        self, api_client, registered_user
+    ):
+        self._fail(api_client, registered_user["email"], 5)
+        body = assert_unauthorized(
+            api_client.login(registered_user["email"], registered_user["password"])
+        )
+        assert body["error"]["code"] == "PASSWORD_RESET_REQUIRED"
+
+    def test_refused_attempts_do_not_send_more_emails(
+        self, api_client, registered_user, db_connection
+    ):
+        self._fail(api_client, registered_user["email"], 5)
+        db_connection.commit()
+        first = get_latest_otp(db_connection, registered_user["email"], "PASSWORD_RESET")
+
+        self._fail(api_client, registered_user["email"], 6)
+        db_connection.commit()
+        assert get_latest_otp(db_connection, registered_user["email"], "PASSWORD_RESET") == first
+
+    def test_verifying_by_email_and_resetting_clears_it(
+        self, api_client, registered_user, db_connection
+    ):
+        email = registered_user["email"]
+        self._fail(api_client, email, 5)
+        db_connection.commit()
+        otp = get_latest_otp(db_connection, email, "PASSWORD_RESET")
+
+        # The code emailed automatically works for the normal reset flow
+        token = assert_success(
+            api_client.post("/api/v1/auth/verify-reset-otp", json={"email": email, "otp": otp})
+        )["data"]["resetToken"]
+        body = assert_success(api_client.post(
+            "/api/v1/auth/reset-password", json={"resetToken": token, "newPassword": "NewP@ss123"}
+        ))
+        assert body["data"]["tokens"]["accessToken"]
+
+        # Signing in works again immediately, and the old failures are gone
+        assert_success(api_client.login(email, "NewP@ss123"))
+        self._fail(api_client, email, 4)
+        assert_success(api_client.login(email, "NewP@ss123"))
+
+    def test_successful_login_forgets_earlier_typos(self, api_client, registered_user):
+        email = registered_user["email"]
+        self._fail(api_client, email, 4)
+        assert_success(api_client.login(email, registered_user["password"]))
+        # 4 more typos would have crossed the line if the first 4 still counted
+        self._fail(api_client, email, 4)
+        body = assert_unauthorized(api_client.login(email, "Wr0ng@Pass!"))
+        assert body["error"]["code"] == "PASSWORD_RESET_REQUIRED"
+
+    def test_unknown_email_behaves_identically(self, api_client):
+        """No difference in codes between a real account and an unknown email,
+        so the response can't be used to discover which emails have accounts."""
+        email = unique_email()
+        codes = []
+        for _ in range(7):
+            body = assert_unauthorized(api_client.login(email, "Wr0ng@Pass!"))
+            codes.append(body["error"]["code"])
+        assert codes == ["INVALID_CREDENTIALS"] * 4 + ["PASSWORD_RESET_REQUIRED"] * 3
+
+    def test_other_accounts_are_not_affected(self, api_client, registered_user, db_connection):
+        """Failures on one account don't affect another one."""
+        from utils.auth_helpers import create_verified_user
+
+        other = create_verified_user(api_client, db_connection)
+        self._fail(api_client, registered_user["email"], 5)
+        assert_success(api_client.login(other["email"], other["password"]))
 
 
 class TestLoginAccountLocking:
-    """Account lockout after failed attempts."""
+    """Refusing passwords after repeated failures."""
 
     def test_login_locked_after_5_failed_attempts(self, api_client, registered_user):
         """Account is locked after 5 consecutive wrong-password attempts."""

@@ -1,0 +1,80 @@
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import type { Request, RequestHandler } from 'express';
+import { config } from '../config/env.config';
+
+/**
+ * Rate limiters for sensitive endpoints.
+ *
+ * Counting everything per IP address punishes people behind shared addresses
+ * (mosque/university Wi-Fi, mobile carriers): one person's mistakes would block
+ * everyone else. So the strict limits are counted per EMAIL (before sign-in) or
+ * per USER (after sign-in), and the per-IP limiters are only a much looser
+ * backstop against abuse from a single address. Per-email also stops attackers
+ * who spread guesses over many IP addresses.
+ */
+
+const WINDOW_MS = 15 * 60 * 1000;
+
+// Relaxed in the test environment so the suite can hammer endpoints
+const limit = (n: number): number => (config.env === 'test' ? 10000 : n);
+
+// Rejections use the same JSON error envelope as every other error response.
+// `RateLimit-Reset` (seconds until the window resets) is added by the library.
+export const rateLimitHandler =
+  (message: string): RequestHandler =>
+  (_req, res) => {
+    res.status(429).json({
+      success: false,
+      error: { code: 'RATE_LIMITED', message },
+    });
+  };
+
+const ipOf = (req: Request): string =>
+  ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown');
+
+// Email from the (already parsed) JSON body, normalised like the API does
+const emailOf = (req: Request): string | null => {
+  const email = (req.body as { email?: unknown } | undefined)?.email;
+  if (typeof email !== 'string' || !email.trim()) return null;
+  return email.trim().toLowerCase().slice(0, 254);
+};
+
+interface LimiterOptions {
+  max: number;
+  message: string;
+  /** Count only failed requests (status >= 400); successes don't use up the quota. */
+  failedOnly?: boolean;
+}
+
+const baseOptions = (o: LimiterOptions) => ({
+  windowMs: WINDOW_MS,
+  max: limit(o.max),
+  handler: rateLimitHandler(o.message),
+  skipSuccessfulRequests: o.failedOnly ?? false,
+  standardHeaders: true as const,
+  legacyHeaders: false,
+});
+
+/** Loose per-IP backstop. */
+export const perIpLimiter = (o: LimiterOptions): RequestHandler =>
+  rateLimit({ ...baseOptions(o), keyGenerator: ipOf });
+
+/**
+ * Per-email limiter for endpoints that take `email` in the body. Requests with
+ * no email (e.g. reset-password using a reset token) are not counted here.
+ * Keyed on whatever string was supplied, whether or not an account exists, so
+ * the limiter itself reveals nothing about which emails are registered.
+ */
+export const perEmailLimiter = (o: LimiterOptions): RequestHandler =>
+  rateLimit({
+    ...baseOptions(o),
+    skip: (req) => emailOf(req) === null,
+    keyGenerator: (req) => `email:${emailOf(req)}`,
+  });
+
+/** Per-account limiter for signed-in endpoints. Must run after `authenticate`. */
+export const perUserLimiter = (o: LimiterOptions): RequestHandler =>
+  rateLimit({
+    ...baseOptions(o),
+    keyGenerator: (req) => (req.user?.id ? `user:${req.user.id}` : `ip:${ipOf(req)}`),
+  });

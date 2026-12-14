@@ -14,6 +14,18 @@ import { deleteAccountConfirmSchema } from './dto/delete-account-confirm.dto';
 import { verifyResetOtpSchema } from './dto/verify-reset-otp.dto';
 import { changePasswordSchema } from './dto/change-password.dto';
 import { sessionIdParamSchema } from './dto/session-id.dto';
+import { perUserLimiter } from '../../core/middleware/rate-limiters';
+
+// Per-account limits for signed-in endpoints that check a password or code
+const passwordGuessLimiter = perUserLimiter({
+  max: 5,
+  failedOnly: true,
+  message: 'Too many incorrect password attempts, please try again later.',
+});
+const codeAttemptLimiter = perUserLimiter({
+  max: 10,
+  message: 'Too many attempts, please try again later.',
+});
 
 const router = Router();
 const controller = new AuthController();
@@ -150,8 +162,8 @@ router.post('/verify-email', validate(verifyEmailSchema), controller.verifyEmail
  *     description: >-
  *       Send a new verification OTP to the user's email address. Always responds 200
  *       with the same message, whether or not the email exists or is already
- *       verified, so account existence is not revealed. Codes expire after 2 minutes;
- *       at most 3 emails per 15 minutes per IP.
+ *       verified, so account existence is not revealed. Codes expire after 10 minutes;
+ *       at most 5 code emails per email address per 15 minutes.
  *     requestBody:
  *       required: true
  *       content:
@@ -233,8 +245,9 @@ router.post('/resend-verification', validate(resendOtpSchema), controller.resend
  *       401:
  *         description: >-
  *           Login refused. `error.code` is one of `INVALID_CREDENTIALS` (unknown
- *           email or wrong password), `ACCOUNT_LOCKED` (5 failed attempts in
- *           15 minutes; retry after 15 minutes), `EMAIL_NOT_VERIFIED` (route the
+ *           email or wrong password), `PASSWORD_RESET_REQUIRED` (5 wrong passwords
+ *           in 15 minutes: a code was emailed; send the user to the verify code /
+ *           new password screens), `EMAIL_NOT_VERIFIED` (route the
  *           user to the verify-email screen) or `ACCOUNT_DEACTIVATED`.
  *           `EMAIL_NOT_VERIFIED` and `ACCOUNT_DEACTIVATED` are only returned when
  *           the password is correct.
@@ -244,7 +257,7 @@ router.post('/resend-verification', validate(resendOtpSchema), controller.resend
  *               $ref: '#/components/schemas/Error'
  *       429:
  *         description: >-
- *           Too many failed login attempts from this IP (5 per 15 minutes;
+ *           Too many failed sign-ins from this network (100 per 15 minutes;
  *           successful logins are not counted). `error.code` is `RATE_LIMITED`;
  *           the `RateLimit-Reset` header gives seconds until the window resets.
  *         content:
@@ -573,7 +586,7 @@ router.post('/logout-all', authenticate, controller.logoutAll);
  *     description: >-
  *       Changes the password. Every session is signed out (all refresh tokens deleted,
  *       all access tokens invalidated immediately) and a fresh session for the current
- *       device is returned. Failed attempts are limited to 5 per 15 minutes per IP.
+ *       device is returned. Wrong current-password attempts are limited to 5 per 15 minutes per account.
  *     security:
  *       - BearerAuth: []
  *     requestBody:
@@ -624,7 +637,13 @@ router.post('/logout-all', authenticate, controller.logoutAll);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.put('/password', authenticate, validate(changePasswordSchema), controller.changePassword);
+router.put(
+  '/password',
+  authenticate,
+  passwordGuessLimiter,
+  validate(changePasswordSchema),
+  controller.changePassword
+);
 
 /**
  * @openapi
@@ -814,6 +833,7 @@ router.get('/session', authenticate, controller.me);
 router.post(
   '/delete-account/initiate',
   authenticate,
+  passwordGuessLimiter,
   validate(deleteAccountInitiateSchema),
   controller.deleteAccountInitiate
 );
@@ -874,6 +894,7 @@ router.post(
 router.post(
   '/delete-account/confirm',
   authenticate,
+  codeAttemptLimiter,
   validate(deleteAccountConfirmSchema),
   controller.deleteAccountConfirm
 );

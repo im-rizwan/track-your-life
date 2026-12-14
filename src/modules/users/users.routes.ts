@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { UsersController } from './users.controller';
 import { validate } from '../../core/middleware/validator';
 import { authenticate } from '../../core/middleware/auth.middleware';
+import { perUserLimiter } from '../../core/middleware/rate-limiters';
 import { updateProfileSchema } from './dto/update-profile.dto';
 import { onboardingSchema } from './dto/onboarding.dto';
 import { emailChangeRequestSchema } from './dto/email-change-request.dto';
@@ -15,6 +16,16 @@ const controller = new UsersController();
 
 // Protected routes (require authentication)
 router.use(authenticate);
+
+// Per-account limits (runs after authenticate)
+const emailRequestLimiter = perUserLimiter({
+  max: 5,
+  message: 'Too many email requests, please try again later.',
+});
+const codeAttemptLimiter = perUserLimiter({
+  max: 10,
+  message: 'Too many attempts, please try again later.',
+});
 
 // ============================================================================
 // USER PROFILE & ONBOARDING ENDPOINTS (API Spec v2.0)
@@ -316,7 +327,12 @@ router.get('/onboarding/status', controller.getOnboardingStatus);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post('/email/request', validate(emailChangeRequestSchema), controller.requestEmailChange);
+router.post(
+  '/email/request',
+  emailRequestLimiter,
+  validate(emailChangeRequestSchema),
+  controller.requestEmailChange
+);
 
 /**
  * @openapi
@@ -380,7 +396,12 @@ router.post('/email/request', validate(emailChangeRequestSchema), controller.req
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post('/email/confirm', validate(emailChangeConfirmSchema), controller.confirmEmailChange);
+router.post(
+  '/email/confirm',
+  codeAttemptLimiter,
+  validate(emailChangeConfirmSchema),
+  controller.confirmEmailChange
+);
 
 // ============================================================================
 // ADMIN ENDPOINTS (Commented out - not in approved API spec v2.0)

@@ -1,5 +1,6 @@
 import emailjs from '@emailjs/nodejs';
 import { config } from '../config/env.config';
+import { OTP_TTL_MINUTES } from '../config/otp.config';
 import { ServiceUnavailableError } from '../errors/app-error';
 
 export enum EmailPurpose {
@@ -96,7 +97,7 @@ export class EmailService {
       otp_code: otp,
       purpose: purpose.toLowerCase().replace('_', ' '),
       app_name: 'Muhasabah',
-      expiry_minutes: '2',
+      expiry_minutes: String(OTP_TTL_MINUTES),
     };
 
     try {

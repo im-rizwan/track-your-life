@@ -6,6 +6,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../../core/errors
 import { OtpPurpose } from '@prisma/client';
 import { emailService, EmailPurpose } from '../../core/services/email.service';
 import { config } from '../../core/config/env.config';
+import { OTP_TTL_MS } from '../../core/config/otp.config';
 import geoTz from 'geo-tz';
 
 export class UsersService {
@@ -266,7 +267,7 @@ export class UsersService {
     // Generate OTP
     const otp = this.generateOtp();
     const hashedOtp = await this.hashOtp(otp);
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000); // 2 minutes
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
     // Use transaction for DB atomicity, send email after commit
     await this.repository.transaction(async (tx) => {

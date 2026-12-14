@@ -263,6 +263,19 @@ export class AuthRepository {
     });
   }
 
+  async clearFailedLogins(userId: string): Promise<void> {
+    await prisma.failedLoginAttempt.deleteMany({ where: { userId } });
+  }
+
+  // Whether a code for this purpose was issued recently (used or not)
+  async hasRecentOtp(userId: string, purpose: OtpPurpose, minutesAgo: number): Promise<boolean> {
+    const since = new Date(Date.now() - minutesAgo * 60 * 1000);
+    const count = await prisma.otpToken.count({
+      where: { userId, purpose, createdAt: { gte: since } },
+    });
+    return count > 0;
+  }
+
   async countRecentFailedAttempts(userId: string, minutesAgo: number): Promise<number> {
     const since = new Date(Date.now() - minutesAgo * 60 * 1000);
 
