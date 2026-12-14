@@ -14,14 +14,9 @@ import { deleteAccountConfirmSchema } from './dto/delete-account-confirm.dto';
 import { verifyResetOtpSchema } from './dto/verify-reset-otp.dto';
 import { changePasswordSchema } from './dto/change-password.dto';
 import { sessionIdParamSchema } from './dto/session-id.dto';
-import { perUserLimiter } from '../../core/middleware/rate-limiters';
+import { perUserLimiter, passwordGuessLimiter } from '../../core/middleware/rate-limiters';
 
-// Per-account limits for signed-in endpoints that check a password or code
-const passwordGuessLimiter = perUserLimiter({
-  max: 5,
-  failedOnly: true,
-  message: 'Too many incorrect password attempts, please try again later.',
-});
+// Per-account limit for signed-in endpoints that check a code
 const codeAttemptLimiter = perUserLimiter({
   max: 10,
   message: 'Too many attempts, please try again later.',
@@ -53,10 +48,7 @@ const controller = new AuthController();
  *                 format: email
  *                 example: user@example.com
  *               password:
- *                 type: string
- *                 format: password
- *                 minLength: 8
- *                 example: SecurePass123
+ *                 $ref: '#/components/schemas/Password'
  *     responses:
  *       201:
  *         description: User registered successfully, verification email sent
@@ -439,10 +431,7 @@ router.post('/verify-reset-otp', validate(verifyResetOtpSchema), controller.veri
  *                 pattern: '^\d{6}$'
  *                 example: "123456"
  *               newPassword:
- *                 type: string
- *                 format: password
- *                 minLength: 8
- *                 example: NewSecurePass123
+ *                 $ref: '#/components/schemas/Password'
  *     responses:
  *       200:
  *         description: Password reset successful
@@ -602,9 +591,9 @@ router.post('/logout-all', authenticate, controller.logoutAll);
  *               currentPassword:
  *                 type: string
  *                 format: password
+ *                 description: Checked against the stored password only (no format rules)
  *               newPassword:
- *                 type: string
- *                 format: password
+ *                 $ref: '#/components/schemas/Password'
  *     responses:
  *       200:
  *         description: Password changed; returns the user and new tokens
@@ -652,7 +641,13 @@ router.put(
  *     tags:
  *       - Authentication
  *     summary: List active sessions (devices)
- *     description: Returns the signed-in user's active sessions, most recently used first. `current` marks the session making this request.
+ *     description: >-
+ *       Returns the signed-in user's active sessions, most recently used first. `current`
+ *       marks the session making this request. Device names come from the User-Agent header
+ *       the client sends. **Muhasabah apps must send** `Muhasabah/<appVersion> (<device>; <OS name> <OS version>)`,
+ *       for example `Muhasabah/1.0 (iPhone; iOS 18)` or `Muhasabah/1.2 (Pixel 8; Android 15)`.
+ *       Browsers are recognised automatically (e.g. `Chrome on Windows`). Anything else
+ *       (such as a default `okhttp/4.12`) shows as `Unknown device`.
  *     security:
  *       - BearerAuth: []
  *     responses:
@@ -673,9 +668,19 @@ router.put(
  *                     properties:
  *                       id:
  *                         type: string
+ *                       deviceName:
+ *                         type: string
+ *                         description: Readable device name, e.g. `iPhone · iOS 18` or `Chrome on Windows`; `Unknown device` if the client did not identify itself properly
+ *                         example: iPhone · iOS 18
+ *                       appVersion:
+ *                         type: string
+ *                         nullable: true
+ *                         description: App version, when the client sends the Muhasabah User-Agent
+ *                         example: '1.0'
  *                       userAgent:
  *                         type: string
  *                         nullable: true
+ *                         description: Raw User-Agent as sent by the client
  *                       ipAddress:
  *                         type: string
  *                         nullable: true
@@ -789,7 +794,8 @@ router.get('/session', authenticate, controller.me);
  *               password:
  *                 type: string
  *                 format: password
- *                 example: CurrentPassword123
+ *                 description: The account's current password (checked against the stored password only)
+ *                 example: Current#Pass123
  *               confirmation:
  *                 type: string
  *                 deprecated: true

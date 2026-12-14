@@ -25,6 +25,7 @@ import { User, OtpPurpose } from '@prisma/client';
 import { AuthRepository } from './auth.repository';
 import { emailService, EmailPurpose } from '../../core/services/email.service';
 import { logger } from '../../core/utils/logger';
+import { describeDevice } from './utils/device-name';
 
 // Wrong passwords allowed per account in a 15-minute window. The next attempt
 // requires verifying the email and choosing a new password instead.
@@ -369,7 +370,10 @@ export class AuthService {
   }
 
   // Initiate password reset
-  async initiatePasswordReset(email: string): Promise<{ message: string }> {
+  async initiatePasswordReset(
+    email: string,
+    options: { afterFailedSignIns?: boolean } = {}
+  ): Promise<{ message: string }> {
     // Find user by email
     const user = await this.repository.findUserByEmail(email);
 
@@ -412,7 +416,13 @@ export class AuthService {
     });
 
     // Send OTP email after transaction commits
-    await this.sendOtpEmail(email, otp, EmailPurpose.PASSWORD_RESET);
+    await this.sendOtpEmail(
+      email,
+      otp,
+      options.afterFailedSignIns
+        ? EmailPurpose.PASSWORD_RESET_AFTER_FAILED_LOGINS
+        : EmailPurpose.PASSWORD_RESET
+    );
 
     return {
       message: 'If the email exists, a password reset code has been sent.',
@@ -770,7 +780,7 @@ export class AuthService {
         RESET_EMAIL_MIN_GAP_MINUTES
       );
       if (!alreadySent) {
-        await this.initiatePasswordReset(user.email);
+        await this.initiatePasswordReset(user.email, { afterFailedSignIns: true });
       }
     } catch (error) {
       logger.warn('Failed to send verification code after failed sign-ins', {
@@ -881,7 +891,7 @@ export class AuthService {
     // Generate new tokens, bound to the same session and the current tokenVersion
     const tokenPayload: TokenPayload = {
       userId: decoded.userId,
-      email: decoded.email,
+      email: storedToken.user.email,
       sid: storedToken.id,
       tv: storedToken.user.tokenVersion,
     };
@@ -958,6 +968,7 @@ export class AuthService {
     const sessions = await this.repository.listSessions(userId);
     return sessions.map((session) => ({
       id: session.id,
+      ...describeDevice(session.userAgent),
       userAgent: session.userAgent,
       ipAddress: session.ipAddress,
       createdAt: session.createdAt,

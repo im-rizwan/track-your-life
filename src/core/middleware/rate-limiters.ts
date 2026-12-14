@@ -78,3 +78,14 @@ export const perUserLimiter = (o: LimiterOptions): RequestHandler =>
     ...baseOptions(o),
     keyGenerator: (req) => (req.user?.id ? `user:${req.user.id}` : `ip:${ipOf(req)}`),
   });
+
+/**
+ * One shared per-account budget for every endpoint that checks the current
+ * password of a signed-in user (change password, delete account, change email),
+ * so guesses can't be spread across them. Counts only failed attempts.
+ */
+export const passwordGuessLimiter: RequestHandler = perUserLimiter({
+  max: 5,
+  failedOnly: true,
+  message: 'Too many incorrect password attempts, please try again later.',
+});

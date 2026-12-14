@@ -2,7 +2,12 @@ import bcrypt from 'bcryptjs';
 import { randomInt } from 'crypto';
 import { UsersRepository } from './users.repository';
 import { CreateUserData, UpdateUserData, PublicUser } from './types/user.types';
-import { ConflictError, NotFoundError, ValidationError } from '../../core/errors/app-error';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../core/errors/app-error';
 import { OtpPurpose } from '@prisma/client';
 import { emailService, EmailPurpose } from '../../core/services/email.service';
 import { config } from '../../core/config/env.config';
@@ -252,10 +257,22 @@ export class UsersService {
   }
 
   // Email Change
-  async requestEmailChange(userId: string, newEmail: string): Promise<{ message: string }> {
+  async requestEmailChange(
+    userId: string,
+    newEmail: string,
+    password: string
+  ): Promise<{ message: string }> {
     const user = await this.repository.findById(userId);
     if (!user) {
       throw new NotFoundError('User not found');
+    }
+
+    // Changing the email is an account-takeover step (the new address receives
+    // every future reset code), so it needs the current password. Checked first
+    // so nobody without the password learns whether an address is registered.
+    const isPasswordValid = await bcrypt.compare(password, user.password);
+    if (!isPasswordValid) {
+      throw new ForbiddenError('Incorrect password', 'INVALID_PASSWORD');
     }
 
     // Check if new email is already in use
@@ -338,11 +355,16 @@ export class UsersService {
       throw new ValidationError('Invalid or expired OTP');
     }
 
+    const oldEmail = user.email;
+
     // Update user email
     await this.repository.update(userId, {
       email: newEmail,
       isEmailVerified: true, // New email is verified
     });
+
+    // Warn the previous address (best effort; never fails the change)
+    await emailService.sendEmailChangedNotice(oldEmail, newEmail);
 
     return {
       message: 'Email updated successfully.',

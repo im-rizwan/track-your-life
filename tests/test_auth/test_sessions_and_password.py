@@ -158,7 +158,10 @@ class TestSessions:
             SESSIONS, headers=bearer(registered_user["tokens"]["accessToken"])
         ))
         session = body["data"][0]
-        assert set(session) == {"id", "userAgent", "ipAddress", "createdAt", "lastUsedAt", "current"}
+        assert set(session) == {
+            "id", "deviceName", "appVersion", "userAgent", "ipAddress",
+            "createdAt", "lastUsedAt", "current",
+        }
         assert registered_user["tokens"]["refreshToken"] not in str(body)
 
     def test_session_id_is_stable_across_refresh(self, api_client, registered_user):
@@ -219,6 +222,84 @@ class TestSessions:
             SESSIONS, headers=bearer(registered_user["tokens"]["accessToken"])
         ))["data"]
         assert len(listing) == 1
+
+
+class TestDeviceNames:
+    """Readable device names in the sessions list, derived from the User-Agent."""
+
+    def _login_as(self, api_client, user, user_agent):
+        resp = api_client.post(
+            "/api/v1/auth/login",
+            json={"email": user["email"], "password": user["password"]},
+            headers={"User-Agent": user_agent},
+        )
+        return assert_success(resp)["data"]["tokens"]
+
+    def _names_for(self, api_client, user, tokens):
+        listing = assert_success(api_client.get(SESSIONS, headers=bearer(tokens["accessToken"])))
+        return {s["id"]: s for s in listing["data"]}
+
+    @pytest.mark.parametrize(
+        "user_agent,device_name,app_version",
+        [
+            ("Muhasabah/1.0 (iPhone; iOS 18)", "iPhone · iOS 18", "1.0"),
+            ("Muhasabah/1.2.3 (Pixel 8; Android 15)", "Pixel 8 · Android 15", "1.2.3"),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36",
+                "Chrome on Windows",
+                None,
+            ),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0",
+                "Edge on Windows",
+                None,
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 "
+                "(KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1",
+                "Safari on iOS",
+                None,
+            ),
+            (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:121.0) Gecko/20100101 Firefox/121.0",
+                "Firefox on macOS",
+                None,
+            ),
+            ("okhttp/4.12.0", "Unknown device", None),
+            ("curl/8.4.0", "Unknown device", None),
+        ],
+    )
+    def test_device_name(self, api_client, registered_user, user_agent, device_name, app_version):
+        # Log in with the user agent under test; it's the newest session
+        tokens = self._login_as(api_client, registered_user, user_agent)
+        sessions = self._names_for(api_client, registered_user, tokens)
+        newest = max(sessions.values(), key=lambda s: s["createdAt"])
+        assert newest["deviceName"] == device_name
+        assert newest["appVersion"] == app_version
+        assert newest["userAgent"] == user_agent
+
+    def test_oversized_user_agent_is_truncated_safely(self, api_client, registered_user):
+        tokens = self._login_as(api_client, registered_user, "Muhasabah/1.0 (" + "A" * 500 + "; iOS 18)")
+        sessions = self._names_for(api_client, registered_user, tokens)
+        newest = max(sessions.values(), key=lambda s: s["createdAt"])
+        assert len(newest["userAgent"]) <= 255
+        assert isinstance(newest["deviceName"], str) and newest["deviceName"]
+
+    def test_user_agent_updates_on_refresh(self, api_client, registered_user):
+        tokens = self._login_as(api_client, registered_user, "Muhasabah/1.0 (iPhone; iOS 17)")
+        resp = api_client.post(
+            "/api/v1/auth/refresh",
+            json={"refreshToken": tokens["refreshToken"]},
+            headers={"User-Agent": "Muhasabah/1.1 (iPhone; iOS 18)"},
+        )
+        new = assert_success(resp)["data"]
+        sessions = self._names_for(api_client, registered_user, new)
+        assert any(
+            s["deviceName"] == "iPhone · iOS 18" and s["appVersion"] == "1.1" and s["current"]
+            for s in sessions.values()
+        )
 
 
 class TestTwoStepPasswordReset:

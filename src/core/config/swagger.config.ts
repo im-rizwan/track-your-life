@@ -83,59 +83,44 @@ const swaggerDefinition = {
           },
         },
       },
+      Password: {
+        type: 'string',
+        format: 'password',
+        minLength: 8,
+        maxLength: 72,
+        pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,72}$',
+        example: 'Secur3Pass!',
+        description:
+          '8 to 72 bytes (the server counts bytes, so non-Latin characters count as 2-4 each), containing at least one lowercase letter, one uppercase letter, one digit and one special character (any character that is not a letter or digit; spaces and Unicode are allowed).',
+      },
       User: {
         type: 'object',
+        description: 'The signed-in user as returned by the API (never includes the password).',
         properties: {
-          id: {
-            type: 'string',
-            example: 'clxxx123456789',
-          },
-          email: {
-            type: 'string',
-            format: 'email',
-            example: 'user@example.com',
-          },
-          firstName: {
-            type: 'string',
-            nullable: true,
-            example: 'John',
-          },
-          lastName: {
-            type: 'string',
-            nullable: true,
-            example: 'Doe',
-          },
-          isActive: {
+          id: { type: 'string', example: 'clxxx123456789' },
+          email: { type: 'string', format: 'email', example: 'user@example.com' },
+          isEmailVerified: { type: 'boolean', example: true },
+          isOnboarded: {
             type: 'boolean',
-            example: true,
-          },
-          emailVerified: {
-            type: 'boolean',
+            description: 'True once onboarding has been completed',
             example: false,
           },
-          emailVerifiedAt: {
+          displayName: { type: 'string', nullable: true, example: "Ā'ishah" },
+          age: { type: 'integer', nullable: true, example: 25 },
+          city: { type: 'string', nullable: true, example: 'London' },
+          country: { type: 'string', nullable: true, example: 'United Kingdom' },
+          latitude: { type: 'number', nullable: true, example: 51.5074 },
+          longitude: { type: 'number', nullable: true, example: -0.1278 },
+          timezone: {
             type: 'string',
-            format: 'date-time',
             nullable: true,
+            description: 'IANA timezone, derived from the coordinates',
+            example: 'Europe/London',
           },
-          lastLoginAt: {
-            type: 'string',
-            format: 'date-time',
-            nullable: true,
-          },
-          passwordChangedAt: {
-            type: 'string',
-            format: 'date-time',
-            nullable: true,
-          },
-          createdAt: {
-            type: 'string',
-            format: 'date-time',
-          },
-          updatedAt: {
-            type: 'string',
-            format: 'date-time',
-          },
+          isActive: { type: 'boolean', example: true },
+          lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
         },
       },
       Tokens: {

@@ -8,7 +8,14 @@ export enum EmailPurpose {
   PASSWORD_RESET = 'PASSWORD_RESET',
   ACCOUNT_DELETION = 'ACCOUNT_DELETION',
   EMAIL_CHANGE = 'EMAIL_CHANGE',
+  PASSWORD_RESET_AFTER_FAILED_LOGINS = 'PASSWORD_RESET_AFTER_FAILED_LOGINS',
 }
+
+// j***@gmail.com: enough to recognise, not enough to hand over the address
+const maskEmail = (email: string): string => {
+  const [local = '', domain = ''] = email.split('@');
+  return `${local.slice(0, 1)}***@${domain}`;
+};
 
 interface SendOtpEmailParams {
   to: string;
@@ -55,6 +62,12 @@ export class EmailService {
         return {
           subject: 'Password Reset Request - Muhasabah',
           message: 'You requested to reset your password. Use the following code to continue:',
+        };
+      case EmailPurpose.PASSWORD_RESET_AFTER_FAILED_LOGINS:
+        return {
+          subject: "Verify it's you - Muhasabah",
+          message:
+            "There were several sign-in attempts with an incorrect password on your account. If this wasn't you, your account is safe: just use the code below to verify it's you and choose a new password.",
         };
       case EmailPurpose.ACCOUNT_DELETION:
         return {
@@ -132,6 +145,38 @@ export class EmailService {
         'Unable to send verification email. Please try again later or contact support if the issue persists.',
         'EMAIL_SERVICE_ERROR'
       );
+    }
+  }
+
+  /**
+   * Tell the OLD address that the account's email was changed (no OTP needed).
+   * Never throws: the change has already happened and this is only a warning.
+   */
+  async sendEmailChangedNotice(oldEmail: string, newEmail: string): Promise<void> {
+    if (config.disableEmail) {
+      console.log('📧 Email sending disabled (DISABLE_EMAIL=true). Skipping email-changed notice.');
+      return;
+    }
+
+    const templateParams = {
+      to_email: oldEmail,
+      to_name: 'User',
+      subject: 'Your email address was changed - Muhasabah',
+      message: `The email address on your Muhasabah account was changed to ${maskEmail(newEmail)}. If this was you, no action is needed. If it wasn't, your account may have been accessed by someone else.`,
+      app_name: 'Muhasabah',
+    };
+
+    try {
+      await emailjs.send(this.serviceId, this.templateId, templateParams, {
+        publicKey: this.publicKey,
+        privateKey: this.privateKey,
+      });
+      console.log('✅ Email-changed notice sent:', { to: oldEmail });
+    } catch (error) {
+      console.error('❌ Failed to send email-changed notice:', {
+        to: oldEmail,
+        error: error instanceof Error ? error.message : error,
+      });
     }
   }
 

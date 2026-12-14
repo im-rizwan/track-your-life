@@ -96,8 +96,8 @@ export class UsersController {
     if (!userId) {
       throw new Error('User not authenticated');
     }
-    const { newEmail } = req.body as EmailChangeRequestDto;
-    const result = await this.service.requestEmailChange(userId, newEmail);
+    const { newEmail, password } = req.body as EmailChangeRequestDto;
+    const result = await this.service.requestEmailChange(userId, newEmail, password);
     sendSuccess(res, result, 'Verification code sent');
   });
 

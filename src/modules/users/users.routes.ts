@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { UsersController } from './users.controller';
 import { validate } from '../../core/middleware/validator';
 import { authenticate } from '../../core/middleware/auth.middleware';
-import { perUserLimiter } from '../../core/middleware/rate-limiters';
+import { perUserLimiter, passwordGuessLimiter } from '../../core/middleware/rate-limiters';
 import { updateProfileSchema } from './dto/update-profile.dto';
 import { onboardingSchema } from './dto/onboarding.dto';
 import { emailChangeRequestSchema } from './dto/email-change-request.dto';
@@ -278,7 +278,11 @@ router.get('/onboarding/status', controller.getOnboardingStatus);
  *     tags:
  *       - Users
  *     summary: Request email change
- *     description: Initiate email change by sending OTP to new email address
+ *     description: >-
+ *       Initiate an email change by sending a code to the NEW address. Requires the account's
+ *       current password. When the change is confirmed, a notice is emailed to the OLD address.
+ *       Wrong passwords count against the same 5-per-15-minutes budget as change password and
+ *       delete account.
  *     security:
  *       - BearerAuth: []
  *     requestBody:
@@ -289,11 +293,16 @@ router.get('/onboarding/status', controller.getOnboardingStatus);
  *             type: object
  *             required:
  *               - newEmail
+ *               - password
  *             properties:
  *               newEmail:
  *                 type: string
  *                 format: email
  *                 example: newemail@example.com
+ *               password:
+ *                 type: string
+ *                 format: password
+ *                 description: The account's current password
  *     responses:
  *       200:
  *         description: Verification code sent
@@ -320,6 +329,12 @@ router.get('/onboarding/status', controller.getOnboardingStatus);
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Error'
+ *       403:
+ *         description: Wrong password (`error.code` is `INVALID_PASSWORD`)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
  *       409:
  *         description: Email already in use
  *         content:
@@ -329,6 +344,7 @@ router.get('/onboarding/status', controller.getOnboardingStatus);
  */
 router.post(
   '/email/request',
+  passwordGuessLimiter,
   emailRequestLimiter,
   validate(emailChangeRequestSchema),
   controller.requestEmailChange

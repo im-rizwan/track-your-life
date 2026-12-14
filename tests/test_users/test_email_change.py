@@ -4,6 +4,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from utils.assertions import (
+    assert_error,
     assert_success,
     assert_conflict,
     assert_unauthorized,
@@ -20,11 +21,44 @@ from utils.db import get_latest_otp, expire_otp
 pytestmark = pytest.mark.users
 
 EMAIL_REQUEST_URL = "/api/v1/users/email/request"
+PASSWORD = "Test@12345"  # default password of the test fixtures
 EMAIL_CONFIRM_URL = "/api/v1/users/email/confirm"
 
 
 class TestEmailChangeRequest:
     """Tests for POST /api/v1/users/email/request."""
+
+    def test_email_change_requires_current_password(self, api_client, auth_headers):
+        """Omitting the password returns 422 and sends no code."""
+        resp = api_client.post(
+            EMAIL_REQUEST_URL, json={"newEmail": unique_email()}, headers=auth_headers
+        )
+        assert_validation_error(resp)
+
+    def test_email_change_wrong_password_returns_403(
+        self, api_client, registered_user, auth_headers, db_connection
+    ):
+        """A wrong password is refused (403 INVALID_PASSWORD) and no code is created."""
+        resp = api_client.post(
+            EMAIL_REQUEST_URL,
+            json={"newEmail": unique_email(), "password": "Wr0ng@Pass!"},
+            headers=auth_headers,
+        )
+        assert_error(resp, 403, "INVALID_PASSWORD")
+
+        db_connection.commit()
+        assert get_latest_otp(db_connection, registered_user["email"], "EMAIL_CHANGE") is None
+
+    def test_email_change_wrong_password_does_not_reveal_taken_emails(
+        self, api_client, auth_headers, second_user
+    ):
+        """Without the right password you can't probe which emails are registered."""
+        resp = api_client.post(
+            EMAIL_REQUEST_URL,
+            json={"newEmail": second_user["email"], "password": "Wr0ng@Pass!"},
+            headers=auth_headers,
+        )
+        assert_error(resp, 403, "INVALID_PASSWORD")
 
     def test_email_change_request_valid_email_returns_200(
         self, api_client, auth_headers
@@ -33,7 +67,7 @@ class TestEmailChangeRequest:
         new_email = unique_email()
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": new_email},
+            json={"newEmail": new_email, "password": PASSWORD},
             headers=auth_headers,
         )
 
@@ -46,7 +80,7 @@ class TestEmailChangeRequest:
         """Requesting a change to an email that belongs to another user returns 409."""
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": second_user["email"]},
+            json={"newEmail": second_user["email"], "password": PASSWORD},
             headers=auth_headers,
         )
 
@@ -61,7 +95,7 @@ class TestEmailChangeRequest:
 
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": new_email},
+            json={"newEmail": new_email, "password": PASSWORD},
             headers=headers,
         )
         assert_success(resp)
@@ -78,7 +112,7 @@ class TestEmailChangeRequest:
         """Requesting a change with a malformed email returns 422."""
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": "not-an-email"},
+            json={"newEmail": "not-an-email", "password": PASSWORD},
             headers=auth_headers,
         )
 
@@ -88,7 +122,7 @@ class TestEmailChangeRequest:
         """Email change request without authentication returns 401."""
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": unique_email()},
+            json={"newEmail": unique_email(), "password": PASSWORD},
         )
 
         assert_unauthorized(resp)
@@ -113,7 +147,7 @@ class TestEmailChangeRequest:
         headers = get_auth_headers(registered_user["tokens"])
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": registered_user["email"]},
+            json={"newEmail": registered_user["email"], "password": PASSWORD},
             headers=headers,
         )
         assert_conflict(resp)
@@ -122,7 +156,7 @@ class TestEmailChangeRequest:
         """SQL injection attempt in newEmail is rejected as an invalid email."""
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": "'; DROP TABLE users; --"},
+            json={"newEmail": "'; DROP TABLE users; --", "password": PASSWORD},
             headers=auth_headers,
         )
         assert_validation_error(resp)
@@ -146,7 +180,7 @@ class TestEmailChangeConfirm:
         new_email = unique_email()
         resp = api_client.post(
             EMAIL_REQUEST_URL,
-            json={"newEmail": new_email},
+            json={"newEmail": new_email, "password": PASSWORD},
             headers=headers,
         )
         assert resp.status_code == 200, f"Email change request failed: {resp.text}"

@@ -75,8 +75,21 @@ components:
           type: object
         message:
           type: string
+    Password:
+      type: string
+      format: password
+      minLength: 8
+      maxLength: 72
+      pattern: ^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,72}$
+      example: Secur3Pass!
+      description: >-
+        8 to 72 bytes (the server counts bytes, so non-Latin characters count as
+        2-4 each), containing at least one lowercase letter, one uppercase
+        letter, one digit and one special character (any character that is not a
+        letter or digit; spaces and Unicode are allowed).
     User:
       type: object
+      description: The signed-in user as returned by the API (never includes the password).
       properties:
         id:
           type: string
@@ -85,29 +98,46 @@ components:
           type: string
           format: email
           example: user@example.com
-        firstName:
+        isEmailVerified:
+          type: boolean
+          example: true
+        isOnboarded:
+          type: boolean
+          description: True once onboarding has been completed
+          example: false
+        displayName:
           type: string
           nullable: true
-          example: John
-        lastName:
+          example: Ā'ishah
+        age:
+          type: integer
+          nullable: true
+          example: 25
+        city:
           type: string
           nullable: true
-          example: Doe
+          example: London
+        country:
+          type: string
+          nullable: true
+          example: United Kingdom
+        latitude:
+          type: number
+          nullable: true
+          example: 51.5074
+        longitude:
+          type: number
+          nullable: true
+          example: -0.1278
+        timezone:
+          type: string
+          nullable: true
+          description: IANA timezone, derived from the coordinates
+          example: Europe/London
         isActive:
           type: boolean
           example: true
-        emailVerified:
-          type: boolean
-          example: false
-        emailVerifiedAt:
-          type: string
-          format: date-time
-          nullable: true
         lastLoginAt:
-          type: string
-          format: date-time
-          nullable: true
-        passwordChangedAt:
           type: string
           format: date-time
           nullable: true
@@ -269,10 +299,7 @@ paths:
                   format: email
                   example: user@example.com
                 password:
-                  type: string
-                  format: password
-                  minLength: 8
-                  example: SecurePass123
+                  $ref: '#/components/schemas/Password'
       responses:
         '201':
           description: User registered successfully, verification email sent
@@ -631,10 +658,7 @@ paths:
                   pattern: ^\d{6}$
                   example: '123456'
                 newPassword:
-                  type: string
-                  format: password
-                  minLength: 8
-                  example: NewSecurePass123
+                  $ref: '#/components/schemas/Password'
       responses:
         '200':
           description: Password reset successful
@@ -779,9 +803,9 @@ paths:
                 currentPassword:
                   type: string
                   format: password
+                  description: Checked against the stored password only (no format rules)
                 newPassword:
-                  type: string
-                  format: password
+                  $ref: '#/components/schemas/Password'
       responses:
         '200':
           description: Password changed; returns the user and new tokens
@@ -822,7 +846,13 @@ paths:
       summary: List active sessions (devices)
       description: >-
         Returns the signed-in user's active sessions, most recently used first.
-        `current` marks the session making this request.
+        `current` marks the session making this request. Device names come from
+        the User-Agent header the client sends. **Muhasabah apps must send**
+        `Muhasabah/<appVersion> (<device>; <OS name> <OS version>)`, for example
+        `Muhasabah/1.0 (iPhone; iOS 18)` or `Muhasabah/1.2 (Pixel 8; Android
+        15)`. Browsers are recognised automatically (e.g. `Chrome on Windows`).
+        Anything else (such as a default `okhttp/4.12`) shows as `Unknown
+        device`.
       security:
         - BearerAuth: []
       responses:
@@ -843,9 +873,24 @@ paths:
                       properties:
                         id:
                           type: string
+                        deviceName:
+                          type: string
+                          description: >-
+                            Readable device name, e.g. `iPhone · iOS 18` or
+                            `Chrome on Windows`; `Unknown device` if the client
+                            did not identify itself properly
+                          example: iPhone · iOS 18
+                        appVersion:
+                          type: string
+                          nullable: true
+                          description: >-
+                            App version, when the client sends the Muhasabah
+                            User-Agent
+                          example: '1.0'
                         userAgent:
                           type: string
                           nullable: true
+                          description: Raw User-Agent as sent by the client
                         ipAddress:
                           type: string
                           nullable: true
@@ -941,7 +986,10 @@ paths:
                 password:
                   type: string
                   format: password
-                  example: CurrentPassword123
+                  description: >-
+                    The account's current password (checked against the stored
+                    password only)
+                  example: Current#Pass123
                 confirmation:
                   type: string
                   deprecated: true
@@ -5341,7 +5389,11 @@ paths:
       tags:
         - Users
       summary: Request email change
-      description: Initiate email change by sending OTP to new email address
+      description: >-
+        Initiate an email change by sending a code to the NEW address. Requires
+        the account's current password. When the change is confirmed, a notice
+        is emailed to the OLD address. Wrong passwords count against the same
+        5-per-15-minutes budget as change password and delete account.
       security:
         - BearerAuth: []
       requestBody:
@@ -5352,11 +5404,16 @@ paths:
               type: object
               required:
                 - newEmail
+                - password
               properties:
                 newEmail:
                   type: string
                   format: email
                   example: newemail@example.com
+                password:
+                  type: string
+                  format: password
+                  description: The account's current password
       responses:
         '200':
           description: Verification code sent
@@ -5379,6 +5436,12 @@ paths:
                     example: Verification code sent
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Wrong password (`error.code` is `INVALID_PASSWORD`)
           content:
             application/json:
               schema:
