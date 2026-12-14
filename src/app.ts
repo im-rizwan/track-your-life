@@ -1,4 +1,4 @@
-import express, { Application } from 'express';
+import express, { Application, RequestHandler } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
@@ -54,40 +54,64 @@ export const createApp = (): Application => {
   app.use(
     cors({
       origin: config.cors.origin,
-      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
       maxAge: 86400, // 24 hours
     })
   );
 
-  // Rate limiting (already configured)
+  // Rate-limit rejections use the same JSON error envelope as every other
+  // error response so clients can parse them uniformly. `RateLimit-Reset`
+  // (seconds until the window resets) is set by `standardHeaders: true`.
+  const rateLimitHandler =
+    (message: string): RequestHandler =>
+    (_req, res) => {
+      res.status(429).json({
+        success: false,
+        error: { code: 'RATE_LIMITED', message },
+      });
+    };
+
+  // Rate limiting
   const limiter = rateLimit({
     windowMs: config.rateLimit.windowMs,
     max: config.rateLimit.max,
-    message: 'Too many requests from this IP, please try again later.',
+    handler: rateLimitHandler('Too many requests from this IP, please try again later.'),
     standardHeaders: true,
     legacyHeaders: false,
-    // Skip rate limiting for health checks
-    skip: (req) => req.path === '/health',
+    // Skip rate limiting for health checks. This middleware is mounted at
+    // '/api/', so req.path is relative to the mount (e.g. '/v1/health').
+    skip: (req) => req.path.startsWith('/v1/health'),
   });
   app.use('/api/', limiter);
 
-  // Stricter rate limiting for auth endpoints
-  const authLimiter = rateLimit({
+  // Stricter rate limiting for auth endpoints.
+  // Login only counts failed attempts, so legitimate users (including many
+  // behind one shared IP) aren't locked out by successful logins. Register
+  // counts every request to limit account/email spam.
+  const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: config.env === 'test' ? 10000 : 5, // relaxed in test env
-    message: 'Too many authentication attempts, please try again later.',
+    handler: rateLimitHandler('Too many authentication attempts, please try again later.'),
+    skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
   });
-  app.use('/api/v1/auth/login', authLimiter);
-  app.use('/api/v1/auth/register', authLimiter);
+  const registerLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: config.env === 'test' ? 10000 : 5,
+    handler: rateLimitHandler('Too many authentication attempts, please try again later.'),
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+  app.use('/api/v1/auth/login', loginLimiter);
+  app.use('/api/v1/auth/register', registerLimiter);
 
   // OTP brute-force protection (10 attempts per 15 minutes)
   const otpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: config.env === 'test' ? 10000 : 10,
-    message: 'Too many OTP verification attempts, please try again later.',
+    handler: rateLimitHandler('Too many OTP verification attempts, please try again later.'),
     standardHeaders: true,
     legacyHeaders: false,
   });
@@ -100,7 +124,7 @@ export const createApp = (): Application => {
   const emailLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: config.env === 'test' ? 10000 : 3,
-    message: 'Too many email requests, please try again later.',
+    handler: rateLimitHandler('Too many email requests, please try again later.'),
     standardHeaders: true,
     legacyHeaders: false,
   });

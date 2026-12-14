@@ -40,7 +40,7 @@ services:
       JWT_REFRESH_EXPIRES_IN: 7d
       CORS_ORIGIN: '*'
       RATE_LIMIT_WINDOW_MS: 900000
-      RATE_LIMIT_MAX_REQUESTS: 100
+      RATE_LIMIT_MAX_REQUESTS: 300
       LOG_LEVEL: debug
     ports:
       - '3000:3000'

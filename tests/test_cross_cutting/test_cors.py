@@ -41,6 +41,24 @@ class TestCors:
         allowed_methods = resp.headers["access-control-allow-methods"]
         assert "GET" in allowed_methods
         assert "POST" in allowed_methods
+        # Regression: PUT was missing, which broke every PUT route from browsers
+        assert "PUT" in allowed_methods
+        assert "PATCH" in allowed_methods
+        assert "DELETE" in allowed_methods
+
+    def test_cors_preflight_allows_put(self, api_client):
+        """A preflight for a PUT request (e.g. PUT /users/profile) is allowed."""
+        resp = api_client.session.options(
+            f"{api_client.base_url}/api/v1/users/profile",
+            headers={
+                "Origin": "http://example.com",
+                "Access-Control-Request-Method": "PUT",
+                "Access-Control-Request-Headers": "Authorization, Content-Type",
+            },
+        )
+
+        assert resp.status_code in (200, 204)
+        assert "PUT" in resp.headers["access-control-allow-methods"]
 
     def test_cors_does_not_include_credentials_header(self, api_client):
         """Response must NOT include Access-Control-Allow-Credentials.
