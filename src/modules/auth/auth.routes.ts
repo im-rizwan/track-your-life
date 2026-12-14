@@ -11,6 +11,9 @@ import { forgotPasswordSchema } from './dto/forgot-password.dto';
 import { resetPasswordSchema } from './dto/reset-password.dto';
 import { deleteAccountInitiateSchema } from './dto/delete-account-initiate.dto';
 import { deleteAccountConfirmSchema } from './dto/delete-account-confirm.dto';
+import { verifyResetOtpSchema } from './dto/verify-reset-otp.dto';
+import { changePasswordSchema } from './dto/change-password.dto';
+import { sessionIdParamSchema } from './dto/session-id.dto';
 
 const router = Router();
 const controller = new AuthController();
@@ -335,6 +338,63 @@ router.post('/resend-reset-otp', validate(resendOtpSchema), controller.resendRes
 
 /**
  * @openapi
+ * /v1/auth/verify-reset-otp:
+ *   post:
+ *     tags:
+ *       - Authentication
+ *     summary: Verify a password-reset code
+ *     description: >-
+ *       Step 1 of the two-step password reset. Checks the emailed code and, if valid,
+ *       consumes it and returns a short-lived `resetToken` (valid 10 minutes, single
+ *       use) to send to `POST /auth/reset-password` together with the new password.
+ *       Shares the 10-attempts-per-15-minutes OTP limit.
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - otp
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               otp:
+ *                 type: string
+ *                 pattern: '^\d{6}$'
+ *                 example: "123456"
+ *     responses:
+ *       200:
+ *         description: Code verified
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     resetToken:
+ *                       type: string
+ *                     expiresInSeconds:
+ *                       type: integer
+ *                       example: 600
+ *       422:
+ *         description: Invalid or expired code
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
+router.post('/verify-reset-otp', validate(verifyResetOtpSchema), controller.verifyResetOtp);
+
+/**
+ * @openapi
  * /v1/auth/reset-password:
  *   post:
  *     tags:
@@ -351,10 +411,12 @@ router.post('/resend-reset-otp', validate(resendOtpSchema), controller.resendRes
  *           schema:
  *             type: object
  *             required:
- *               - email
- *               - otp
  *               - newPassword
+ *             description: Send either `resetToken` (from /auth/verify-reset-otp) or both `email` and `otp`.
  *             properties:
+ *               resetToken:
+ *                 type: string
+ *                 description: Token from POST /auth/verify-reset-otp
  *               email:
  *                 type: string
  *                 format: email
@@ -385,7 +447,7 @@ router.post('/resend-reset-otp', validate(resendOtpSchema), controller.resendRes
  *                   type: string
  *                   example: Password reset successful
  *       422:
- *         description: Invalid or expired OTP
+ *         description: Invalid or expired OTP (`error.code` is `INVALID_RESET_TOKEN` for a bad reset token)
  *         content:
  *           application/json:
  *             schema:
@@ -500,6 +562,159 @@ router.post('/logout', validate(refreshTokenSchema), controller.logout);
  *               $ref: '#/components/schemas/Error'
  */
 router.post('/logout-all', authenticate, controller.logoutAll);
+
+/**
+ * @openapi
+ * /v1/auth/password:
+ *   put:
+ *     tags:
+ *       - Authentication
+ *     summary: Change password (signed in)
+ *     description: >-
+ *       Changes the password. Every session is signed out (all refresh tokens deleted,
+ *       all access tokens invalidated immediately) and a fresh session for the current
+ *       device is returned. Failed attempts are limited to 5 per 15 minutes per IP.
+ *     security:
+ *       - BearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - currentPassword
+ *               - newPassword
+ *             properties:
+ *               currentPassword:
+ *                 type: string
+ *                 format: password
+ *               newPassword:
+ *                 type: string
+ *                 format: password
+ *     responses:
+ *       200:
+ *         description: Password changed; returns the user and new tokens
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   $ref: '#/components/schemas/AuthResponse'
+ *       401:
+ *         description: Not signed in or session expired
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       403:
+ *         description: Wrong current password (`error.code` is `INVALID_PASSWORD`)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       422:
+ *         description: New password invalid, or the same as the current one (`PASSWORD_UNCHANGED`)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
+router.put('/password', authenticate, validate(changePasswordSchema), controller.changePassword);
+
+/**
+ * @openapi
+ * /v1/auth/sessions:
+ *   get:
+ *     tags:
+ *       - Authentication
+ *     summary: List active sessions (devices)
+ *     description: Returns the signed-in user's active sessions, most recently used first. `current` marks the session making this request.
+ *     security:
+ *       - BearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Sessions
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id:
+ *                         type: string
+ *                       userAgent:
+ *                         type: string
+ *                         nullable: true
+ *                       ipAddress:
+ *                         type: string
+ *                         nullable: true
+ *                       createdAt:
+ *                         type: string
+ *                         format: date-time
+ *                       lastUsedAt:
+ *                         type: string
+ *                         format: date-time
+ *                       current:
+ *                         type: boolean
+ *       401:
+ *         description: Not signed in or session expired
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
+router.get('/sessions', authenticate, controller.listSessions);
+
+/**
+ * @openapi
+ * /v1/auth/sessions/{id}:
+ *   delete:
+ *     tags:
+ *       - Authentication
+ *     summary: Sign out one session (device)
+ *     description: Revokes the session immediately (its access and refresh tokens stop working).
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Session signed out
+ *       401:
+ *         description: Not signed in or session expired
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       404:
+ *         description: No such session for this user (`SESSION_NOT_FOUND`)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ */
+router.delete(
+  '/sessions/:id',
+  authenticate,
+  validate(sessionIdParamSchema),
+  controller.revokeSession
+);
 
 /**
  * @openapi

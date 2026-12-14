@@ -1,7 +1,7 @@
 import { User } from '@prisma/client';
 
 // Public user type (excludes sensitive fields)
-export type PublicUser = Omit<User, 'password'>;
+export type PublicUser = Omit<User, 'password' | 'tokenVersion'>;
 
 // User creation data
 export interface CreateUserData {

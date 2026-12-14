@@ -45,9 +45,12 @@ export class AuthRepository {
 
   // Refresh token queries
   async createRefreshToken(data: {
+    id?: string;
     token: string;
     userId: string;
     expiresAt: Date;
+    userAgent?: string;
+    ipAddress?: string;
   }): Promise<RefreshToken> {
     return prisma.refreshToken.create({
       data,
@@ -67,6 +70,67 @@ export class AuthRepository {
     await prisma.refreshToken.deleteMany({
       where: { token },
     });
+  }
+
+  /**
+   * Rotate a refresh token in place (same row id => stable session id).
+   * Atomic: only one of several concurrent callers presenting the same old token
+   * can win; the rest get `false`.
+   */
+  async rotateRefreshToken(
+    oldToken: string,
+    data: { token: string; expiresAt: Date; userAgent?: string; ipAddress?: string }
+  ): Promise<boolean> {
+    const result = await prisma.refreshToken.updateMany({
+      where: { token: oldToken },
+      data: {
+        token: data.token,
+        expiresAt: data.expiresAt,
+        lastUsedAt: new Date(),
+        ...(data.userAgent !== undefined && { userAgent: data.userAgent }),
+        ...(data.ipAddress !== undefined && { ipAddress: data.ipAddress }),
+      },
+    });
+    return result.count === 1;
+  }
+
+  async findSessionById(id: string): Promise<{ userId: string } | null> {
+    return prisma.refreshToken.findUnique({
+      where: { id },
+      select: { userId: true },
+    });
+  }
+
+  async listSessions(
+    userId: string
+  ): Promise<Pick<RefreshToken, 'id' | 'userAgent' | 'ipAddress' | 'createdAt' | 'lastUsedAt'>[]> {
+    return prisma.refreshToken.findMany({
+      where: { userId, expiresAt: { gt: new Date() } },
+      select: { id: true, userAgent: true, ipAddress: true, createdAt: true, lastUsedAt: true },
+      orderBy: { lastUsedAt: 'desc' },
+    });
+  }
+
+  /** Delete one session. Returns false if it doesn't exist or belongs to someone else. */
+  async deleteSession(userId: string, id: string): Promise<boolean> {
+    const result = await prisma.refreshToken.deleteMany({ where: { id, userId } });
+    return result.count > 0;
+  }
+
+  /**
+   * Revoke every session of a user: bump tokenVersion (kills all outstanding
+   * access tokens) and delete all refresh tokens. Optionally changes other user
+   * fields (e.g. the password) in the same transaction. Returns the updated user.
+   */
+  async revokeAllSessions(userId: string, userData: Partial<User> = {}): Promise<User> {
+    const [user] = await prisma.$transaction([
+      prisma.user.update({
+        where: { id: userId },
+        data: { ...userData, tokenVersion: { increment: 1 } },
+      }),
+      prisma.refreshToken.deleteMany({ where: { userId } }),
+    ]);
+    return user;
   }
 
   async deleteUserRefreshTokens(userId: string): Promise<void> {

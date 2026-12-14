@@ -35,6 +35,10 @@ model User {
 
   // Session Management
   lastLoginAt DateTime?
+  // Bumped to instantly invalidate every outstanding access token (logout-all,
+  // password reset, password change). Access tokens carry the value they were
+  // issued with and are rejected when it no longer matches.
+  tokenVersion Int @default(0)
 
   // Account Status
   isActive Boolean @default(true)
@@ -142,6 +146,12 @@ model RefreshToken {
   token     String   @unique
   expiresAt DateTime
   createdAt DateTime @default(now())
+
+  // Device/session metadata (the row id doubles as the session id: the token
+  // string is rotated in place on refresh, the id stays stable)
+  userAgent  String?
+  ipAddress  String?
+  lastUsedAt DateTime @default(now())
 
   @@index([userId])
   @@index([expiresAt])

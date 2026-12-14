@@ -11,6 +11,15 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { DeleteAccountInitiateDto } from './dto/delete-account-initiate.dto';
 import { DeleteAccountConfirmDto } from './dto/delete-account-confirm.dto';
+import { VerifyResetOtpDto } from './dto/verify-reset-otp.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { SessionMeta } from './types/auth.types';
+
+// Client metadata stored with a session so the user can recognise their devices
+const sessionMeta = (req: Request): SessionMeta => ({
+  ipAddress: req.ip || req.socket.remoteAddress,
+  userAgent: req.get('user-agent'),
+});
 
 export class AuthController {
   private service: AuthService;
@@ -27,7 +36,7 @@ export class AuthController {
 
   verifyEmail = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
     const { email, otp } = req.body as VerifyEmailDto;
-    const result = await this.service.verifyEmail(email, otp);
+    const result = await this.service.verifyEmail(email, otp, sessionMeta(req));
     sendSuccess(res, result, 'Email verified successfully');
   });
 
@@ -39,15 +48,14 @@ export class AuthController {
 
   login = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
     const data = req.body as LoginDto;
-    const ipAddress = req.ip || req.socket.remoteAddress;
-    const userAgent = req.get('user-agent');
+    const { ipAddress, userAgent } = sessionMeta(req);
     const result = await this.service.login(data, ipAddress, userAgent);
     sendSuccess(res, result, 'Login successful');
   });
 
   refreshToken = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
     const { refreshToken } = req.body as RefreshTokenDto;
-    const tokens = await this.service.refreshAccessToken(refreshToken);
+    const tokens = await this.service.refreshAccessToken(refreshToken, sessionMeta(req));
     sendSuccess(res, tokens, 'Token refreshed successfully');
   });
 
@@ -83,9 +91,48 @@ export class AuthController {
   });
 
   resetPassword = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const { email, otp, newPassword } = req.body as ResetPasswordDto;
-    const result = await this.service.resetPassword(email, otp, newPassword);
+    const body = req.body as ResetPasswordDto;
+    const result = await this.service.resetPassword(body, sessionMeta(req));
     sendSuccess(res, result, 'Password reset successful');
+  });
+
+  verifyResetOtp = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+    const { email, otp } = req.body as VerifyResetOtpDto;
+    const result = await this.service.verifyResetOtp(email, otp);
+    sendSuccess(res, result, 'Code verified');
+  });
+
+  changePassword = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      throw new Error('User not authenticated');
+    }
+    const { currentPassword, newPassword } = req.body as ChangePasswordDto;
+    const result = await this.service.changePassword(
+      userId,
+      currentPassword,
+      newPassword,
+      sessionMeta(req)
+    );
+    sendSuccess(res, result, 'Password changed successfully');
+  });
+
+  listSessions = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      throw new Error('User not authenticated');
+    }
+    const sessions = await this.service.listSessions(userId, req.sessionId);
+    sendSuccess(res, sessions, 'Sessions retrieved');
+  });
+
+  revokeSession = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      throw new Error('User not authenticated');
+    }
+    await this.service.revokeSession(userId, req.params.id as string);
+    sendSuccess(res, null, 'Session signed out');
   });
 
   deleteAccountInitiate = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {

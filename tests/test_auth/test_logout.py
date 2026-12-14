@@ -30,8 +30,9 @@ class TestLogout:
         resp = api_client.refresh(refresh_token)
         assert_unauthorized(resp)
 
-    def test_logout_access_token_still_works(self, api_client, registered_user):
-        """After logout, the access token is NOT revoked (still valid until expiry)."""
+    def test_logout_access_token_stops_working(self, api_client, registered_user):
+        """After logout, that session's access token is rejected immediately
+        (the session no longer exists), not just when it expires."""
         access_token = registered_user["tokens"]["accessToken"]
         refresh_token = registered_user["tokens"]["refreshToken"]
 
@@ -39,7 +40,8 @@ class TestLogout:
 
         headers = {"Authorization": f"Bearer {access_token}"}
         resp = api_client.get_session(headers)
-        assert_success(resp)
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "SESSION_REVOKED"
 
     def test_logout_missing_token_returns_422(self, api_client):
         """Missing refreshToken field returns 422."""
@@ -101,13 +103,15 @@ class TestLogoutAll:
         resp2 = api_client.refresh(second_refresh)
         assert_unauthorized(resp2)
 
-    def test_logout_all_access_token_still_works(self, api_client, registered_user):
-        """After logout-all, the access token used to invoke it still works until expiry."""
+    def test_logout_all_access_token_stops_working(self, api_client, registered_user):
+        """After logout-all, the access token used to invoke it is rejected
+        immediately (tokenVersion was bumped), not just when it expires."""
         headers = get_auth_headers(registered_user["tokens"])
         api_client.logout_all(headers)
 
         resp = api_client.get_session(headers)
-        assert_success(resp)
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "SESSION_REVOKED"
 
     def test_logout_all_invalid_token_returns_401(self, api_client):
         """Logout-all with an invalid Bearer token returns 401."""

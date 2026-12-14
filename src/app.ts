@@ -107,6 +107,18 @@ export const createApp = (): Application => {
   app.use('/api/v1/auth/login', loginLimiter);
   app.use('/api/v1/auth/register', registerLimiter);
 
+  // Changing the password requires the current one: count only failed attempts
+  // so a stolen session can't be used to brute-force it.
+  const changePasswordLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: config.env === 'test' ? 10000 : 5,
+    handler: rateLimitHandler('Too many attempts, please try again later.'),
+    skipSuccessfulRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+  app.use('/api/v1/auth/password', changePasswordLimiter);
+
   // OTP brute-force protection (10 attempts per 15 minutes)
   const otpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -116,6 +128,7 @@ export const createApp = (): Application => {
     legacyHeaders: false,
   });
   app.use('/api/v1/auth/verify-email', otpLimiter);
+  app.use('/api/v1/auth/verify-reset-otp', otpLimiter);
   app.use('/api/v1/auth/reset-password', otpLimiter);
   app.use('/api/v1/auth/delete-account/confirm', otpLimiter);
   app.use('/api/v1/users/email/confirm', otpLimiter);

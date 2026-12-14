@@ -59,7 +59,7 @@ export class UsersRepository {
 
   // Remove password from user object
   excludePassword(user: User): PublicUser {
-    const { password: _password, ...userWithoutPassword } = user;
+    const { password: _password, tokenVersion: _tokenVersion, ...userWithoutPassword } = user;
     return userWithoutPassword;
   }
 

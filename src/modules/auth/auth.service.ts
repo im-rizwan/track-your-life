@@ -5,6 +5,7 @@ import { config } from '../../core/config/env.config';
 import {
   UnauthorizedError,
   ForbiddenError,
+  NotFoundError,
   ConflictError,
   ValidationError,
 } from '../../core/errors/app-error';
@@ -14,7 +15,9 @@ import {
   AuthResponse,
   DecodedToken,
   JwtSignOptions,
+  SessionMeta,
 } from './types/auth.types';
+import { PublicUser } from '../../core/types/express';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { User, OtpPurpose } from '@prisma/client';
@@ -80,22 +83,43 @@ export class AuthService {
     }
   }
 
-  // Store refresh token in database
-  private async storeRefreshToken(userId: string, token: string): Promise<void> {
-    const decoded = this.verifyRefreshToken(token);
-    const expiresAt = new Date(decoded.exp * 1000);
+  // Keep stored client metadata bounded
+  private cleanMeta(meta?: SessionMeta): { userAgent?: string; ipAddress?: string } {
+    return {
+      userAgent: meta?.userAgent?.slice(0, 255),
+      ipAddress: meta?.ipAddress?.slice(0, 64),
+    };
+  }
+
+  // Start a brand-new session (new refresh-token row; its id is the session id)
+  private async startSession(user: User, meta?: SessionMeta): Promise<AuthTokens> {
+    const sid = crypto.randomUUID();
+    const payload: TokenPayload = {
+      userId: user.id,
+      email: user.email,
+      sid,
+      tv: user.tokenVersion,
+    };
+
+    const accessToken = this.generateAccessToken(payload);
+    const refreshToken = this.generateRefreshToken(payload);
+    const decoded = this.verifyRefreshToken(refreshToken);
 
     await this.repository.createRefreshToken({
-      token,
-      userId,
-      expiresAt,
+      id: sid,
+      token: refreshToken,
+      userId: user.id,
+      expiresAt: new Date(decoded.exp * 1000),
+      ...this.cleanMeta(meta),
     });
+
+    return { accessToken, refreshToken };
   }
 
   // Remove password from user object
-  private excludePassword(user: User): Omit<User, 'password'> {
-    const { password: _password, ...userWithoutPassword } = user;
-    return userWithoutPassword;
+  private excludePassword(user: User): PublicUser {
+    const { password: _password, tokenVersion: _tokenVersion, ...publicUser } = user;
+    return publicUser;
   }
 
   // Generate 6-digit OTP
@@ -189,7 +213,7 @@ export class AuthService {
   }
 
   // Verify email with OTP
-  async verifyEmail(email: string, otp: string): Promise<AuthResponse> {
+  async verifyEmail(email: string, otp: string, meta?: SessionMeta): Promise<AuthResponse> {
     // Find user by email
     const user = await this.repository.findUserByEmail(email);
 
@@ -221,24 +245,11 @@ export class AuthService {
       isEmailVerified: true,
     });
 
-    // Generate tokens
-    const tokenPayload: TokenPayload = {
-      userId: updatedUser.id,
-      email: updatedUser.email,
-    };
-
-    const accessToken = this.generateAccessToken(tokenPayload);
-    const refreshToken = this.generateRefreshToken(tokenPayload);
-
-    // Store refresh token
-    await this.storeRefreshToken(updatedUser.id, refreshToken);
+    const tokens = await this.startSession(updatedUser, meta);
 
     return {
       user: this.excludePassword(updatedUser),
-      tokens: {
-        accessToken,
-        refreshToken,
-      },
+      tokens,
     };
   }
 
@@ -403,20 +414,118 @@ export class AuthService {
     };
   }
 
-  // Reset password with OTP.
-  // Returns fresh tokens (like verify-email) so the client can sign the user in
-  // straight away. All previously issued refresh tokens are revoked. A
-  // successful reset also proves control of the inbox, so it marks the email
-  // as verified (covers "forgot password" on a never-verified account).
-  async resetPassword(email: string, otp: string, newPassword: string): Promise<AuthResponse> {
-    // Find user by email
+  // --- Password reset -----------------------------------------------------
+
+  // Reset tokens are signed with a key derived from (but different from) the
+  // access-token secret, so a reset token can never be used as an access token.
+  private get resetTokenSecret(): string {
+    return crypto
+      .createHmac('sha256', config.jwt.secret)
+      .update('password-reset-token')
+      .digest('hex');
+  }
+
+  // Fingerprint of the current password hash. Embedded in the reset token so it
+  // stops working the moment the password changes (single use, stateless).
+  private passwordFingerprint(user: User): string {
+    return crypto.createHash('sha256').update(user.password).digest('hex').slice(0, 16);
+  }
+
+  private static readonly RESET_TOKEN_TTL_SECONDS = 10 * 60;
+
+  // Step 1 of the two-step reset: check the emailed code and swap it for a
+  // short-lived reset token. The code is consumed here.
+  async verifyResetOtp(
+    email: string,
+    otp: string
+  ): Promise<{ resetToken: string; expiresInSeconds: number }> {
+    const user = await this.repository.findUserByEmail(email);
+
+    if (!user) {
+      throw new ValidationError('Invalid or expired OTP');
+    }
+
+    const otpMatch = await this.findMatchingOtp(user.id, otp, OtpPurpose.PASSWORD_RESET);
+
+    if (!otpMatch) {
+      throw new ValidationError('Invalid or expired OTP');
+    }
+
+    if (!user.isActive) {
+      throw new UnauthorizedError('Account is deactivated', 'ACCOUNT_DEACTIVATED');
+    }
+
+    const claimed = await this.repository.claimOtp(otpMatch.id);
+    if (!claimed) {
+      throw new ValidationError('Invalid or expired OTP');
+    }
+
+    const resetToken = jwt.sign(
+      { userId: user.id, purpose: 'password_reset', pv: this.passwordFingerprint(user) },
+      this.resetTokenSecret,
+      { expiresIn: AuthService.RESET_TOKEN_TTL_SECONDS, algorithm: 'HS256' }
+    );
+
+    return { resetToken, expiresInSeconds: AuthService.RESET_TOKEN_TTL_SECONDS };
+  }
+
+  // Reset the password using either the reset token from verifyResetOtp
+  // (preferred) or the raw emailed code (single-step, kept for older clients).
+  async resetPassword(
+    input: { resetToken?: string; email?: string; otp?: string; newPassword: string },
+    meta?: SessionMeta
+  ): Promise<AuthResponse> {
+    let user: User;
+
+    if (input.resetToken) {
+      user = await this.userFromResetToken(input.resetToken);
+    } else {
+      user = await this.claimUserWithOtp(input.email as string, input.otp as string);
+    }
+
+    return this.completePasswordReset(user, input.newPassword, meta);
+  }
+
+  private async userFromResetToken(resetToken: string): Promise<User> {
+    const invalid = (): ValidationError =>
+      new ValidationError('Invalid or expired reset token', 'INVALID_RESET_TOKEN');
+
+    let decoded: { userId?: string; purpose?: string; pv?: string };
+    try {
+      decoded = jwt.verify(resetToken, this.resetTokenSecret, { algorithms: ['HS256'] }) as {
+        userId?: string;
+        purpose?: string;
+        pv?: string;
+      };
+    } catch {
+      throw invalid();
+    }
+
+    if (decoded.purpose !== 'password_reset' || !decoded.userId) {
+      throw invalid();
+    }
+
+    const user = await this.repository.findUserById(decoded.userId);
+    // The fingerprint no longer matches once the password has been changed,
+    // which makes each reset token single-use.
+    if (!user || decoded.pv !== this.passwordFingerprint(user)) {
+      throw invalid();
+    }
+
+    if (!user.isActive) {
+      throw new UnauthorizedError('Account is deactivated', 'ACCOUNT_DEACTIVATED');
+    }
+
+    return user;
+  }
+
+  private async claimUserWithOtp(email: string, otp: string): Promise<User> {
     const user = await this.repository.findUserByEmail(email);
 
     if (!user) {
       throw new ValidationError('Invalid email or OTP');
     }
 
-    // Find and verify OTP (bcrypt comparison)
     const otpMatch = await this.findMatchingOtp(user.id, otp, OtpPurpose.PASSWORD_RESET);
 
     if (!otpMatch) {
@@ -436,32 +545,69 @@ export class AuthService {
       throw new ValidationError('Invalid or expired OTP');
     }
 
-    // Hash new password
+    return user;
+  }
+
+  // Set the new password, revoke every session (refresh tokens deleted and
+  // access tokens invalidated via tokenVersion), mark the email verified (the
+  // user just proved they control the inbox) and sign the user in.
+  private async completePasswordReset(
+    user: User,
+    newPassword: string,
+    meta?: SessionMeta
+  ): Promise<AuthResponse> {
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
-    // Update password (and verify the email, see above)
-    const updatedUser = await this.repository.updateUser(user.id, {
+    const updatedUser = await this.repository.revokeAllSessions(user.id, {
       password: hashedPassword,
       isEmailVerified: true,
     });
 
-    // Revoke every existing session, then start a new one
-    await this.repository.deleteUserRefreshTokens(user.id);
-
-    const tokenPayload: TokenPayload = {
-      userId: updatedUser.id,
-      email: updatedUser.email,
-    };
-    const accessToken = this.generateAccessToken(tokenPayload);
-    const refreshToken = this.generateRefreshToken(tokenPayload);
-    await this.storeRefreshToken(updatedUser.id, refreshToken);
+    const tokens = await this.startSession(updatedUser, meta);
 
     return {
       user: this.excludePassword(updatedUser),
-      tokens: {
-        accessToken,
-        refreshToken,
-      },
+      tokens,
+    };
+  }
+
+  // Change password for a signed-in user. Revokes every other session and
+  // returns fresh tokens for the current device.
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    meta?: SessionMeta
+  ): Promise<AuthResponse> {
+    const user = await this.repository.findUserById(userId);
+
+    if (!user) {
+      throw new UnauthorizedError('User not found');
+    }
+
+    const isCurrentValid = await bcrypt.compare(currentPassword, user.password);
+    if (!isCurrentValid) {
+      throw new ForbiddenError('Current password is incorrect', 'INVALID_PASSWORD');
+    }
+
+    if (currentPassword === newPassword) {
+      throw new ValidationError(
+        'New password must be different from the current password',
+        'PASSWORD_UNCHANGED'
+      );
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+
+    const updatedUser = await this.repository.revokeAllSessions(userId, {
+      password: hashedPassword,
+    });
+
+    const tokens = await this.startSession(updatedUser, meta);
+
+    return {
+      user: this.excludePassword(updatedUser),
+      tokens,
     };
   }
 
@@ -601,29 +747,17 @@ export class AuthService {
     // Update last login
     await this.repository.updateLastLogin(user.id);
 
-    // Generate tokens
-    const tokenPayload: TokenPayload = {
-      userId: user.id,
-      email: user.email,
-    };
-
-    const accessToken = this.generateAccessToken(tokenPayload);
-    const refreshToken = this.generateRefreshToken(tokenPayload);
-
-    // Store refresh token
-    await this.storeRefreshToken(user.id, refreshToken);
+    const tokens = await this.startSession(user, { ipAddress, userAgent });
 
     return {
       user: this.excludePassword(user),
-      tokens: {
-        accessToken,
-        refreshToken,
-      },
+      tokens,
     };
   }
 
-  // Refresh access token
-  async refreshAccessToken(refreshToken: string): Promise<AuthTokens> {
+  // Refresh access token. The refresh token is rotated in place, so the
+  // session id stays the same for the life of the session.
+  async refreshAccessToken(refreshToken: string, meta?: SessionMeta): Promise<AuthTokens> {
     // Verify refresh token
     const decoded = this.verifyRefreshToken(refreshToken);
 
@@ -645,18 +779,27 @@ export class AuthService {
       throw new UnauthorizedError('Account is deactivated');
     }
 
-    // Generate new tokens
+    // Generate new tokens, bound to the same session and the current tokenVersion
     const tokenPayload: TokenPayload = {
       userId: decoded.userId,
       email: decoded.email,
+      sid: storedToken.id,
+      tv: storedToken.user.tokenVersion,
     };
 
     const newAccessToken = this.generateAccessToken(tokenPayload);
     const newRefreshToken = this.generateRefreshToken(tokenPayload);
+    const newDecoded = this.verifyRefreshToken(newRefreshToken);
 
-    // Delete old refresh token and store new one
-    await this.repository.deleteRefreshToken(refreshToken);
-    await this.storeRefreshToken(decoded.userId, newRefreshToken);
+    // Atomic swap: if a concurrent request already rotated this token, fail
+    const rotated = await this.repository.rotateRefreshToken(refreshToken, {
+      token: newRefreshToken,
+      expiresAt: new Date(newDecoded.exp * 1000),
+      ...this.cleanMeta(meta),
+    });
+    if (!rotated) {
+      throw new UnauthorizedError('Invalid refresh token');
+    }
 
     return {
       accessToken: newAccessToken,
@@ -669,19 +812,65 @@ export class AuthService {
     await this.repository.deleteRefreshToken(refreshToken);
   }
 
-  // Logout from all devices (invalidate all refresh tokens)
+  // Logout from all devices: delete all refresh tokens AND invalidate every
+  // outstanding access token (tokenVersion bump), effective immediately.
   async logoutAll(userId: string): Promise<void> {
-    await this.repository.deleteUserRefreshTokens(userId);
+    await this.repository.revokeAllSessions(userId);
   }
 
-  // Get user by ID (for auth middleware)
-  async getUserById(userId: string): Promise<Omit<User, 'password'> | null> {
-    const user = await this.repository.findUserById(userId);
+  // Authenticate a bearer access token for the auth middleware. Beyond the JWT
+  // signature/expiry this checks, against the database, that the user exists and
+  // is active, the token's tokenVersion is current, and its session still exists.
+  async authenticateAccessToken(token: string): Promise<{ user: PublicUser; sessionId?: string }> {
+    const decoded = this.verifyAccessToken(token);
+
+    const user = await this.repository.findUserById(decoded.userId);
 
     if (!user) {
-      return null;
+      throw new UnauthorizedError('User not found');
     }
 
-    return this.excludePassword(user);
+    // login() already blocks deactivated accounts, but a token issued before
+    // deactivation would otherwise keep working until it expires.
+    if (!user.isActive) {
+      throw new UnauthorizedError('Account is deactivated');
+    }
+
+    // Tokens issued before tokenVersion existed carry no `tv`; treat as 0.
+    if ((decoded.tv ?? 0) !== user.tokenVersion) {
+      throw new UnauthorizedError('Session has been revoked', 'SESSION_REVOKED');
+    }
+
+    // The session may have been signed out individually. Tokens issued before
+    // sessions carried an id (no `sid`) skip this check.
+    if (decoded.sid) {
+      const session = await this.repository.findSessionById(decoded.sid);
+      if (!session || session.userId !== user.id) {
+        throw new UnauthorizedError('Session has been revoked', 'SESSION_REVOKED');
+      }
+    }
+
+    return { user: this.excludePassword(user), sessionId: decoded.sid };
+  }
+
+  // --- Sessions ---------------------------------------------------------------
+
+  async listSessions(userId: string, currentSessionId?: string) {
+    const sessions = await this.repository.listSessions(userId);
+    return sessions.map((session) => ({
+      id: session.id,
+      userAgent: session.userAgent,
+      ipAddress: session.ipAddress,
+      createdAt: session.createdAt,
+      lastUsedAt: session.lastUsedAt,
+      current: session.id === currentSessionId,
+    }));
+  }
+
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const deleted = await this.repository.deleteSession(userId, sessionId);
+    if (!deleted) {
+      throw new NotFoundError('Session not found', 'SESSION_NOT_FOUND');
+    }
   }
 }
