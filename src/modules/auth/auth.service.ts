@@ -2,7 +2,12 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { config } from '../../core/config/env.config';
-import { UnauthorizedError, ConflictError, ValidationError } from '../../core/errors/app-error';
+import {
+  UnauthorizedError,
+  ForbiddenError,
+  ConflictError,
+  ValidationError,
+} from '../../core/errors/app-error';
 import {
   TokenPayload,
   AuthTokens,
@@ -95,7 +100,7 @@ export class AuthService {
 
   // Generate 6-digit OTP
   private generateOtp(): string {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+    return crypto.randomInt(100000, 1000000).toString();
   }
 
   // Hash OTP before storage (skipped in test mode for DB-readable OTPs)
@@ -249,9 +254,12 @@ export class AuthService {
       };
     }
 
-    // Check if already verified
+    // Already verified: respond exactly like the unknown-email case (and send
+    // nothing) so this endpoint can't be used to learn which emails have accounts.
     if (user.isEmailVerified) {
-      throw new ConflictError('Email already verified');
+      return {
+        message: 'If the email exists and is not verified, a new verification code has been sent.',
+      };
     }
 
     // Generate new OTP
@@ -395,12 +403,12 @@ export class AuthService {
     };
   }
 
-  // Reset password with OTP
-  async resetPassword(
-    email: string,
-    otp: string,
-    newPassword: string
-  ): Promise<{ message: string }> {
+  // Reset password with OTP.
+  // Returns fresh tokens (like verify-email) so the client can sign the user in
+  // straight away. All previously issued refresh tokens are revoked. A
+  // successful reset also proves control of the inbox, so it marks the email
+  // as verified (covers "forgot password" on a never-verified account).
+  async resetPassword(email: string, otp: string, newPassword: string): Promise<AuthResponse> {
     // Find user by email
     const user = await this.repository.findUserByEmail(email);
 
@@ -415,6 +423,12 @@ export class AuthService {
       throw new ValidationError('Invalid or expired OTP');
     }
 
+    // Only someone holding a valid code reaches this point, so it's safe to
+    // say why the reset can't proceed. Checked before claiming the code.
+    if (!user.isActive) {
+      throw new UnauthorizedError('Account is deactivated', 'ACCOUNT_DEACTIVATED');
+    }
+
     // Atomically claim the OTP — if a concurrent request already won this
     // race, treat it the same as an invalid OTP rather than proceeding.
     const claimed = await this.repository.claimOtp(otpMatch.id);
@@ -425,25 +439,34 @@ export class AuthService {
     // Hash new password
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
-    // Update user password
-    await this.repository.updateUser(user.id, {
+    // Update password (and verify the email, see above)
+    const updatedUser = await this.repository.updateUser(user.id, {
       password: hashedPassword,
+      isEmailVerified: true,
     });
 
-    // Delete all refresh tokens (invalidate all sessions)
+    // Revoke every existing session, then start a new one
     await this.repository.deleteUserRefreshTokens(user.id);
 
+    const tokenPayload: TokenPayload = {
+      userId: updatedUser.id,
+      email: updatedUser.email,
+    };
+    const accessToken = this.generateAccessToken(tokenPayload);
+    const refreshToken = this.generateRefreshToken(tokenPayload);
+    await this.storeRefreshToken(updatedUser.id, refreshToken);
+
     return {
-      message: 'Password reset successful. Please log in with your new password.',
+      user: this.excludePassword(updatedUser),
+      tokens: {
+        accessToken,
+        refreshToken,
+      },
     };
   }
 
   // Initiate account deletion
-  async initiateAccountDeletion(
-    userId: string,
-    password: string,
-    confirmation: string
-  ): Promise<{ message: string }> {
+  async initiateAccountDeletion(userId: string, password: string): Promise<{ message: string }> {
     // Get user
     const user = await this.repository.findUserById(userId);
 
@@ -454,12 +477,9 @@ export class AuthService {
     // Verify password
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
-      throw new UnauthorizedError('Invalid password');
-    }
-
-    // Verify confirmation (already validated by Zod, but double-check)
-    if (confirmation !== 'DELETE') {
-      throw new ValidationError('Confirmation must be exactly "DELETE"');
+      // 403, not 401: the user IS authenticated, so clients can tell "wrong
+      // password" apart from "session expired" (which is 401).
+      throw new ForbiddenError('Invalid password', 'INVALID_PASSWORD');
     }
 
     // Generate OTP
@@ -541,26 +561,21 @@ export class AuthService {
     const user = await this.repository.findUserByEmail(data.email);
 
     if (!user) {
-      throw new UnauthorizedError('Invalid email or password');
-    }
-
-    // Check if account is active
-    if (!user.isActive) {
-      throw new UnauthorizedError('Account is deactivated');
-    }
-
-    // Check if email is verified
-    if (!user.isEmailVerified) {
-      throw new UnauthorizedError('Please verify your email first');
+      throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
     // Check for account lockout (5 failed attempts in last 15 minutes)
     const recentFailedAttempts = await this.repository.countRecentFailedAttempts(user.id, 15);
     if (recentFailedAttempts >= 5) {
-      throw new UnauthorizedError('Too many failed login attempts. Account locked for 15 minutes.');
+      throw new UnauthorizedError(
+        'Too many failed login attempts. Account locked for 15 minutes.',
+        'ACCOUNT_LOCKED'
+      );
     }
 
-    // Verify password
+    // Verify the password FIRST. Account state (unverified / deactivated) is
+    // only revealed to someone who knows the password; otherwise anyone could
+    // probe which emails are registered-but-unverified.
     const isPasswordValid = await bcrypt.compare(data.password, user.password);
     if (!isPasswordValid) {
       // Record failed login attempt
@@ -570,7 +585,17 @@ export class AuthService {
         userAgent,
       });
 
-      throw new UnauthorizedError('Invalid email or password');
+      throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
+    }
+
+    // Check if account is active
+    if (!user.isActive) {
+      throw new UnauthorizedError('Account is deactivated', 'ACCOUNT_DEACTIVATED');
+    }
+
+    // Check if email is verified (the client routes to the verify-email screen)
+    if (!user.isEmailVerified) {
+      throw new UnauthorizedError('Please verify your email first', 'EMAIL_NOT_VERIFIED');
     }
 
     // Update last login

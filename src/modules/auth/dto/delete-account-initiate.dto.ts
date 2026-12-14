@@ -1,12 +1,13 @@
 import { z } from 'zod';
-import { passwordSchema } from '../../../core/utils/common-schemas';
-
 export const deleteAccountInitiateSchema = z.object({
   body: z.object({
-    password: passwordSchema,
-    confirmation: z.string().refine((val) => val === 'DELETE', {
-      message: 'Confirmation must be exactly "DELETE" (case-sensitive)',
-    }),
+    // Only checked against the stored hash, so no complexity rules here: a wrong
+    // password must produce INVALID_PASSWORD, not a validation error.
+    password: z.string().min(1, 'Password is required').max(1024),
+    // Deprecated and ignored. Clients used to send the literal "DELETE"; the
+    // password plus the emailed code are the real confirmation. Still accepted
+    // so older clients keep working.
+    confirmation: z.string().optional(),
   }),
 });
 

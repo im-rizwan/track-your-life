@@ -6,11 +6,17 @@ const swaggerDefinition = {
   info: {
     title: 'Muhasabah API',
     version: '1.0.0',
-    description:
-      'Production-grade Node.js + Express REST API with TypeScript, Prisma, and PostgreSQL',
+    description: [
+      'REST API for the Muhasabah app.',
+      '',
+      '**Auth lifetimes:** access token 15 minutes; refresh token 7 days (rotated on every refresh; there is no "remember me" option). Email OTP codes (verification, password reset, account deletion) are valid for 2 minutes; there is no server-side resend cooldown, but each IP may request at most 3 emails per 15 minutes.',
+      '',
+      '**Rate limits (per IP, per 15 minutes):** 500 requests overall; 5 failed logins; 5 registrations; 10 OTP verification attempts; 3 email-sending requests. Exceeding a limit returns HTTP 429 with `error.code = RATE_LIMITED` and a `RateLimit-Reset` header.',
+      '',
+      '**Passwords:** 8-72 bytes (non-Latin characters take 2-4 bytes each), with an uppercase letter, a lowercase letter, a digit and a special character. Spaces and Unicode are allowed.',
+    ].join('\n'),
     contact: {
-      name: 'API Support',
-      email: 'support@trackyrlife.com',
+      name: 'Muhasabah API Support',
     },
     license: {
       name: 'MIT',

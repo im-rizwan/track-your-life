@@ -4,7 +4,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from utils.auth_helpers import unique_email, create_verified_user
-from utils.db import get_latest_otp, expire_otp
+from utils.db import get_latest_otp, expire_otp, get_user_field
 from utils.assertions import (
     assert_success,
     assert_unauthorized,
@@ -115,6 +115,43 @@ class TestResetPassword:
         otp = get_latest_otp(db_connection, email, "PASSWORD_RESET")
         resp = api_client.reset_password(email, otp, "NewP@ss123")
         assert_success(resp)
+
+    def test_reset_password_returns_usable_session(
+        self, api_client, registered_user, db_connection
+    ):
+        """Reset returns user + tokens (like verify-email); the tokens work."""
+        email = registered_user["email"]
+        api_client.forgot_password(email)
+        db_connection.commit()
+
+        otp = get_latest_otp(db_connection, email, "PASSWORD_RESET")
+        body = assert_success(api_client.reset_password(email, otp, "NewP@ss123"))
+
+        data = body["data"]
+        assert data["user"]["email"] == email
+        assert "password" not in data["user"]
+        tokens = data["tokens"]
+
+        resp = api_client.get_session({"Authorization": f"Bearer {tokens['accessToken']}"})
+        assert_success(resp)
+        assert_success(api_client.refresh(tokens["refreshToken"]))
+
+    def test_reset_password_marks_unverified_email_verified(
+        self, api_client, db_connection
+    ):
+        """Completing a reset proves inbox control, so an unverified account
+        becomes verified and can log in straight away."""
+        email = unique_email()
+        assert api_client.register(email, "Test@12345").status_code == 201
+        api_client.forgot_password(email)
+        db_connection.commit()
+
+        otp = get_latest_otp(db_connection, email, "PASSWORD_RESET")
+        assert_success(api_client.reset_password(email, otp, "NewP@ss123"))
+
+        db_connection.commit()
+        assert get_user_field(db_connection, email, "isEmailVerified") is True
+        assert_success(api_client.login(email, "NewP@ss123"))
 
     def test_reset_password_can_login_with_new_password(
         self, api_client, registered_user, db_connection

@@ -11,7 +11,13 @@ export const emailSchema = z
 export const passwordSchema = z
   .string()
   .min(8, 'Password must be at least 8 characters')
-  .max(100, 'Password is too long')
+  // bcrypt silently ignores everything past 72 bytes, so reject longer input
+  // instead of accepting passwords that differ only in ignored bytes. Measured
+  // in bytes (not characters) because non-Latin characters use 2-4 bytes each.
+  .refine((val) => Buffer.byteLength(val, 'utf8') <= 72, {
+    message:
+      'Password is too long (maximum 72 bytes; non-Latin characters count as 2-4 bytes each)',
+  })
   .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
   .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
   .regex(/[0-9]/, 'Password must contain at least one number')
@@ -73,3 +79,8 @@ export const trackingPaginationSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'endDate must be YYYY-MM-DD')
     .optional(),
 });
+
+// Display names: any Unicode letter or combining mark (Arabic, Urdu, accented
+// Latin, ...), spaces, hyphens, apostrophes (straight and typographic), and
+// zero-width non-joiner (used in Urdu/Persian names).
+export const DISPLAY_NAME_PATTERN = /^[\p{L}\p{M}\s'’\-\u200C]+$/u;

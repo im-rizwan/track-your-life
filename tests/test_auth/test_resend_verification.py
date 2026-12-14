@@ -7,7 +7,6 @@ from utils.auth_helpers import unique_email
 from utils.db import get_latest_otp
 from utils.assertions import (
     assert_success,
-    assert_conflict,
     assert_validation_error,
 )
 
@@ -24,12 +23,27 @@ class TestResendVerification:
         resp = api_client.resend_verification(email)
         assert_success(resp)
 
-    def test_resend_verification_already_verified_returns_409(
+    def test_resend_verification_already_verified_looks_like_unknown_email(
         self, api_client, registered_user
     ):
-        """Resending for an already-verified user returns 409."""
-        resp = api_client.resend_verification(registered_user["email"])
-        assert_conflict(resp)
+        """An already-verified email gets the same 200 + message as an unknown
+        one, so the endpoint can't be used to discover registered accounts."""
+        verified = api_client.resend_verification(registered_user["email"])
+        unknown = api_client.resend_verification(f"nobody_{unique_email()}")
+        body_verified = assert_success(verified)
+        body_unknown = assert_success(unknown)
+        assert body_verified == body_unknown
+
+    def test_resend_verification_already_verified_sends_no_otp(
+        self, api_client, registered_user, db_connection
+    ):
+        """No new verification code is created for an already-verified user."""
+        db_connection.commit()
+        before = get_latest_otp(db_connection, registered_user["email"], "EMAIL_VERIFICATION")
+        api_client.resend_verification(registered_user["email"])
+        db_connection.commit()
+        after = get_latest_otp(db_connection, registered_user["email"], "EMAIL_VERIFICATION")
+        assert before == after
 
     def test_resend_verification_nonexistent_email_returns_200(self, api_client):
         """Non-existent email still returns 200 (no information leakage)."""

@@ -93,8 +93,8 @@ export class AuthController {
     if (!userId) {
       throw new Error('User not authenticated');
     }
-    const { password, confirmation } = req.body as DeleteAccountInitiateDto;
-    const result = await this.service.initiateAccountDeletion(userId, password, confirmation);
+    const { password } = req.body as DeleteAccountInitiateDto;
+    const result = await this.service.initiateAccountDeletion(userId, password);
     sendSuccess(res, result, 'Account deletion initiated');
   });
 

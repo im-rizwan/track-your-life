@@ -72,6 +72,58 @@ class TestLoginFailure:
         assert "verify" in body["error"]["message"].lower()
 
 
+class TestLoginErrorCodes:
+    """Machine-readable error codes, and no account-state leak before the password."""
+
+    def test_wrong_password_code(self, api_client, registered_user):
+        resp = api_client.login(registered_user["email"], "Wr0ng@Pass!")
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "INVALID_CREDENTIALS"
+
+    def test_unknown_email_code(self, api_client):
+        resp = api_client.login("nobody@nowhere.com", "Test@12345")
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "INVALID_CREDENTIALS"
+
+    def test_unverified_email_correct_password_code(self, api_client, unverified_user):
+        """Correct password + unverified email -> EMAIL_NOT_VERIFIED."""
+        resp = api_client.login(unverified_user["email"], unverified_user["password"])
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "EMAIL_NOT_VERIFIED"
+
+    def test_unverified_email_wrong_password_reveals_nothing(self, api_client, unverified_user):
+        """Wrong password for an unverified account must look like any other
+        failed login, not reveal that the account exists and is unverified."""
+        resp = api_client.login(unverified_user["email"], "Wr0ng@Pass!")
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "INVALID_CREDENTIALS"
+        assert "verify" not in body["error"]["message"].lower()
+
+    def test_deactivated_account_correct_password_code(
+        self, api_client, registered_user, db_connection
+    ):
+        cur = db_connection.cursor()
+        cur.execute('UPDATE "User" SET "isActive" = false WHERE email = %s', (registered_user["email"],))
+        db_connection.commit()
+        cur.close()
+
+        resp = api_client.login(registered_user["email"], registered_user["password"])
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "ACCOUNT_DEACTIVATED"
+
+        # Wrong password must not reveal deactivation
+        resp = api_client.login(registered_user["email"], "Wr0ng@Pass!")
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "INVALID_CREDENTIALS"
+
+    def test_locked_account_code(self, api_client, registered_user):
+        for _ in range(5):
+            api_client.login(registered_user["email"], "Wr0ng@Pass!")
+        resp = api_client.login(registered_user["email"], "Wr0ng@Pass!")
+        body = assert_unauthorized(resp)
+        assert body["error"]["code"] == "ACCOUNT_LOCKED"
+
+
 class TestLoginAccountLocking:
     """Account lockout after failed attempts."""
 

@@ -82,6 +82,33 @@ class TestCompleteOnboarding:
 
         assert_validation_error(resp)
 
+    @pytest.mark.parametrize(
+        "name", ["محمد", "Ā'ishah", "Abd'Allah", "Zoë Müller", "عبد الله", "Mary-Jane"]
+    )
+    def test_onboarding_unicode_display_names_accepted(self, api_client, auth_headers, name):
+        """Arabic script, accents and apostrophes are valid in display names."""
+        resp = api_client.post(
+            ONBOARDING_URL, json=onboarding_payload(displayName=name), headers=auth_headers
+        )
+        body = assert_success(resp)
+        assert body["data"]["displayName"] == name
+
+    @pytest.mark.parametrize("name", ["John3", "<script>", "Bob_x", "a@b", "Joe;DROP"])
+    def test_onboarding_display_name_bad_characters_rejected(self, api_client, auth_headers, name):
+        """Digits and symbols are still rejected."""
+        resp = api_client.post(
+            ONBOARDING_URL, json=onboarding_payload(displayName=name), headers=auth_headers
+        )
+        assert_validation_error(resp)
+
+    def test_onboarding_age_is_optional(self, api_client, auth_headers):
+        """Age can be omitted entirely."""
+        payload = onboarding_payload()
+        del payload["age"]
+        resp = api_client.post(ONBOARDING_URL, json=payload, headers=auth_headers)
+        body = assert_success(resp)
+        assert body["data"]["age"] is None
+
     def test_onboarding_display_name_too_short_returns_422(
         self, api_client, auth_headers
     ):

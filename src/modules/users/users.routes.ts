@@ -73,8 +73,8 @@ router.get('/profile', controller.getProfile);
  *                 type: string
  *                 minLength: 2
  *                 maxLength: 50
- *                 pattern: '^[a-zA-Z\s-]+$'
- *                 example: John Doe
+ *                 description: Unicode letters and combining marks (Arabic, Urdu, accented Latin, ...), spaces, hyphens and apostrophes
+ *                 example: Ā'ishah Abd'Allah
  *               age:
  *                 type: integer
  *                 minimum: 6
@@ -151,7 +151,6 @@ router.put('/profile', validate(updateProfileSchema), controller.updateProfile);
  *             type: object
  *             required:
  *               - displayName
- *               - age
  *               - city
  *               - country
  *             properties:
@@ -159,8 +158,8 @@ router.put('/profile', validate(updateProfileSchema), controller.updateProfile);
  *                 type: string
  *                 minLength: 2
  *                 maxLength: 50
- *                 pattern: '^[a-zA-Z\s-]+$'
- *                 example: John Doe
+ *                 description: Unicode letters and combining marks (Arabic, Urdu, accented Latin, ...), spaces, hyphens and apostrophes
+ *                 example: Ā'ishah Abd'Allah
  *               age:
  *                 type: integer
  *                 minimum: 6

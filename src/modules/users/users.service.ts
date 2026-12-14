@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { randomInt } from 'crypto';
 import { UsersRepository } from './users.repository';
 import { CreateUserData, UpdateUserData, PublicUser } from './types/user.types';
 import { ConflictError, NotFoundError, ValidationError } from '../../core/errors/app-error';
@@ -16,7 +17,7 @@ export class UsersService {
 
   // Generate 6-digit OTP
   private generateOtp(): string {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+    return randomInt(100000, 1000000).toString();
   }
 
   // Hash OTP before storage (skipped in test mode for DB-readable OTPs)
@@ -166,7 +167,7 @@ export class UsersService {
     // Prepare update data
     const updateData: UpdateUserData = {
       displayName: data.displayName,
-      age: data.age,
+      ...(data.age !== undefined && { age: data.age }),
       city: data.city,
       country: data.country,
       latitude: data.latitude,
@@ -204,7 +205,7 @@ export class UsersService {
     userId: string,
     data: {
       displayName: string;
-      age: number;
+      age?: number;
       city: string;
       country: string;
       latitude?: number;

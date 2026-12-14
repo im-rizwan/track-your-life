@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DISPLAY_NAME_PATTERN } from '../../../core/utils/common-schemas';
 
 export const updateProfileSchema = z.object({
   body: z
@@ -8,7 +9,10 @@ export const updateProfileSchema = z.object({
         .trim()
         .min(2, 'Display name must be at least 2 characters')
         .max(50, 'Display name must be at most 50 characters')
-        .regex(/^[a-zA-Z\s-]+$/, 'Display name can only contain letters, spaces, and hyphens')
+        .regex(
+          DISPLAY_NAME_PATTERN,
+          'Display name can only contain letters, spaces, hyphens, and apostrophes'
+        )
         .transform((val) => val.replace(/\s+/g, ' '))
         .optional(),
       age: z.number().int().min(6).max(120).optional(),

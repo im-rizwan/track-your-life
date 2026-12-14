@@ -77,6 +77,29 @@ class TestRegisterDuplicate:
 class TestRegisterPasswordValidation:
     """Password validation rules."""
 
+    def test_register_password_72_bytes_accepted(self, api_client):
+        """Exactly 72 bytes (bcrypt's limit) is accepted."""
+        password = "Aa1!" + "x" * 68
+        assert len(password.encode()) == 72
+        resp = api_client.register(unique_email(), password)
+        assert_created(resp)
+
+    def test_register_password_over_72_bytes_rejected(self, api_client):
+        """bcrypt ignores bytes past 72, so longer passwords are rejected rather
+        than silently truncated."""
+        password = "Aa1!" + "x" * 69
+        assert len(password.encode()) == 73
+        resp = api_client.register(unique_email(), password)
+        assert_validation_error(resp)
+
+    def test_register_password_multibyte_counts_bytes(self, api_client):
+        """30 Arabic letters (2 bytes each) + 'Aa1!' = 64 bytes: accepted;
+        40 of them = 84 bytes: rejected."""
+        ok = "Aa1!" + "م" * 30
+        too_long = "Aa1!" + "م" * 40
+        assert_created(api_client.register(unique_email(), ok))
+        assert_validation_error(api_client.register(unique_email(), too_long))
+
     def test_register_password_too_short(self, api_client):
         """Password shorter than 8 characters is rejected."""
         resp = api_client.register(unique_email(), "Te@1abc")

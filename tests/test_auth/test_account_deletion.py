@@ -9,6 +9,7 @@ from utils.auth_helpers import (
 )
 from utils.db import get_latest_otp, user_exists
 from utils.assertions import (
+    assert_error,
     assert_success,
     assert_unauthorized,
     assert_validation_error,
@@ -41,32 +42,41 @@ class TestDeleteAccountInitiate:
         )
         assert otp is not None
 
-    def test_initiate_wrong_password_returns_401(
+    def test_initiate_wrong_password_returns_403_invalid_password(
         self, api_client, auth_headers
     ):
-        """Wrong password returns 401."""
+        """Wrong password returns 403 INVALID_PASSWORD (401 is reserved for
+        'not signed in', so clients can tell the two apart)."""
         resp = api_client.delete_account_initiate(auth_headers, "Wr0ng@Pass!")
-        assert_unauthorized(resp)
+        assert_error(resp, 403, "INVALID_PASSWORD")
 
-    def test_initiate_wrong_confirmation_returns_422(
+    def test_initiate_wrong_password_not_meeting_complexity_rules_returns_403(
+        self, api_client, auth_headers
+    ):
+        """A wrong password that wouldn't pass the complexity rules is still just
+        'wrong password', not a validation error."""
+        resp = api_client.delete_account_initiate(auth_headers, "abc")
+        assert_error(resp, 403, "INVALID_PASSWORD")
+
+    def test_initiate_confirmation_is_ignored(
         self, api_client, registered_user, auth_headers
     ):
-        """Confirmation text other than 'DELETE' returns 422."""
+        """The legacy 'DELETE' confirmation is no longer required or checked."""
         resp = api_client.delete_account_initiate(
-            auth_headers, registered_user["password"], confirmation="delete"
+            auth_headers, registered_user["password"], confirmation="anything"
         )
-        assert_validation_error(resp)
+        assert_success(resp)
 
-    def test_initiate_missing_confirmation_returns_422(
+    def test_initiate_without_confirmation_succeeds(
         self, api_client, registered_user, auth_headers
     ):
-        """Missing confirmation field returns 422."""
+        """Omitting the confirmation field is fine."""
         resp = api_client.post(
             "/api/v1/auth/delete-account/initiate",
             headers=auth_headers,
             json={"password": registered_user["password"]},
         )
-        assert_validation_error(resp)
+        assert_success(resp)
 
     def test_initiate_no_auth_returns_401(self, api_client):
         """No auth token returns 401."""

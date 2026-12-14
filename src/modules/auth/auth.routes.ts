@@ -144,7 +144,11 @@ router.post('/verify-email', validate(verifyEmailSchema), controller.verifyEmail
  *     tags:
  *       - Authentication
  *     summary: Resend email verification OTP
- *     description: Send a new verification OTP to the user's email address
+ *     description: >-
+ *       Send a new verification OTP to the user's email address. Always responds 200
+ *       with the same message, whether or not the email exists or is already
+ *       verified, so account existence is not revealed. Codes expire after 2 minutes;
+ *       at most 3 emails per 15 minutes per IP.
  *     requestBody:
  *       required: true
  *       content:
@@ -178,12 +182,6 @@ router.post('/verify-email', validate(verifyEmailSchema), controller.verifyEmail
  *                 message:
  *                   type: string
  *                   example: Verification code sent
- *       409:
- *         description: Email already verified
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/Error'
  */
 router.post('/resend-verification', validate(resendOtpSchema), controller.resendVerificationOtp);
 
@@ -230,7 +228,22 @@ router.post('/resend-verification', validate(resendOtpSchema), controller.resend
  *                   type: string
  *                   example: Login successful
  *       401:
- *         description: Invalid credentials
+ *         description: >-
+ *           Login refused. `error.code` is one of `INVALID_CREDENTIALS` (unknown
+ *           email or wrong password), `ACCOUNT_LOCKED` (5 failed attempts in
+ *           15 minutes; retry after 15 minutes), `EMAIL_NOT_VERIFIED` (route the
+ *           user to the verify-email screen) or `ACCOUNT_DEACTIVATED`.
+ *           `EMAIL_NOT_VERIFIED` and `ACCOUNT_DEACTIVATED` are only returned when
+ *           the password is correct.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       429:
+ *         description: >-
+ *           Too many failed login attempts from this IP (5 per 15 minutes;
+ *           successful logins are not counted). `error.code` is `RATE_LIMITED`;
+ *           the `RateLimit-Reset` header gives seconds until the window resets.
  *         content:
  *           application/json:
  *             schema:
@@ -327,7 +340,10 @@ router.post('/resend-reset-otp', validate(resendOtpSchema), controller.resendRes
  *     tags:
  *       - Authentication
  *     summary: Reset password
- *     description: Reset user password with verified OTP and invalidate all sessions
+ *     description: >-
+ *       Reset the password with the emailed OTP. All existing sessions are revoked
+ *       and a new session is returned (user + tokens), so the client can sign the
+ *       user in directly. A successful reset also marks the email as verified.
  *     requestBody:
  *       required: true
  *       content:
@@ -364,11 +380,10 @@ router.post('/resend-reset-otp', validate(resendOtpSchema), controller.resendRes
  *                   type: boolean
  *                   example: true
  *                 data:
- *                   type: object
- *                   properties:
- *                     message:
- *                       type: string
- *                       example: Password reset successful. Please log in with your new password.
+ *                   $ref: '#/components/schemas/AuthResponse'
+ *                 message:
+ *                   type: string
+ *                   example: Password reset successful
  *       422:
  *         description: Invalid or expired OTP
  *         content:
@@ -536,7 +551,6 @@ router.get('/session', authenticate, controller.me);
  *             type: object
  *             required:
  *               - password
- *               - confirmation
  *             properties:
  *               password:
  *                 type: string
@@ -544,8 +558,8 @@ router.get('/session', authenticate, controller.me);
  *                 example: CurrentPassword123
  *               confirmation:
  *                 type: string
- *                 example: DELETE
- *                 description: Must be exactly "DELETE" (case-sensitive)
+ *                 deprecated: true
+ *                 description: Ignored. Older clients sent "DELETE"; no longer required.
  *     responses:
  *       200:
  *         description: Account deletion initiated
@@ -564,7 +578,13 @@ router.get('/session', authenticate, controller.me);
  *                       type: string
  *                       example: Account deletion OTP sent to your email. Please verify to complete deletion.
  *       401:
- *         description: Unauthorized or invalid password
+ *         description: Not signed in or session expired
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       403:
+ *         description: Wrong password (`error.code` is `INVALID_PASSWORD`)
  *         content:
  *           application/json:
  *             schema:
