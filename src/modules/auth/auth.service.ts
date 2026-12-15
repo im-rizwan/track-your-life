@@ -812,12 +812,14 @@ export class AuthService {
       if (unknownEmailAttempts.isBlocked(data.email)) {
         throw verificationRequired();
       }
-      if (unknownEmailAttempts.record(data.email) >= MAX_FAILED_LOGINS) {
+      const attempts = unknownEmailAttempts.record(data.email);
+      // Spend the same bcrypt time a real account would, including on the
+      // attempt that locks it, so response time doesn't tell which emails
+      // are registered.
+      await bcrypt.compare(data.password, await dummyPasswordHash());
+      if (attempts >= MAX_FAILED_LOGINS) {
         throw verificationRequired();
       }
-      // Spend the same bcrypt time a real account would, so response time
-      // doesn't tell which emails are registered.
-      await bcrypt.compare(data.password, await dummyPasswordHash());
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 

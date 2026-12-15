@@ -91,18 +91,28 @@ export const passwordGuessLimiter: RequestHandler = perUserLimiter({
   message: 'Too many incorrect password attempts, please try again later.',
 });
 
-/** The account behind a valid access token, or null. Only reads the token. */
+const tokenUsers = new WeakMap<Request, string | null>();
+
+/**
+ * The account behind a valid access token, or null. Only reads the token.
+ * Checked once per request, so the limit and the key always agree.
+ */
 const signedInUserOf = (req: Request): string | null => {
+  if (tokenUsers.has(req)) return tokenUsers.get(req) ?? null;
+  let userId: string | null = null;
   const header = req.get('authorization');
-  if (!header?.startsWith('Bearer ')) return null;
-  try {
-    const decoded = jwt.verify(header.slice(7), config.jwt.secret, {
-      algorithms: ['HS256'],
-    }) as { userId?: unknown };
-    return typeof decoded.userId === 'string' ? decoded.userId : null;
-  } catch {
-    return null;
+  if (header?.startsWith('Bearer ')) {
+    try {
+      const decoded = jwt.verify(header.slice(7), config.jwt.secret, {
+        algorithms: ['HS256'],
+      }) as { userId?: unknown };
+      userId = typeof decoded.userId === 'string' ? decoded.userId : null;
+    } catch {
+      userId = null;
+    }
   }
+  tokenUsers.set(req, userId);
+  return userId;
 };
 
 /**

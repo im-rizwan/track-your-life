@@ -1,5 +1,6 @@
 """Jumu'ah is only on Fridays, and on a Friday it takes Zuhr's place."""
 
+import uuid
 from datetime import date, timedelta
 
 import pytest
@@ -19,6 +20,18 @@ def _last_friday():
 
 def _thursday_before():
     return (date.fromisoformat(_last_friday()) - timedelta(days=1)).isoformat()
+
+
+def _add_legacy_zuhr(db_connection, jummah_id):
+    """A Zuhr saved next to a Jumu'ah on the same Friday, as was possible before these checks."""
+    with db_connection.cursor() as cur:
+        cur.execute(
+            'INSERT INTO "DailyPrayerLog" (id, "userId", "prayerName", "prayerStatusId", date, "updatedAt") '
+            'SELECT %s, "userId", \'ZUHR\', "prayerStatusId", date, now() FROM "DailyPrayerLog" WHERE id = %s',
+            ("clegacyzuhr" + uuid.uuid4().hex[:14], jummah_id),
+        )
+        cur.execute('SELECT id FROM "DailyPrayerLog" WHERE id LIKE %s', ("clegacyzuhr%",))
+        return cur.fetchall()[-1][0]
 
 
 def _log(api_client, headers, status_id, name, day):
@@ -85,3 +98,21 @@ def test_switching_friday_zuhr_to_jummah_is_fine(api_client, auth_headers, praye
     resp = api_client.put(f"{DAILY}/{log['id']}", json={"prayerName": "JUMMAH"}, headers=auth_headers)
     assert_success(resp)
     assert resp.json()["data"]["prayerName"] == "JUMMAH"
+
+
+def test_logs_saved_before_the_checks_can_still_be_edited(
+    api_client, auth_headers, prayer_status_id, db_connection
+):
+    """A Friday with both Zuhr and Jumu'ah from before can still be edited, as long as the
+    edit doesn't change the prayer or the day."""
+    jummah = assert_created(
+        _log(api_client, auth_headers, prayer_status_id, "JUMMAH", _last_friday())
+    )["data"]
+    zuhr_id = _add_legacy_zuhr(db_connection, jummah["id"])
+    resp = api_client.put(
+        f"{DAILY}/{zuhr_id}",
+        json={"prayerName": "ZUHR", "date": _last_friday(), "khushuRating": 4},
+        headers=auth_headers,
+    )
+    assert_success(resp)
+    assert resp.json()["data"]["khushuRating"] == 4

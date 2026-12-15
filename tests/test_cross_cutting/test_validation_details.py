@@ -64,3 +64,12 @@ def test_non_validation_errors_have_no_details(api_client, auth_headers):
     resp = api_client.get("/api/v1/prayer-times/config", headers=auth_headers)
     body = assert_error(resp, 404)
     assert "details" not in body["error"]
+
+
+def test_a_badly_formatted_date_gets_one_error(api_client, auth_headers):
+    """The format error alone, not also 'not a real date' and 'out of range'."""
+    resp = api_client.get("/api/v1/tracking/dhikr", params={"startDate": "2026/12/01"}, headers=auth_headers)
+    body = assert_error(resp, 422, "VALIDATION_ERROR")
+    on_field = [d for d in body["error"]["details"] if d["path"] == "startDate"]
+    assert len(on_field) == 1, on_field
+    assert "YYYY-MM-DD" in on_field[0]["message"]

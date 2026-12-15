@@ -57,7 +57,7 @@ export const isCalendarDate = (value: string): boolean => {
 export const calendarDateSchema = (name = 'Date') =>
   z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, `${name} must be in YYYY-MM-DD format`)
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { message: `${name} must be in YYYY-MM-DD format`, abort: true })
     .refine(isCalendarDate, `${name} is not a real calendar date`);
 
 // Date string for tracking logs: YYYY-MM-DD, must be ≤ today and ≥ 1 year ago.

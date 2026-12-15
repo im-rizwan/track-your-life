@@ -70,7 +70,9 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
       }
       if (existing.statusCode === null) {
         // The first request never finished (the server stopped mid-request),
-        // so let this retry run instead of refusing it for a day.
+        // so let this retry run instead of refusing it for a day. Trade-off:
+        // if the server stopped after the first request's database write but
+        // before its response was saved, the retry runs the write again.
         await prisma.idempotencyKey.deleteMany({ where: { userId, key, statusCode: null } });
         return idempotency(req, res, next);
       }
@@ -107,19 +109,23 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
     // "still being processed" for 24 hours while the log had been saved.
     // The reply goes out once the response is saved, so a retry sent right
     // after the reply is replayed rather than refused as still running.
-    let saved = false;
+    // Only the first response counts. While it is being saved nothing has
+    // been sent yet, so a later attempt to respond (an error after res.json)
+    // is ignored instead of going out first.
+    let ending = false;
     const originalEnd = res.end.bind(res) as (...args: unknown[]) => Response;
     res.end = ((...args: unknown[]) => {
-      if (saved) return originalEnd(...args);
-      saved = true;
+      if (ending) return res;
+      ending = true;
+      const status = res.statusCode;
       const where = { userId_key: { userId, key } };
       const save =
-        res.statusCode >= 500
+        status >= 500
           ? prisma.idempotencyKey.delete({ where })
           : prisma.idempotencyKey.update({
               where,
               data: {
-                statusCode: res.statusCode,
+                statusCode: status,
                 responseBody: body === null ? Prisma.DbNull : (body as Prisma.InputJsonValue),
               },
             });
@@ -136,7 +142,16 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
           }
         ),
         giveUp,
-      ]).finally(() => originalEnd(...args));
+      ])
+        .finally(() => {
+          if (!res.headersSent) res.statusCode = status;
+          originalEnd(...args);
+        })
+        .catch((error: unknown) => {
+          console.error('Failed to send idempotent response', {
+            error: error instanceof Error ? error.message : error,
+          });
+        });
       return res;
     }) as Response['end'];
 

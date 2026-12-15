@@ -50,7 +50,7 @@ info:
     name: MIT
     url: https://opensource.org/licenses/MIT
 servers:
-  - url: http://localhost:3102/api
+  - url: http://localhost:3000/api
     description: Development server
   - url: https://track-your-life.onrender.com/api
 components:

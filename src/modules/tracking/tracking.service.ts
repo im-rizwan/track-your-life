@@ -121,9 +121,13 @@ export class TrackingService {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
-    if (data.prayerName || data.date) {
-      const prayerName = data.prayerName ?? log.prayerName;
-      const date = data.date ?? log.date.toISOString().split('T')[0];
+    const savedDate = log.date.toISOString().split('T')[0];
+    const prayerName = data.prayerName ?? log.prayerName;
+    const date = data.date ?? savedDate;
+    // Only check the prayer and day when one of them actually changes, so a
+    // log saved before these checks (Zuhr and Jumu'ah on one Friday) can
+    // still be edited.
+    if (prayerName !== log.prayerName || date !== savedDate) {
       this.assertJummahOnFriday(prayerName, date);
       const slot = prayerSlot(prayerName);
       return this.repo.withPrayerDayLock(userId, slot.key, date, async (tx) => {
