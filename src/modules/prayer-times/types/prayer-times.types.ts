@@ -42,6 +42,8 @@ export interface TodayPrayerTimes extends DailyPrayerTimes {
   jumuah: string | null;
   /** The person's IANA time zone the times are in; null if no location is set */
   timezone: string | null;
+  /** True when the calculation service was down and these are older cached times for today */
+  stale: boolean;
 }
 
 // Aladhan API response format

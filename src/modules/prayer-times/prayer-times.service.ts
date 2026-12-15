@@ -1,6 +1,7 @@
 import { PrayerTimesRepository } from './prayer-times.repository';
 import { CalculationMode, ApiCalculationMethod, PrayerTimeSource } from '@prisma/client';
 import {
+  AppError,
   NotFoundError,
   BadRequestError,
   ServiceUnavailableError,
@@ -181,12 +182,22 @@ export class PrayerTimesService {
     // Automatic mode - check cache first
     const cachedTimes = await this.repository.findPrayerTimesByDate(userId, today);
 
-    const times =
-      cachedTimes && this.isCacheValid(config.lastFetchedAt)
-        ? this.fromCache(cachedTimes)
-        : await this.fetchAndCachePrayerTimes(userId, user, config, today);
+    if (cachedTimes && this.isCacheValid(config.lastFetchedAt)) {
+      return this.withDayExtras(this.fromCache(cachedTimes), userId, user, config);
+    }
 
-    return this.withDayExtras(times, userId, user, config);
+    try {
+      const times = await this.fetchAndCachePrayerTimes(userId, user, config, today);
+      return this.withDayExtras(times, userId, user, config);
+    } catch (error) {
+      // When the calculation service is down, today's older cached times beat
+      // no times at all. They come back marked stale; with none cached, 503.
+      // AppError pins its prototype to AppError, so check the status, not the subclass.
+      if (cachedTimes && error instanceof AppError && error.statusCode === 503) {
+        return this.withDayExtras(this.fromCache(cachedTimes), userId, user, config, true);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -226,7 +237,8 @@ export class PrayerTimesService {
     times: DailyPrayerTimes,
     userId: string,
     user: { latitude: number | null; longitude: number | null; timezone: string | null },
-    config: PrayerTimesConfigData
+    config: PrayerTimesConfigData,
+    stale = false
   ): Promise<TodayPrayerTimes> {
     const today = new Date(times.date + 'T00:00:00.000Z');
     const isFriday = today.getUTCDay() === 5;
@@ -235,6 +247,7 @@ export class PrayerTimesService {
       tomorrowFajr: await this.getTomorrowFajr(userId, user, config, today),
       jumuah: isFriday ? times.zuhr : null,
       timezone: user.timezone,
+      stale,
     };
   }
 

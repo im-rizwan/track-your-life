@@ -68,3 +68,38 @@ def test_manual_times_use_manual_fajr_for_tomorrow(api_client, manual_prayer_con
     assert data["tomorrowFajr"] == manual_prayer_config["manualTimes"]["fajr"]
     assert data["jumuah"] == _jumuah_expected(data["date"], data["zuhr"])
     assert "timezone" in data
+
+
+# ── Service down (API check row 39) ─────────────────────────────────────────
+# The test environment can't reach the calculation service, so an expired
+# cache forces the fallback path.
+
+
+def test_service_down_returns_older_cached_times_marked_stale(
+    api_client, automatic_prayer_config, db_connection
+):
+    user_id = automatic_prayer_config["user"]["id"]
+    today = datetime.now(ZoneInfo(LA)).date()
+    _cache_row(db_connection, user_id, today, "05:40", "06:55")
+    _mark_fetched(db_connection, user_id, "now() - interval '2 days'")
+
+    resp = api_client.get(TODAY_URL, headers=automatic_prayer_config["headers"])
+    if resp.json()["data"].get("stale") is False:
+        pytest.skip("calculation service reachable here, so no fallback happened")
+
+    data = assert_success(resp)["data"]
+    assert data["stale"] is True
+    assert data["fajr"] == "05:40"
+    assert data["date"] == today.isoformat()
+
+
+def test_fresh_times_are_not_stale(api_client, automatic_prayer_config, db_connection):
+    user_id = automatic_prayer_config["user"]["id"]
+    today = datetime.now(ZoneInfo(LA)).date()
+    _cache_row(db_connection, user_id, today, "05:40", "06:55")
+    _mark_fetched(db_connection, user_id)
+
+    data = assert_success(
+        api_client.get(TODAY_URL, headers=automatic_prayer_config["headers"])
+    )["data"]
+    assert data["stale"] is False

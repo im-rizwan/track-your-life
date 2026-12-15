@@ -226,7 +226,11 @@ router.patch(
  *     tags:
  *       - Prayer Times
  *     summary: Get today's prayer times
- *     description: Retrieve today's prayer times based on user's configuration. Returns cached times if available and fresh (<24h), otherwise fetches from API.
+ *     description: >-
+ *       Retrieve today's prayer times based on user's configuration. Returns
+ *       cached times if available and fresh (<24h), otherwise fetches from API.
+ *       If the API is down and older times for today are cached, returns those
+ *       with stale true instead of 503.
  *     security:
  *       - BearerAuth: []
  *     responses:
@@ -282,6 +286,10 @@ router.patch(
  *                       nullable: true
  *                       description: IANA time zone the times are in. Null when no location is set.
  *                       example: "Asia/Kolkata"
+ *                     stale:
+ *                       type: boolean
+ *                       description: True when the calculation service was down and these are today's older cached times. Always false from refresh.
+ *                       example: false
  *                     source:
  *                       type: string
  *                       enum: [API, MANUAL]
@@ -293,7 +301,7 @@ router.patch(
  *       401:
  *         description: Unauthorized
  *       503:
- *         description: External prayer time service unavailable
+ *         description: External prayer time service unavailable and no times for today cached
  */
 router.get('/today', authenticate, controller.getTodaysPrayerTimes);
 
@@ -360,6 +368,10 @@ router.get('/today', authenticate, controller.getTodaysPrayerTimes);
  *                       nullable: true
  *                       description: IANA time zone the times are in. Null when no location is set.
  *                       example: "Asia/Kolkata"
+ *                     stale:
+ *                       type: boolean
+ *                       description: True when the calculation service was down and these are today's older cached times. Always false from refresh.
+ *                       example: false
  *                     source:
  *                       type: string
  *                       example: "API"
