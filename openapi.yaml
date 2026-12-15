@@ -5236,6 +5236,11 @@ paths:
       tags:
         - Tracking - Intentions
       summary: List intention logs
+      description: >-
+        startDate and endDate keep every hold whose range overlaps them, so
+        startDate=endDate=today lists what is held now. A hold runs from its
+        startDate (or its log date) to its endDate; with a startDate and no
+        endDate it is still going, and with neither it covers its log date.
       security:
         - BearerAuth: []
       parameters:

@@ -8,6 +8,33 @@ function buildDateWhere(startDate?: string, endDate?: string) {
   return Object.keys(dateFilter).length > 0 ? dateFilter : undefined;
 }
 
+/**
+ * Intention holds cover a range of days, so the startDate/endDate filter keeps
+ * every hold whose range overlaps it, not only holds logged inside it.
+ * A hold runs from startDate (or its log date) to endDate. With a startDate
+ * and no endDate it is still going; with neither it covers its log date only.
+ */
+function holdOverlapWhere(startDate?: string, endDate?: string) {
+  const and: object[] = [];
+  if (endDate) {
+    const filterEnd = new Date(endDate + 'T23:59:59.999Z');
+    and.push({
+      OR: [{ startDate: { lte: filterEnd } }, { startDate: null, date: { lte: filterEnd } }],
+    });
+  }
+  if (startDate) {
+    const filterStart = new Date(startDate + 'T00:00:00.000Z');
+    and.push({
+      OR: [
+        { endDate: { gte: filterStart } },
+        { endDate: null, startDate: { not: null } },
+        { endDate: null, startDate: null, date: { gte: filterStart } },
+      ],
+    });
+  }
+  return and.length > 0 ? { AND: and } : {};
+}
+
 async function paginate<T>(
   findMany: (skip: number, take: number) => Promise<T[]>,
   count: () => Promise<number>,
@@ -1012,8 +1039,7 @@ export class TrackingRepository {
 
   findIntentionLogs(userId: string, params: PaginationParams) {
     const { page, limit, startDate, endDate } = params;
-    const dateWhere = buildDateWhere(startDate, endDate);
-    const where = { userId, ...(dateWhere && { date: dateWhere }) };
+    const where = { userId, ...holdOverlapWhere(startDate, endDate) };
     return paginate(
       (skip, take) =>
         prisma.intentionLog.findMany({
