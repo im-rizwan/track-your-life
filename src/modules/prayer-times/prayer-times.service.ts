@@ -52,7 +52,7 @@ export class PrayerTimesService {
     // Verify user has location set (required for automatic mode)
     if (data.calculationMode === CalculationMode.AUTOMATIC) {
       const user = await this.usersRepository.findById(userId);
-      if (!user?.latitude || !user?.longitude) {
+      if (user?.latitude == null || user?.longitude == null) {
         throw new BadRequestError(
           'Location is required for automatic prayer times. Please enable location access.'
         );
@@ -261,7 +261,7 @@ export class PrayerTimesService {
     date: Date
   ): Promise<DailyPrayerTimes> {
     // Validate location
-    if (!user.latitude || !user.longitude) {
+    if (user.latitude == null || user.longitude == null) {
       throw new BadRequestError('User location not set. Please enable location access.');
     }
 
