@@ -26,6 +26,7 @@ function surahNameFor(surahNumber: number): string {
   return surah.name;
 }
 
+const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 export class TrackingService {
   private repo: TrackingRepository;
 
@@ -469,6 +470,9 @@ export class TrackingService {
     if (new Date(data.wakeupTime) <= new Date(data.bedtime)) {
       throw new BadRequestError('Wake up time must be after bedtime');
     }
+    if (new Date(data.wakeupTime).getTime() - new Date(data.bedtime).getTime() > MAX_SLEEP_MS) {
+      throw new BadRequestError('A night of sleep can be at most 24 hours');
+    }
     return this.repo.createSleepLog(userId, data);
   }
 
@@ -479,6 +483,9 @@ export class TrackingService {
     const wakeupTime = data.wakeupTime ?? log.wakeupTime.toISOString();
     if (new Date(wakeupTime) <= new Date(bedtime)) {
       throw new BadRequestError('Wake up time must be after bedtime');
+    }
+    if (new Date(wakeupTime).getTime() - new Date(bedtime).getTime() > MAX_SLEEP_MS) {
+      throw new BadRequestError('A night of sleep can be at most 24 hours');
     }
     return this.repo.updateSleepLog(id, data);
   }

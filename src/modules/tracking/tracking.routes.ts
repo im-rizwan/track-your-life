@@ -629,7 +629,7 @@ router.get('/dhikr', authenticate, validate(listDhikrLogSchema), controller.list
  *             required: [dhikrTypeId, count, date]
  *             properties:
  *               dhikrTypeId: { type: string }
- *               count: { type: integer, minimum: 1 }
+ *               count: { type: integer, minimum: 1, maximum: 100000 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
@@ -682,7 +682,7 @@ router.get('/dhikr/:id', authenticate, validate(idParamSchema), controller.getDh
  *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               dhikrTypeId: { type: string }
- *               count: { type: integer, minimum: 1 }
+ *               count: { type: integer, minimum: 1, maximum: 100000 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
@@ -1044,7 +1044,7 @@ router.get(
  *             properties:
  *               subjectId: { type: string }
  *               studyModeId: { type: string }
- *               durationMins: { type: integer, minimum: 1 }
+ *               durationMins: { type: integer, minimum: 1, maximum: 1440 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
@@ -1108,7 +1108,7 @@ router.get(
  *             properties:
  *               subjectId: { type: string }
  *               studyModeId: { type: string }
- *               durationMins: { type: integer, minimum: 1 }
+ *               durationMins: { type: integer, minimum: 1, maximum: 1440 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
@@ -1351,7 +1351,7 @@ router.get('/fitness', authenticate, validate(listFitnessLogSchema), controller.
  *               fitnessActivityId: { type: string }
  *               fitnessIntensityId: { type: string }
  *               quantity: { type: integer, minimum: 1 }
- *               quantityUnit: { type: string, maxLength: 20 }
+ *               quantityUnit: { type: string, enum: [minutes, km, laps, steps, reps] }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
@@ -1411,7 +1411,7 @@ router.get('/fitness/:id', authenticate, validate(idParamSchema), controller.get
  *               fitnessActivityId: { type: string }
  *               fitnessIntensityId: { type: string, nullable: true }
  *               quantity: { type: integer, minimum: 1 }
- *               quantityUnit: { type: string, maxLength: 20, nullable: true }
+ *               quantityUnit: { type: string, enum: [minutes, km, laps, steps, reps], nullable: true }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
@@ -1645,7 +1645,7 @@ router.get('/sleep', authenticate, validate(listSleepLogSchema), controller.list
  *             required: [bedtime, wakeupTime, date]
  *             properties:
  *               bedtime: { type: string, format: date-time }
- *               wakeupTime: { type: string, format: date-time }
+ *               wakeupTime: { type: string, format: date-time, description: 'After bedtime, and at most 24 hours later (400)' }
  *               sleepQuality: { type: integer, minimum: 1, maximum: 5 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
@@ -1699,7 +1699,7 @@ router.get('/sleep/:id', authenticate, validate(idParamSchema), controller.getSl
  *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               bedtime: { type: string, format: date-time }
- *               wakeupTime: { type: string, format: date-time }
+ *               wakeupTime: { type: string, format: date-time, description: 'After bedtime, and at most 24 hours later (400)' }
  *               sleepQuality: { type: integer, minimum: 1, maximum: 5, nullable: true }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500, nullable: true }

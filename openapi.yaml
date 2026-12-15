@@ -3920,6 +3920,7 @@ paths:
                 count:
                   type: integer
                   minimum: 1
+                  maximum: 100000
                 date:
                   type: string
                   format: date
@@ -3982,6 +3983,7 @@ paths:
                 count:
                   type: integer
                   minimum: 1
+                  maximum: 100000
                 date:
                   type: string
                   format: date
@@ -4383,6 +4385,7 @@ paths:
                 durationMins:
                   type: integer
                   minimum: 1
+                  maximum: 1440
                 date:
                   type: string
                   format: date
@@ -4447,6 +4450,7 @@ paths:
                 durationMins:
                   type: integer
                   minimum: 1
+                  maximum: 1440
                 date:
                   type: string
                   format: date
@@ -4712,7 +4716,12 @@ paths:
                   minimum: 1
                 quantityUnit:
                   type: string
-                  maxLength: 20
+                  enum:
+                    - minutes
+                    - km
+                    - laps
+                    - steps
+                    - reps
                 date:
                   type: string
                   format: date
@@ -4780,7 +4789,12 @@ paths:
                   minimum: 1
                 quantityUnit:
                   type: string
-                  maxLength: 20
+                  enum:
+                    - minutes
+                    - km
+                    - laps
+                    - steps
+                    - reps
                   nullable: true
                 date:
                   type: string
@@ -5037,6 +5051,7 @@ paths:
                 wakeupTime:
                   type: string
                   format: date-time
+                  description: After bedtime, and at most 24 hours later (400)
                 sleepQuality:
                   type: integer
                   minimum: 1
@@ -5104,6 +5119,7 @@ paths:
                 wakeupTime:
                   type: string
                   format: date-time
+                  description: After bedtime, and at most 24 hours later (400)
                 sleepQuality:
                   type: integer
                   minimum: 1
