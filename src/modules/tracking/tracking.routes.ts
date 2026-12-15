@@ -168,6 +168,8 @@ router.get(
  *     tags: [Tracking - Daily Prayers]
  *     summary: Log a daily prayer
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -327,6 +329,8 @@ router.get(
  *     tags: [Tracking - Other Prayers]
  *     summary: Log an other prayer
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -471,6 +475,8 @@ router.get('/quran', authenticate, validate(listQuranLogSchema), controller.list
  *     tags: [Tracking - Quran]
  *     summary: Log a Quran activity
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -612,6 +618,8 @@ router.get('/dhikr', authenticate, validate(listDhikrLogSchema), controller.list
  *     tags: [Tracking - Dhikr]
  *     summary: Log a dhikr entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -741,6 +749,8 @@ router.get('/fasting', authenticate, validate(listFastingLogSchema), controller.
  *     tags: [Tracking - Fasting]
  *     summary: Log a fasting entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -878,6 +888,8 @@ router.get('/charity', authenticate, validate(listCharityLogSchema), controller.
  *     tags: [Tracking - Charity]
  *     summary: Log a charity entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1020,6 +1032,8 @@ router.get(
  *     tags: [Tracking - Islamic Study]
  *     summary: Log an Islamic study session
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1176,6 +1190,8 @@ router.get(
  *     tags: [Tracking - Skill Progress]
  *     summary: Log a skill progress entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1322,6 +1338,8 @@ router.get('/fitness', authenticate, validate(listFitnessLogSchema), controller.
  *     tags: [Tracking - Fitness]
  *     summary: Log a fitness activity
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1470,6 +1488,8 @@ router.get(
  *     tags: [Tracking - Nutrition]
  *     summary: Log a nutrition entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1614,6 +1634,8 @@ router.get('/sleep', authenticate, validate(listSleepLogSchema), controller.list
  *     tags: [Tracking - Sleep]
  *     summary: Log a sleep entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1750,6 +1772,8 @@ router.get(
  *     tags: [Tracking - Fitrah Practices]
  *     summary: Log fitrah practices
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1903,6 +1927,8 @@ router.get('/tasks', authenticate, validate(listTaskSchema), controller.listTask
  *     tags: [Tracking - Tasks]
  *     summary: Create a task
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -2046,6 +2072,8 @@ router.get(
  *     tags: [Tracking - Intentions]
  *     summary: Log an intention
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:

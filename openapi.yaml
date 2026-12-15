@@ -30,6 +30,16 @@ info:
     and clears the counter. Unknown emails behave identically.
 
 
+    **Safe retries:** any signed-in POST can carry an `Idempotency-Key` header
+    (1-255 characters, for example a UUID made when the entry is first saved on
+    the phone). The first response is kept for 24 hours under that key; a retry
+    with the same key and body gets it back with `Idempotent-Replayed: true` and
+    nothing is saved twice. The same key with a different body gets 422
+    `IDEMPOTENCY_KEY_REUSED`; a retry while the first request is still running
+    gets 409 `IDEMPOTENCY_REQUEST_IN_PROGRESS`. Responses of 500 and above are
+    not kept, so those can be retried with the same key.
+
+
     **Passwords:** 8-72 bytes (non-Latin characters take 2-4 bytes each), with
     an uppercase letter, a lowercase letter, a digit and a special character.
     Spaces and Unicode are allowed.
@@ -43,6 +53,19 @@ servers:
     description: Development server
   - url: https://track-your-life.onrender.com/api
 components:
+  parameters:
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: false
+      description: >-
+        Makes a retried POST safe: the same key and body within 24 hours returns
+        the first response instead of saving again. See Safe retries above.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+      example: 3f1c9a52-6a8e-4c4e-9a0e-1d2b7f6c8e41
   securitySchemes:
     BearerAuth:
       type: http
@@ -3318,6 +3341,8 @@ paths:
       summary: Log a daily prayer
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3508,6 +3533,8 @@ paths:
       summary: Log an other prayer
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3672,6 +3699,8 @@ paths:
       summary: Log a Quran activity
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3854,6 +3883,8 @@ paths:
       summary: Log a dhikr entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4010,6 +4041,8 @@ paths:
       summary: Log a fasting entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4159,6 +4192,8 @@ paths:
       summary: Log a charity entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4308,6 +4343,8 @@ paths:
       summary: Log an Islamic study session
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4469,6 +4506,8 @@ paths:
       summary: Log a skill progress entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4632,6 +4671,8 @@ paths:
       summary: Log a fitness activity
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4800,6 +4841,8 @@ paths:
       summary: Log a nutrition entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4956,6 +4999,8 @@ paths:
       summary: Log a sleep entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -5123,6 +5168,8 @@ paths:
       summary: Log fitrah practices
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -5278,6 +5325,8 @@ paths:
       summary: Create a task
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -5451,6 +5500,8 @@ paths:
       summary: Log an intention
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:

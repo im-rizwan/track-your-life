@@ -88,6 +88,9 @@ model User {
   // Relations - Audit
   auditLogs AuditLog[]
 
+  // Relations - Safe retries
+  idempotencyKeys IdempotencyKey[]
+
   @@index([email])
   @@index([isActive])
 }
@@ -978,4 +981,27 @@ model AuditLog {
   @@index([userId, createdAt])
   @@index([action, createdAt])
   @@index([entity, entityId])
+}
+
+// ============================================================================
+// SAFE RETRIES
+// ============================================================================
+
+// A POST sent with an Idempotency-Key header is saved here with its response,
+// so a retry with the same key gets the first response back instead of
+// saving the entry twice. Keys are kept for 24 hours.
+model IdempotencyKey {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  key          String
+  requestHash  String // SHA-256 of method, path and body
+  statusCode   Int? // null while the first request is still running
+  responseBody Json?
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, key])
+  @@index([createdAt])
 }

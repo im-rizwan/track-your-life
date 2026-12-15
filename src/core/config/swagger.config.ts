@@ -15,6 +15,8 @@ const swaggerDefinition = {
       '',
       '**Wrong passwords at sign-in:** after 5 wrong passwords on an account within 15 minutes, sign-in is refused with `PASSWORD_RESET_REQUIRED` (even for the correct password) and a reset code is emailed automatically (at most once per 10 minutes). The user verifies the code (`POST /auth/verify-reset-otp`) and sets a new password (`POST /auth/reset-password`), which signs them in and clears the counter. Unknown emails behave identically.',
       '',
+      '**Safe retries:** any signed-in POST can carry an `Idempotency-Key` header (1-255 characters, for example a UUID made when the entry is first saved on the phone). The first response is kept for 24 hours under that key; a retry with the same key and body gets it back with `Idempotent-Replayed: true` and nothing is saved twice. The same key with a different body gets 422 `IDEMPOTENCY_KEY_REUSED`; a retry while the first request is still running gets 409 `IDEMPOTENCY_REQUEST_IN_PROGRESS`. Responses of 500 and above are not kept, so those can be retried with the same key.',
+      '',
       '**Passwords:** 8-72 bytes (non-Latin characters take 2-4 bytes each), with an uppercase letter, a lowercase letter, a digit and a special character. Spaces and Unicode are allowed.',
     ].join('\n'),
     contact: {
@@ -37,6 +39,17 @@ const swaggerDefinition = {
     },
   ],
   components: {
+    parameters: {
+      IdempotencyKey: {
+        in: 'header',
+        name: 'Idempotency-Key',
+        required: false,
+        description:
+          'Makes a retried POST safe: the same key and body within 24 hours returns the first response instead of saving again. See Safe retries above.',
+        schema: { type: 'string', minLength: 1, maxLength: 255 },
+        example: '3f1c9a52-6a8e-4c4e-9a0e-1d2b7f6c8e41',
+      },
+    },
     securitySchemes: {
       BearerAuth: {
         type: 'http',
