@@ -1,5 +1,10 @@
 import { TrackingRepository } from './tracking.repository';
-import { NotFoundError, BadRequestError, ConflictError } from '../../core/errors/app-error';
+import {
+  AppError,
+  NotFoundError,
+  BadRequestError,
+  ConflictError,
+} from '../../core/errors/app-error';
 import { PaginationParams } from './types/tracking.types';
 import { CreateDailyPrayerDto, UpdateDailyPrayerDto } from './dto/daily-prayer.dto';
 import { CreateOtherPrayerDto, UpdateOtherPrayerDto } from './dto/other-prayer.dto';
@@ -24,6 +29,20 @@ function surahNameFor(surahNumber: number): string {
   const surah = findSurah(surahNumber);
   if (!surah) throw new BadRequestError('Invalid surah number', 'INVALID_SURAH');
   return surah.name;
+}
+
+/** A reading can't have more verses than its surah. */
+function checkVersesFit(surahNumber: number, versesCount: number): void {
+  const surah = findSurah(surahNumber);
+  if (surah && versesCount > surah.verseCount) {
+    throw new AppError(
+      422,
+      `${surah.name} has ${surah.verseCount} verses`,
+      true,
+      'VERSES_EXCEED_SURAH',
+      { verseCount: surah.verseCount }
+    );
+  }
 }
 
 const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
@@ -166,6 +185,7 @@ export class TrackingService {
   async createQuranLog(userId: string, data: CreateQuranLogDto) {
     const type = await this.repo.findAccessibleQuranActivityType(data.quranActivityTypeId);
     if (!type) throw new BadRequestError('Invalid Quran activity type ID');
+    checkVersesFit(data.surahNumber, data.versesCount);
     // The name always comes from the number, so the two can't disagree.
     return this.repo.createQuranLog(userId, { ...data, surahName: surahNameFor(data.surahNumber) });
   }
@@ -176,6 +196,9 @@ export class TrackingService {
     if (data.quranActivityTypeId) {
       const type = await this.repo.findAccessibleQuranActivityType(data.quranActivityTypeId);
       if (!type) throw new BadRequestError('Invalid Quran activity type ID');
+    }
+    if (data.surahNumber !== undefined || data.versesCount !== undefined) {
+      checkVersesFit(data.surahNumber ?? log.surahNumber, data.versesCount ?? log.versesCount);
     }
     const { surahName: _ignored, ...rest } = data;
     return this.repo.updateQuranLog(id, {

@@ -2537,6 +2537,8 @@ paths:
           description: The name is already used
           ignoring case: null
           by another topic in this skill: null
+        '422':
+          description: Validation error (name must be 2 to 100 characters)
     delete:
       tags:
         - Customization - Skills
@@ -3852,6 +3854,9 @@ paths:
                 versesCount:
                   type: integer
                   minimum: 1
+                  description: >-
+                    At most the surah's verse count (verseCount in
+                    /reference/surahs)
                 juzzNumber:
                   type: integer
                   minimum: 1
@@ -3870,7 +3875,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or VERSES_EXCEED_SURAH when versesCount is more
+            than the surah has (details.verseCount)
   /v1/tracking/quran/{id}:
     get:
       tags:
@@ -3926,6 +3933,9 @@ paths:
                 versesCount:
                   type: integer
                   minimum: 1
+                  description: >-
+                    At most the surah's verse count (verseCount in
+                    /reference/surahs)
                 juzzNumber:
                   type: integer
                   minimum: 1
@@ -3948,7 +3958,9 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or VERSES_EXCEED_SURAH when versesCount is more
+            than the surah has (details.verseCount)
     delete:
       tags:
         - Tracking - Quran
