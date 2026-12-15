@@ -28,10 +28,68 @@ type NameLookup = {
   }): Promise<{ id: string } | null>;
 };
 
+// Where each list's items are used: the log model, its link field and how to keep it to one person.
+type UsageSource = { model: string; field: string; userWhere: (userId: string) => object };
+const own = (userId: string) => ({ userId });
+const USAGE: Record<UsageModel, UsageSource[]> = {
+  prayerLocation: [{ model: 'dailyPrayerLog', field: 'prayerLocationId', userWhere: own }],
+  otherPrayerType: [{ model: 'otherPrayerLog', field: 'otherPrayerTypeId', userWhere: own }],
+  dhikrType: [{ model: 'dhikrLog', field: 'dhikrTypeId', userWhere: own }],
+  fastingType: [{ model: 'fastingLog', field: 'fastingTypeId', userWhere: own }],
+  charityType: [{ model: 'charityLog', field: 'charityTypeId', userWhere: own }],
+  islamicStudySubject: [{ model: 'islamicStudyLog', field: 'subjectId', userWhere: own }],
+  studyMode: [{ model: 'islamicStudyLog', field: 'studyModeId', userWhere: own }],
+  fitnessActivity: [{ model: 'fitnessLog', field: 'fitnessActivityId', userWhere: own }],
+  nutritionFood: [{ model: 'nutritionLog', field: 'nutritionFoodId', userWhere: own }],
+  fitrahPractice: [
+    {
+      model: 'fitrahPracticeOnLog',
+      field: 'practiceId',
+      userWhere: (userId) => ({ log: { userId } }),
+    },
+  ],
+  skill: [{ model: 'skillProgressLog', field: 'skillId', userWhere: own }],
+  skillTopic: [{ model: 'skillProgressLog', field: 'skillTopicId', userWhere: own }],
+  intention: [
+    { model: 'task', field: 'intentionId', userWhere: own },
+    { model: 'intentionLog', field: 'intentionId', userWhere: own },
+  ],
+};
+
+export type UsageModel = BuiltInListModel | 'skill' | 'skillTopic' | 'intention';
+
+type GroupByDelegate = {
+  groupBy(args: {
+    by: string[];
+    where: Record<string, unknown>;
+    _count: { _all: true };
+  }): Promise<Array<Record<string, unknown> & { _count: { _all: number } }>>;
+};
+
 const sameName = (name: string) => ({ equals: name, mode: 'insensitive' as const });
 const notSelf = (excludeId?: string) => (excludeId ? { NOT: { id: excludeId } } : {});
 
 export class CustomizationRepository {
+  // ─── Usage counts ──────────────────────────────────────────────────────────
+
+  /** How many of this person's logs use each item, by item id (items with none are left out). */
+  async countUsage(model: UsageModel, userId: string, ids: string[]): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (ids.length === 0) return counts;
+    for (const source of USAGE[model]) {
+      const delegate = (prisma as unknown as Record<string, GroupByDelegate>)[source.model];
+      const rows = await delegate.groupBy({
+        by: [source.field],
+        where: { ...source.userWhere(userId), [source.field]: { in: ids } },
+        _count: { _all: true },
+      });
+      for (const row of rows) {
+        const id = row[source.field] as string;
+        counts.set(id, (counts.get(id) ?? 0) + row._count._all);
+      }
+    }
+    return counts;
+  }
   // ─── Name clashes (case-insensitive) ───────────────────────────────────────
 
   /** Finds one of the person's own items, or an active built-in, with the same name ignoring case. */

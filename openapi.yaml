@@ -1,3 +1,4 @@
+Not all input has been taken into account at your final specification.
 openapi: 3.0.0
 info:
   title: Muhasabah API
@@ -232,6 +233,10 @@ components:
         userId:
           type: string
           nullable: true
+        usageCount:
+          type: integer
+          example: 14
+          description: How many of your logs use this item (list responses only)
         createdAt:
           type: string
           format: date-time
@@ -1139,7 +1144,9 @@ paths:
       tags:
         - Customization - Prayer Locations
       summary: List prayer locations
-      description: Returns system defaults (isDefault=true) merged with user's custom items
+      description: >-
+        Returns system defaults (isDefault=true) merged with user's custom
+        items. Each item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1255,7 +1262,9 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/other-prayer-types:
     get:
       tags:
@@ -1263,7 +1272,8 @@ paths:
       summary: List other prayer types
       description: >-
         Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's
-        custom types
+        custom types. Each item has usageCount, the number of your logs that use
+        it.
       security:
         - BearerAuth: []
       responses:
@@ -1391,42 +1401,10 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/dhikr-types:
-    get:
-      tags:
-        - Customization - Dhikr Types
-      summary: List dhikr types
-      description: >-
-        Returns system defaults merged with user's custom dhikr types. Built-in
-        dhikr types carry arabicText, the Arabic shown on the counter; items
-        people add have arabicText null.
-      security:
-        - BearerAuth: []
-      responses:
-        '200':
-          description: Dhikr types retrieved
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    type: array
-                    items:
-                      allOf:
-                        - $ref: '#/components/schemas/CustomizationItem'
-                        - type: object
-                          properties:
-                            arabicText:
-                              type: string
-                              nullable: true
-                              example: سُبْحَانَ اللَّهِ
-        '401':
-          description: Unauthorized
     post:
       tags:
         - Customization - Dhikr Types
@@ -1519,13 +1497,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/fasting-types:
     get:
       tags:
         - Customization - Fasting Types
       summary: List fasting types
-      description: Returns system defaults merged with user's custom fasting types
+      description: >-
+        Returns system defaults merged with user's custom fasting types. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1625,13 +1607,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/charity-types:
     get:
       tags:
         - Customization - Charity Types
       summary: List charity types
-      description: Returns system defaults merged with user's custom charity types
+      description: >-
+        Returns system defaults merged with user's custom charity types. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1731,13 +1717,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/islamic-study-subjects:
     get:
       tags:
         - Customization - Islamic Study Subjects
       summary: List Islamic study subjects
-      description: Returns system defaults merged with user's custom subjects
+      description: >-
+        Returns system defaults merged with user's custom subjects. Each item
+        has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1837,13 +1827,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/study-modes:
     get:
       tags:
         - Customization - Study Modes
       summary: List study modes
-      description: Returns system defaults merged with user's custom study modes
+      description: >-
+        Returns system defaults merged with user's custom study modes. Each item
+        has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1943,13 +1937,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/fitness-activities:
     get:
       tags:
         - Customization - Fitness Activities
       summary: List fitness activities
-      description: Returns system defaults merged with user's custom fitness activities
+      description: >-
+        Returns system defaults merged with user's custom fitness activities.
+        Each item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2049,13 +2047,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/nutrition-foods:
     get:
       tags:
         - Customization - Nutrition Foods
       summary: List nutrition foods
-      description: Returns system defaults merged with user's custom nutrition foods
+      description: >-
+        Returns system defaults merged with user's custom nutrition foods. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2155,13 +2157,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/fitrah-practices:
     get:
       tags:
         - Customization - Fitrah Practices
       summary: List fitrah practices
-      description: Returns system defaults merged with user's custom fitrah practices
+      description: >-
+        Returns system defaults merged with user's custom fitrah practices. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2261,13 +2267,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/skills:
     get:
       tags:
         - Customization - Skills
       summary: List user's skills
-      description: Returns all user-owned skills (no system defaults)
+      description: >-
+        Returns all user-owned skills (no system defaults). Each item has
+        usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2366,12 +2376,15 @@ paths:
         '404':
           description: Skill not found
         '409':
-          description: Skill referenced in tracking logs
+          description: >-
+            Skill is used in your logs: code ITEM_IN_USE, details.usageCount
+            says how many
   /v1/customization/skills/{skillId}/topics:
     get:
       tags:
         - Customization - Skills
       summary: List topics for a skill
+      description: Each item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       parameters:
@@ -2516,13 +2529,17 @@ paths:
         '404':
           description: Topic not found
         '409':
-          description: Topic referenced in tracking logs
+          description: >-
+            Topic is used in your logs: code ITEM_IN_USE, details.usageCount
+            says how many
   /v1/customization/intentions:
     get:
       tags:
         - Customization - Intentions
       summary: List user's intentions
-      description: Returns all user-owned intentions (no system defaults)
+      description: >-
+        Returns all user-owned intentions (no system defaults). Each item has
+        usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2621,7 +2638,9 @@ paths:
         '404':
           description: Intention not found
         '409':
-          description: Intention referenced in tracking logs
+          description: >-
+            Intention is used in your logs: code ITEM_IN_USE, details.usageCount
+            says how many
   /v1/health:
     get:
       tags:

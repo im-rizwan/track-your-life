@@ -29,7 +29,7 @@ const skillIdParamSchema = z.object({ params: z.object({ skillId: cuidSchema }) 
  *   get:
  *     tags: [Customization - Prayer Locations]
  *     summary: List prayer locations
- *     description: Returns system defaults (isDefault=true) merged with user's custom items
+ *     description: Returns system defaults (isDefault=true) merged with user's custom items. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200:
@@ -130,7 +130,7 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/prayer-locations/:id',
@@ -147,7 +147,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Other Prayer Types]
  *     summary: List other prayer types
- *     description: Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's custom types
+ *     description: Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's custom types. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200:
@@ -254,7 +254,7 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/other-prayer-types/:id',
@@ -270,7 +270,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Dhikr Types]
  *     summary: List dhikr types
- *     description: >-
+ *     description: >-. Each item has usageCount, the number of your logs that use it.
  *       Returns system defaults merged with user's custom dhikr types. Built-in
  *       dhikr types carry arabicText, the Arabic shown on the counter; items
  *       people add have arabicText null.
@@ -377,7 +377,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/dhikr-types/:id',
@@ -393,7 +393,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Fasting Types]
  *     summary: List fasting types
- *     description: Returns system defaults merged with user's custom fasting types
+ *     description: Returns system defaults merged with user's custom fasting types. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Fasting types retrieved }
@@ -479,7 +479,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/fasting-types/:id',
@@ -495,7 +495,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Charity Types]
  *     summary: List charity types
- *     description: Returns system defaults merged with user's custom charity types
+ *     description: Returns system defaults merged with user's custom charity types. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Charity types retrieved }
@@ -581,7 +581,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/charity-types/:id',
@@ -597,7 +597,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Islamic Study Subjects]
  *     summary: List Islamic study subjects
- *     description: Returns system defaults merged with user's custom subjects
+ *     description: Returns system defaults merged with user's custom subjects. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Islamic study subjects retrieved }
@@ -683,7 +683,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/islamic-study-subjects/:id',
@@ -699,7 +699,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Study Modes]
  *     summary: List study modes
- *     description: Returns system defaults merged with user's custom study modes
+ *     description: Returns system defaults merged with user's custom study modes. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Study modes retrieved }
@@ -785,7 +785,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/study-modes/:id',
@@ -801,7 +801,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Fitness Activities]
  *     summary: List fitness activities
- *     description: Returns system defaults merged with user's custom fitness activities
+ *     description: Returns system defaults merged with user's custom fitness activities. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Fitness activities retrieved }
@@ -887,7 +887,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/fitness-activities/:id',
@@ -903,7 +903,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Nutrition Foods]
  *     summary: List nutrition foods
- *     description: Returns system defaults merged with user's custom nutrition foods
+ *     description: Returns system defaults merged with user's custom nutrition foods. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Nutrition foods retrieved }
@@ -989,7 +989,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/nutrition-foods/:id',
@@ -1005,7 +1005,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Fitrah Practices]
  *     summary: List fitrah practices
- *     description: Returns system defaults merged with user's custom fitrah practices
+ *     description: Returns system defaults merged with user's custom fitrah practices. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Fitrah practices retrieved }
@@ -1091,7 +1091,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/fitrah-practices/:id',
@@ -1107,7 +1107,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Skills]
  *     summary: List user's skills
- *     description: Returns all user-owned skills (no system defaults)
+ *     description: Returns all user-owned skills (no system defaults). Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Skills retrieved }
@@ -1183,7 +1183,7 @@ router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: Skill referenced in tracking logs }
+ *       409: { description: "Skill is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.deleteSkill);
 
@@ -1194,6 +1194,7 @@ router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.d
  *   get:
  *     tags: [Customization - Skills]
  *     summary: List topics for a skill
+ *     description: Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - in: path
@@ -1319,7 +1320,7 @@ router.patch(
  *       204: { description: Topic deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
- *       409: { description: Topic referenced in tracking logs }
+ *       409: { description: "Topic is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/skills/:skillId/topics/:topicId',
@@ -1335,7 +1336,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Intentions]
  *     summary: List user's intentions
- *     description: Returns all user-owned intentions (no system defaults)
+ *     description: Returns all user-owned intentions (no system defaults). Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Intentions retrieved }
@@ -1421,7 +1422,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
- *       409: { description: Intention referenced in tracking logs }
+ *       409: { description: "Intention is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete('/intentions/:id', authenticate, validate(idParamSchema), controller.deleteIntention);
 

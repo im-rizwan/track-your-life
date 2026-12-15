@@ -198,6 +198,11 @@ const swaggerDefinition = {
           isDefault: { type: 'boolean', example: true },
           isActive: { type: 'boolean', example: true },
           userId: { type: 'string', nullable: true },
+          usageCount: {
+            type: 'integer',
+            example: 14,
+            description: 'How many of your logs use this item (list responses only)',
+          },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
