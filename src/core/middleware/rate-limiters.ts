@@ -1,4 +1,5 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import jwt from 'jsonwebtoken';
 import type { Request, RequestHandler } from 'express';
 import { config } from '../config/env.config';
 
@@ -88,4 +89,38 @@ export const passwordGuessLimiter: RequestHandler = perUserLimiter({
   max: 5,
   failedOnly: true,
   message: 'Too many incorrect password attempts, please try again later.',
+});
+
+/** The account behind a valid access token, or null. Only reads the token. */
+const signedInUserOf = (req: Request): string | null => {
+  const header = req.get('authorization');
+  if (!header?.startsWith('Bearer ')) return null;
+  try {
+    const decoded = jwt.verify(header.slice(7), config.jwt.secret, {
+      algorithms: ['HS256'],
+    }) as { userId?: unknown };
+    return typeof decoded.userId === 'string' ? decoded.userId : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The general limit for the whole API. Signed-in requests are counted per
+ * account, so people who share one address (mobile carrier, mosque or office
+ * Wi-Fi) don't share one budget. Everything else is counted per address.
+ */
+export const apiLimiter: RequestHandler = rateLimit({
+  windowMs: config.rateLimit.windowMs,
+  max: (req) => (signedInUserOf(req) ? config.rateLimit.maxPerUser : config.rateLimit.max),
+  keyGenerator: (req) => {
+    const userId = signedInUserOf(req);
+    return userId ? `user:${userId}` : `ip:${ipOf(req)}`;
+  },
+  handler: rateLimitHandler('Too many requests, please try again later.'),
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Health checks are never limited. Mounted at '/api/', so req.path is
+  // relative to the mount (e.g. '/v1/health').
+  skip: (req) => req.path.startsWith('/v1/health'),
 });

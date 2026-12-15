@@ -31,7 +31,8 @@ def test_sleep_times_with_a_utc_offset_are_accepted(api_client, auth_headers):
 
 def test_sleep_update_accepts_an_offset(api_client, auth_headers):
     log = assert_created(api_client.post(SLEEP, json=sleep_log_payload(), headers=auth_headers))["data"]
-    wake = datetime.now(timezone.utc) - timedelta(minutes=1)
+    bed = datetime.fromisoformat(log["bedtime"].replace("Z", "+00:00"))
+    wake = bed + timedelta(hours=6)
     resp = api_client.put(f"{SLEEP}/{log['id']}", json={"wakeupTime": _iso_ist(wake)}, headers=auth_headers)
     assert_success(resp)
 

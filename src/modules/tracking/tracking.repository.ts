@@ -83,12 +83,12 @@ export class TrackingRepository {
    */
   withPrayerDayLock<T>(
     userId: string,
-    prayerName: string,
+    slotKey: string,
     date: string,
     work: (tx: Prisma.TransactionClient) => Promise<T>
   ): Promise<T> {
     return prisma.$transaction(async (tx) => {
-      const key = `daily-prayer:${userId}:${prayerName}:${date}`;
+      const key = `daily-prayer:${userId}:${slotKey}:${date}`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
       return work(tx);
     });
@@ -150,7 +150,7 @@ export class TrackingRepository {
 
   findDailyPrayerLogForDay(
     userId: string,
-    prayerName: string,
+    prayerNames: Array<'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH'>,
     date: string,
     excludeId?: string,
     db: Prisma.TransactionClient = prisma
@@ -158,7 +158,7 @@ export class TrackingRepository {
     return db.dailyPrayerLog.findFirst({
       where: {
         userId,
-        prayerName: prayerName as 'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH',
+        prayerName: { in: prayerNames },
         date: new Date(date + 'T00:00:00.000Z'),
         ...(excludeId && { id: { not: excludeId } }),
       },
@@ -851,6 +851,36 @@ export class TrackingRepository {
     return prisma.sleepLog.findFirst({ where: { id, userId } });
   }
 
+  // Serialises sleep-log writes per user so two overlapping nights sent at
+  // the same moment cannot both pass the overlap check.
+  withSleepLock<T>(userId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return prisma.$transaction(async (tx) => {
+      const key = `sleep-log:${userId}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+      return work(tx);
+    });
+  }
+
+  // A night overlaps another when it starts before the other ends and ends
+  // after the other starts. Touching ends (one waking as the next begins) is fine.
+  findOverlappingSleepLog(
+    userId: string,
+    bedtime: Date,
+    wakeupTime: Date,
+    excludeId: string | undefined,
+    db: Prisma.TransactionClient = prisma
+  ) {
+    return db.sleepLog.findFirst({
+      where: {
+        userId,
+        ...(excludeId && { id: { not: excludeId } }),
+        bedtime: { lt: wakeupTime },
+        wakeupTime: { gt: bedtime },
+      },
+      orderBy: [{ bedtime: 'asc' }, { id: 'asc' }],
+    });
+  }
+
   createSleepLog(
     userId: string,
     data: {
@@ -859,9 +889,10 @@ export class TrackingRepository {
       sleepQuality?: number;
       date: string;
       notes?: string;
-    }
+    },
+    db: Prisma.TransactionClient = prisma
   ) {
-    return prisma.sleepLog.create({
+    return db.sleepLog.create({
       data: {
         userId,
         bedtime: new Date(data.bedtime),
@@ -881,9 +912,10 @@ export class TrackingRepository {
       sleepQuality?: number | null;
       date?: string;
       notes?: string | null;
-    }
+    },
+    db: Prisma.TransactionClient = prisma
   ) {
-    return prisma.sleepLog.update({
+    return db.sleepLog.update({
       where: { id },
       data: {
         ...(data.bedtime && { bedtime: new Date(data.bedtime) }),

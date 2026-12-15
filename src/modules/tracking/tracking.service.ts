@@ -46,7 +46,36 @@ function checkVersesFit(surahNumber: number, versesCount: number): void {
   }
 }
 
+/** A juz given with a reading has to be one the surah falls in. */
+function checkJuzFits(surahNumber: number, juzzNumber: number | null | undefined): void {
+  if (juzzNumber === null || juzzNumber === undefined) return;
+  const surah = findSurah(surahNumber);
+  if (surah && (juzzNumber < surah.juzStart || juzzNumber > surah.juzEnd)) {
+    const range =
+      surah.juzStart === surah.juzEnd
+        ? `juz ${surah.juzStart}`
+        : `juz ${surah.juzStart} to ${surah.juzEnd}`;
+    throw new AppError(422, `${surah.name} is in ${range}`, true, 'JUZ_NOT_IN_SURAH', {
+      juzStart: surah.juzStart,
+      juzEnd: surah.juzEnd,
+    });
+  }
+}
+
 const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
+
+type PrayerName = 'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH';
+interface PrayerSlot {
+  key: string;
+  names: PrayerName[];
+}
+
+/** The daily slot a prayer fills: Zuhr and Jumu'ah fill the same one. */
+const prayerSlot = (prayerName: string): PrayerSlot =>
+  prayerName === 'ZUHR' || prayerName === 'JUMMAH'
+    ? { key: 'ZUHR_OR_JUMMAH', names: ['ZUHR', 'JUMMAH'] }
+    : { key: prayerName, names: [prayerName as PrayerName] };
+
 export class TrackingService {
   private repo: TrackingRepository;
 
@@ -73,8 +102,10 @@ export class TrackingService {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
-    return this.repo.withPrayerDayLock(userId, data.prayerName, data.date, async (tx) => {
-      await this.assertPrayerNotLogged(userId, data.prayerName, data.date, undefined, tx);
+    this.assertJummahOnFriday(data.prayerName, data.date);
+    const slot = prayerSlot(data.prayerName);
+    return this.repo.withPrayerDayLock(userId, slot.key, data.date, async (tx) => {
+      await this.assertPrayerNotLogged(userId, slot, data.date, undefined, tx);
       return this.repo.createDailyPrayerLog(userId, data, tx);
     });
   }
@@ -93,33 +124,45 @@ export class TrackingService {
     if (data.prayerName || data.date) {
       const prayerName = data.prayerName ?? log.prayerName;
       const date = data.date ?? log.date.toISOString().split('T')[0];
-      return this.repo.withPrayerDayLock(userId, prayerName, date, async (tx) => {
-        await this.assertPrayerNotLogged(userId, prayerName, date, id, tx);
+      this.assertJummahOnFriday(prayerName, date);
+      const slot = prayerSlot(prayerName);
+      return this.repo.withPrayerDayLock(userId, slot.key, date, async (tx) => {
+        await this.assertPrayerNotLogged(userId, slot, date, id, tx);
         return this.repo.updateDailyPrayerLog(id, data, tx);
       });
     }
     return this.repo.updateDailyPrayerLog(id, data);
   }
 
+  // Jumu'ah is only prayed on Fridays.
+  private assertJummahOnFriday(prayerName: string, date: string) {
+    if (prayerName === 'JUMMAH' && new Date(`${date}T00:00:00.000Z`).getUTCDay() !== 5) {
+      throw new BadRequestError("Jumu'ah can only be logged on a Friday", 'JUMMAH_NOT_FRIDAY');
+    }
+  }
+
   // One log per prayer per day: the app shows one circle per prayer, so a
   // second log for the same prayer and date is a conflict, not a new entry.
+  // Zuhr and Jumu'ah share a slot: on a Friday it is one or the other.
   private async assertPrayerNotLogged(
     userId: string,
-    prayerName: string,
+    slot: PrayerSlot,
     date: string,
     excludeId?: string,
     db?: Prisma.TransactionClient
   ) {
     const existing = await this.repo.findDailyPrayerLogForDay(
       userId,
-      prayerName,
+      slot.names,
       date,
       excludeId,
       db
     );
     if (existing) {
       throw new ConflictError(
-        'This prayer is already logged for this date. Update the existing log instead.',
+        slot.names.length > 1
+          ? "Zuhr or Jumu'ah is already logged for this date. Update the existing log instead."
+          : 'This prayer is already logged for this date. Update the existing log instead.',
         'PRAYER_ALREADY_LOGGED'
       );
     }
@@ -196,6 +239,7 @@ export class TrackingService {
     const type = await this.repo.findAccessibleQuranActivityType(data.quranActivityTypeId);
     if (!type) throw new BadRequestError('Invalid Quran activity type ID');
     checkVersesFit(data.surahNumber, data.versesCount);
+    checkJuzFits(data.surahNumber, data.juzzNumber);
     // The name always comes from the number, so the two can't disagree.
     return this.repo.createQuranLog(userId, { ...data, surahName: surahNameFor(data.surahNumber) });
   }
@@ -209,6 +253,12 @@ export class TrackingService {
     }
     if (data.surahNumber !== undefined || data.versesCount !== undefined) {
       checkVersesFit(data.surahNumber ?? log.surahNumber, data.versesCount ?? log.versesCount);
+    }
+    if (data.surahNumber !== undefined || data.juzzNumber !== undefined) {
+      checkJuzFits(
+        data.surahNumber ?? log.surahNumber,
+        data.juzzNumber !== undefined ? data.juzzNumber : log.juzzNumber
+      );
     }
     const { surahName: _ignored, ...rest } = data;
     return this.repo.updateQuranLog(id, {
@@ -509,7 +559,10 @@ export class TrackingService {
     if (new Date(data.wakeupTime).getTime() - new Date(data.bedtime).getTime() > MAX_SLEEP_MS) {
       throw new BadRequestError('A night of sleep can be at most 24 hours');
     }
-    return this.repo.createSleepLog(userId, data);
+    return this.repo.withSleepLock(userId, async (tx) => {
+      await this.assertNoSleepOverlap(userId, data.bedtime, data.wakeupTime, undefined, tx);
+      return this.repo.createSleepLog(userId, data, tx);
+    });
   }
 
   async updateSleepLog(id: string, userId: string, data: UpdateSleepLogDto) {
@@ -523,7 +576,43 @@ export class TrackingService {
     if (new Date(wakeupTime).getTime() - new Date(bedtime).getTime() > MAX_SLEEP_MS) {
       throw new BadRequestError('A night of sleep can be at most 24 hours');
     }
+    if (data.bedtime || data.wakeupTime) {
+      return this.repo.withSleepLock(userId, async (tx) => {
+        await this.assertNoSleepOverlap(userId, bedtime, wakeupTime, id, tx);
+        return this.repo.updateSleepLog(id, data, tx);
+      });
+    }
     return this.repo.updateSleepLog(id, data);
+  }
+
+  // Two nights of sleep for the same person cannot share any time.
+  private async assertNoSleepOverlap(
+    userId: string,
+    bedtime: string,
+    wakeupTime: string,
+    excludeId: string | undefined,
+    db: Prisma.TransactionClient
+  ) {
+    const other = await this.repo.findOverlappingSleepLog(
+      userId,
+      new Date(bedtime),
+      new Date(wakeupTime),
+      excludeId,
+      db
+    );
+    if (other) {
+      throw new AppError(
+        409,
+        'This sleep overlaps another sleep log. Change the times or update the existing log instead.',
+        true,
+        'SLEEP_OVERLAP',
+        {
+          conflictingLogId: other.id,
+          bedtime: other.bedtime.toISOString(),
+          wakeupTime: other.wakeupTime.toISOString(),
+        }
+      );
+    }
   }
 
   async deleteSleepLog(id: string, userId: string) {
