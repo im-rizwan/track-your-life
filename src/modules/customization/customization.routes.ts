@@ -270,10 +270,31 @@ router.delete(
  *   get:
  *     tags: [Customization - Dhikr Types]
  *     summary: List dhikr types
- *     description: Returns system defaults merged with user's custom dhikr types
+ *     description: >-
+ *       Returns system defaults merged with user's custom dhikr types. Built-in
+ *       dhikr types carry arabicText, the Arabic shown on the counter; items
+ *       people add have arabicText null.
  *     security: [{ BearerAuth: [] }]
  *     responses:
- *       200: { description: Dhikr types retrieved }
+ *       200:
+ *         description: Dhikr types retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     allOf:
+ *                       - $ref: '#/components/schemas/CustomizationItem'
+ *                       - type: object
+ *                         properties:
+ *                           arabicText:
+ *                             type: string
+ *                             nullable: true
+ *                             example: سُبْحَانَ اللَّهِ
  *       401: { description: Unauthorized }
  */
 router.get('/dhikr-types', authenticate, controller.listDhikrTypes);

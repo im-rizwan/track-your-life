@@ -8,6 +8,8 @@ type BuiltInSeed = {
   /** Older built-in names for the same item, renamed in place. */
   renamedFrom?: string[];
   requiresRakahCount?: boolean;
+  /** Dhikr only: the Arabic text shown on the counter. */
+  arabicText?: string;
 };
 
 type BuiltInRow = { id: string; name: string };
@@ -308,11 +310,11 @@ async function main() {
   ]);
 
   await syncBuiltIns('dhikr types', prisma.dhikrType, [
-    { name: 'Subhanallah' },
-    { name: 'Alhamdulillah' },
-    { name: 'Allahu akbar' },
-    { name: 'Istighfar' },
-    { name: 'Salawat' },
+    { name: 'Subhanallah', arabicText: 'سُبْحَانَ اللَّهِ' },
+    { name: 'Alhamdulillah', arabicText: 'الْحَمْدُ لِلَّهِ' },
+    { name: 'Allahu akbar', arabicText: 'اللَّهُ أَكْبَرُ' },
+    { name: 'Istighfar', arabicText: 'أَسْتَغْفِرُ اللَّهَ' },
+    { name: 'Salawat', arabicText: 'اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ' },
   ]);
 
   const defaultFastingTypes = await syncBuiltIns('fasting types', prisma.fastingType, [

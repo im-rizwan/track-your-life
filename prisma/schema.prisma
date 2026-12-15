@@ -1,9 +1,9 @@
 // Prisma Schema for Muhasabah Backend
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
   // Improve performance with binary targets
-  binaryTargets = ["native", "linux-musl-openssl-3.0.x","linux-musl-arm64-openssl-3.0.x","darwin-arm64"]
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "linux-musl-arm64-openssl-3.0.x", "darwin-arm64"]
 }
 
 datasource db {
@@ -34,11 +34,11 @@ model User {
   timezone  String? // IANA format: "America/New_York", "Asia/Dubai"
 
   // Session Management
-  lastLoginAt DateTime?
+  lastLoginAt  DateTime?
   // Bumped to instantly invalidate every outstanding access token (logout-all,
   // password reset, password change). Access tokens carry the value they were
   // issued with and are rejected when it no longer matches.
-  tokenVersion Int @default(0)
+  tokenVersion Int       @default(0)
 
   // Account Status
   isActive Boolean @default(true)
@@ -106,7 +106,7 @@ model OtpToken {
   expiresAt DateTime
   isUsed    Boolean    @default(false)
   usedAt    DateTime?
-  metadata  Json?      // Additional data (e.g., new email for EMAIL_CHANGE)
+  metadata  Json? // Additional data (e.g., new email for EMAIL_CHANGE)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -139,9 +139,9 @@ model FailedLoginAttempt {
 
 // Session Management (for refresh tokens)
 model RefreshToken {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   token     String   @unique
   expiresAt DateTime
@@ -201,12 +201,12 @@ enum CalculationMode {
 }
 
 enum ApiCalculationMethod {
-  MWL     // Muslim World League (Default)
-  ISNA    // Islamic Society of North America
-  EGYPT   // Egyptian General Authority of Survey
-  MAKKAH  // Umm Al-Qura University, Makkah
+  MWL // Muslim World League (Default)
+  ISNA // Islamic Society of North America
+  EGYPT // Egyptian General Authority of Survey
+  MAKKAH // Umm Al-Qura University, Makkah
   KARACHI // University of Islamic Sciences, Karachi
-  TEHRAN  // Institute of Geophysics, University of Tehran
+  TEHRAN // Institute of Geophysics, University of Tehran
 }
 
 // Cached prayer times (to reduce API calls and provide offline fallback)
@@ -374,9 +374,11 @@ model DhikrType {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  /// Arabic text shown on the counter. Set for built-ins; null for items people add.
+  arabicText String?
+  isDefault  Boolean @default(false)
+  isActive   Boolean @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

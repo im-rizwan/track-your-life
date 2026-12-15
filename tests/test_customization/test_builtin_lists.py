@@ -52,3 +52,22 @@ def test_built_in_other_prayers_ask_for_rakahs(api_client, auth_headers):
     assert all(
         item["requiresRakahCount"] for item in resp.json()["data"] if item["isDefault"]
     )
+
+
+def test_built_in_dhikr_have_arabic_text(api_client, auth_headers):
+    """Built-in dhikr carry the Arabic shown on the counter (API check row 29)."""
+    resp = api_client.get("/api/v1/customization/dhikr-types", headers=auth_headers)
+    items = resp.json()["data"]
+    by_name = {item["name"]: item for item in items if item["isDefault"]}
+    assert by_name["Subhanallah"]["arabicText"] == "سُبْحَانَ اللَّهِ"
+    assert all(item["arabicText"] for item in by_name.values())
+
+
+def test_added_dhikr_has_no_arabic_text(api_client, auth_headers):
+    resp = api_client.post(
+        "/api/v1/customization/dhikr-types",
+        json={"name": "La ilaha illallah"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["data"]["arabicText"] is None
