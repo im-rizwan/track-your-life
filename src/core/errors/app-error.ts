@@ -3,7 +3,8 @@ export class AppError extends Error {
     public statusCode: number,
     public message: string,
     public isOperational = true,
-    public code?: string
+    public code?: string,
+    public details?: unknown
   ) {
     super(message);
     Object.setPrototypeOf(this, AppError.prototype);
@@ -41,9 +42,17 @@ export class ConflictError extends AppError {
   }
 }
 
+export interface ValidationIssue {
+  /** Where the bad value was sent: the JSON body, the query string or the path */
+  location: 'body' | 'query' | 'params';
+  /** Dot path of the field inside that location, e.g. "manualTimes.fajr"; empty for the whole object */
+  path: string;
+  message: string;
+}
+
 export class ValidationError extends AppError {
-  constructor(message = 'Validation failed', code?: string) {
-    super(422, message, true, code);
+  constructor(message = 'Validation failed', code?: string, details?: ValidationIssue[]) {
+    super(422, message, true, code, details);
   }
 }
 

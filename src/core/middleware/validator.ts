@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { z, ZodError } from 'zod';
-import { ValidationError } from '../errors/app-error';
+import { ValidationError, ValidationIssue } from '../errors/app-error';
 
 export const validate = (schema: z.ZodTypeAny) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
@@ -20,12 +20,24 @@ export const validate = (schema: z.ZodTypeAny) => {
       next();
     } catch (error) {
       if (error instanceof ZodError) {
-        const errorMessages = error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        }));
+        // Keep each issue's field path so a client can show the message under
+        // the field it belongs to. The joined message stays for older clients.
+        const details: ValidationIssue[] = error.issues.map((issue) => {
+          const [location, ...rest] = issue.path.map(String);
+          return {
+            location: (location as ValidationIssue['location']) ?? 'body',
+            path: rest.join('.'),
+            message: issue.message,
+          };
+        });
 
-        next(new ValidationError(errorMessages.map((e) => e.message).join('; ')));
+        next(
+          new ValidationError(
+            details.map((d) => d.message).join('; '),
+            'VALIDATION_ERROR',
+            details
+          )
+        );
         return;
       }
       next(error);

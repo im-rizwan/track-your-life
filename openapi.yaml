@@ -65,6 +65,31 @@ components:
             message:
               type: string
               example: Validation failed
+            details:
+              type: array
+              description: >-
+                Only on request validation errors (code VALIDATION_ERROR, HTTP
+                422): one entry per invalid field, so each message can be shown
+                under its field.
+              items:
+                type: object
+                properties:
+                  location:
+                    type: string
+                    enum:
+                      - body
+                      - query
+                      - params
+                    example: body
+                  path:
+                    type: string
+                    description: >-
+                      Dot path of the field inside location; empty for the whole
+                      object
+                    example: manualTimes.fajr
+                  message:
+                    type: string
+                    example: Time must be in HH:mm format
     SuccessResponse:
       type: object
       properties:
