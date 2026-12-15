@@ -3482,7 +3482,6 @@ paths:
             schema:
               type: object
               required:
-                - surahName
                 - surahNumber
                 - quranActivityTypeId
                 - versesCount
@@ -3490,6 +3489,8 @@ paths:
               properties:
                 surahName:
                   type: string
+                  deprecated: true
+                  description: Ignored. The server sets the name from surahNumber.
                 surahNumber:
                   type: integer
                   minimum: 1
@@ -3562,6 +3563,8 @@ paths:
               properties:
                 surahName:
                   type: string
+                  deprecated: true
+                  description: Ignored. The name follows surahNumber.
                 surahNumber:
                   type: integer
                   minimum: 1

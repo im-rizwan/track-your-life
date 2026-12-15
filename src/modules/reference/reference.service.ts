@@ -1112,6 +1112,11 @@ const COUNTRIES: Country[] = [
   { name: 'Yemen', code: 'YE' },
 ];
 
+/** Looks up a surah by its number (1 to 114). */
+export function findSurah(number: number): Surah | undefined {
+  return SURAHS[number - 1];
+}
+
 export class ReferenceService {
   async getPrayerStatuses() {
     return prisma.prayerStatus.findMany({

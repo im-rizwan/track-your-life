@@ -425,9 +425,12 @@ router.get('/quran', authenticate, validate(listQuranLogSchema), controller.list
  *         application/json:
  *           schema:
  *             type: object
- *             required: [surahName, surahNumber, quranActivityTypeId, versesCount, date]
+ *             required: [surahNumber, quranActivityTypeId, versesCount, date]
  *             properties:
- *               surahName: { type: string }
+ *               surahName:
+ *                 type: string
+ *                 deprecated: true
+ *                 description: Ignored. The server sets the name from surahNumber.
  *               surahNumber: { type: integer, minimum: 1, maximum: 114 }
  *               quranActivityTypeId: { type: string }
  *               versesCount: { type: integer, minimum: 1 }
@@ -483,7 +486,10 @@ router.get('/quran/:id', authenticate, validate(idParamSchema), controller.getQu
  *             type: object
  *             description: All fields optional. Send null to clear an optional field.
  *             properties:
- *               surahName: { type: string }
+ *               surahName:
+ *                 type: string
+ *                 deprecated: true
+ *                 description: Ignored. The name follows surahNumber.
  *               surahNumber: { type: integer, minimum: 1, maximum: 114 }
  *               quranActivityTypeId: { type: string }
  *               versesCount: { type: integer, minimum: 1 }

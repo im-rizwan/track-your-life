@@ -4,6 +4,7 @@ import { PaginationParams } from './types/tracking.types';
 import { CreateDailyPrayerDto, UpdateDailyPrayerDto } from './dto/daily-prayer.dto';
 import { CreateOtherPrayerDto, UpdateOtherPrayerDto } from './dto/other-prayer.dto';
 import { CreateQuranLogDto, UpdateQuranLogDto } from './dto/quran-log.dto';
+import { findSurah } from '../reference/reference.service';
 import { CreateDhikrLogDto, UpdateDhikrLogDto } from './dto/dhikr-log.dto';
 import { CreateFastingLogDto, UpdateFastingLogDto } from './dto/fasting-log.dto';
 import { CreateCharityLogDto, UpdateCharityLogDto } from './dto/charity-log.dto';
@@ -18,6 +19,12 @@ import {
 } from './dto/fitrah-practice-log.dto';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 import { CreateIntentionLogDto, UpdateIntentionLogDto } from './dto/intention-log.dto';
+
+function surahNameFor(surahNumber: number): string {
+  const surah = findSurah(surahNumber);
+  if (!surah) throw new BadRequestError('Invalid surah number', 'INVALID_SURAH');
+  return surah.name;
+}
 
 export class TrackingService {
   private repo: TrackingRepository;
@@ -158,7 +165,8 @@ export class TrackingService {
   async createQuranLog(userId: string, data: CreateQuranLogDto) {
     const type = await this.repo.findAccessibleQuranActivityType(data.quranActivityTypeId);
     if (!type) throw new BadRequestError('Invalid Quran activity type ID');
-    return this.repo.createQuranLog(userId, data);
+    // The name always comes from the number, so the two can't disagree.
+    return this.repo.createQuranLog(userId, { ...data, surahName: surahNameFor(data.surahNumber) });
   }
 
   async updateQuranLog(id: string, userId: string, data: UpdateQuranLogDto) {
@@ -168,7 +176,11 @@ export class TrackingService {
       const type = await this.repo.findAccessibleQuranActivityType(data.quranActivityTypeId);
       if (!type) throw new BadRequestError('Invalid Quran activity type ID');
     }
-    return this.repo.updateQuranLog(id, data);
+    const { surahName: _ignored, ...rest } = data;
+    return this.repo.updateQuranLog(id, {
+      ...rest,
+      ...(data.surahNumber !== undefined && { surahName: surahNameFor(data.surahNumber) }),
+    });
   }
 
   async deleteQuranLog(id: string, userId: string) {

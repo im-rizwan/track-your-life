@@ -108,7 +108,7 @@ class TestCreateQuranLog:
 
         body = assert_created(resp)
         assert "id" in body["data"]
-        assert body["data"]["surahName"] == "Al-Fatiha"
+        assert body["data"]["surahName"] == "Al-Fatihah"
         assert body["data"]["surahNumber"] == 1
 
     def test_create_with_all_fields(
@@ -131,16 +131,66 @@ class TestCreateQuranLog:
         assert body["data"]["juzzNumber"] == 1
         assert body["data"]["notes"] == "Memorization session"
 
-    def test_create_missing_surah_name_returns_422(
+    def test_create_without_surah_name_uses_name_for_number(
         self, api_client, auth_headers, quran_activity_type_id
     ):
-        """Omitting surahName returns 422."""
-        payload = quran_log_payload(quran_activity_type_id)
+        """surahName can be left out; the server fills it from surahNumber (row 28)."""
+        payload = quran_log_payload(quran_activity_type_id, surahNumber=67)
         del payload["surahName"]
 
         resp = api_client.post(BASE_URL, json=payload, headers=auth_headers)
 
-        assert_validation_error(resp)
+        body = assert_created(resp)
+        assert body["data"]["surahName"] == "Al-Mulk"
+
+    def test_create_with_mismatched_name_stores_name_for_number(
+        self, api_client, auth_headers, quran_activity_type_id
+    ):
+        """A name that disagrees with the number is replaced by the number's name."""
+        payload = quran_log_payload(
+            quran_activity_type_id, surahName="Al-Kahf", surahNumber=36
+        )
+
+        resp = api_client.post(BASE_URL, json=payload, headers=auth_headers)
+
+        body = assert_created(resp)
+        assert body["data"]["surahNumber"] == 36
+        assert body["data"]["surahName"] == "Ya-Sin"
+
+    def test_update_name_alone_does_not_change_it(
+        self, api_client, auth_headers, quran_activity_type_id
+    ):
+        """Sending only surahName on update leaves the name matching the number."""
+        created = api_client.post(
+            BASE_URL, json=quran_log_payload(quran_activity_type_id), headers=auth_headers
+        ).json()["data"]
+
+        resp = api_client.put(
+            f"{BASE_URL}/{created['id']}",
+            json={"surahName": "Al-Kahf"},
+            headers=auth_headers,
+        )
+
+        body = assert_success(resp)
+        assert body["data"]["surahNumber"] == 1
+        assert body["data"]["surahName"] == "Al-Fatihah"
+
+    def test_update_number_changes_name(
+        self, api_client, auth_headers, quran_activity_type_id
+    ):
+        """Changing surahNumber on update renames the log to match."""
+        created = api_client.post(
+            BASE_URL, json=quran_log_payload(quran_activity_type_id), headers=auth_headers
+        ).json()["data"]
+
+        resp = api_client.put(
+            f"{BASE_URL}/{created['id']}",
+            json={"surahNumber": 18},
+            headers=auth_headers,
+        )
+
+        body = assert_success(resp)
+        assert body["data"]["surahName"] == "Al-Kahf"
 
     def test_create_missing_surah_number_returns_422(
         self, api_client, auth_headers, quran_activity_type_id
@@ -242,7 +292,7 @@ class TestGetQuranLog:
 
         body = assert_success(resp)
         assert body["data"]["id"] == item_id
-        assert body["data"]["surahName"] == "Al-Fatiha"
+        assert body["data"]["surahName"] == "Al-Fatihah"
 
     def test_get_not_found_returns_404(self, api_client, auth_headers):
         """Fetching a non-existent ID returns 404."""
