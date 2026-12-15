@@ -32,11 +32,7 @@ export const validate = (schema: z.ZodTypeAny) => {
         });
 
         next(
-          new ValidationError(
-            details.map((d) => d.message).join('; '),
-            'VALIDATION_ERROR',
-            details
-          )
+          new ValidationError(details.map((d) => d.message).join('; '), 'VALIDATION_ERROR', details)
         );
         return;
       }
