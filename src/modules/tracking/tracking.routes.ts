@@ -136,6 +136,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
+ *       409: { description: "This prayer is already logged for this date (code PRAYER_ALREADY_LOGGED); update the existing log instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -199,6 +200,7 @@ router.get('/prayers/daily/:id', authenticate, validate(idParamSchema), controll
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
+ *       409: { description: "Another log already has this prayer on this date (code PRAYER_ALREADY_LOGGED)" }
  *       422: { description: Validation error }
  */
 router.put(

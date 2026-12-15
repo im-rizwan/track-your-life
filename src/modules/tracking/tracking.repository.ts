@@ -100,6 +100,18 @@ export class TrackingRepository {
     });
   }
 
+  findDailyPrayerLogForDay(userId: string, prayerName: string, date: string, excludeId?: string) {
+    return prisma.dailyPrayerLog.findFirst({
+      where: {
+        userId,
+        prayerName: prayerName as 'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH',
+        date: new Date(date + 'T00:00:00.000Z'),
+        ...(excludeId && { id: { not: excludeId } }),
+      },
+      select: { id: true },
+    });
+  }
+
   deleteDailyPrayerLog(id: string) {
     return prisma.dailyPrayerLog.delete({ where: { id } });
   }

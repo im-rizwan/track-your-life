@@ -1,5 +1,5 @@
 import { TrackingRepository } from './tracking.repository';
-import { NotFoundError, BadRequestError } from '../../core/errors/app-error';
+import { NotFoundError, BadRequestError, ConflictError } from '../../core/errors/app-error';
 import { PaginationParams } from './types/tracking.types';
 import { CreateDailyPrayerDto, UpdateDailyPrayerDto } from './dto/daily-prayer.dto';
 import { CreateOtherPrayerDto, UpdateOtherPrayerDto } from './dto/other-prayer.dto';
@@ -45,6 +45,7 @@ export class TrackingService {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
+    await this.assertPrayerNotLogged(userId, data.prayerName, data.date);
     return this.repo.createDailyPrayerLog(userId, data);
   }
 
@@ -59,7 +60,32 @@ export class TrackingService {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
+    if (data.prayerName || data.date) {
+      await this.assertPrayerNotLogged(
+        userId,
+        data.prayerName ?? log.prayerName,
+        data.date ?? log.date.toISOString().split('T')[0],
+        id
+      );
+    }
     return this.repo.updateDailyPrayerLog(id, data);
+  }
+
+  // One log per prayer per day: the app shows one circle per prayer, so a
+  // second log for the same prayer and date is a conflict, not a new entry.
+  private async assertPrayerNotLogged(
+    userId: string,
+    prayerName: string,
+    date: string,
+    excludeId?: string
+  ) {
+    const existing = await this.repo.findDailyPrayerLogForDay(userId, prayerName, date, excludeId);
+    if (existing) {
+      throw new ConflictError(
+        'This prayer is already logged for this date. Update the existing log instead.',
+        'PRAYER_ALREADY_LOGGED'
+      );
+    }
   }
 
   async deleteDailyPrayer(id: string, userId: string) {
