@@ -1,5 +1,5 @@
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
-import { CustomizationRepository } from './customization.repository';
+import { BuiltInListModel, CustomizationRepository } from './customization.repository';
 import { ForbiddenError, NotFoundError, ConflictError } from '../../core/errors/app-error';
 import { CreateSimpleItemDto } from './dto/create-simple-item.dto';
 import { CreateOtherPrayerTypeDto } from './dto/create-other-prayer-type.dto';
@@ -31,6 +31,22 @@ export class CustomizationService {
     this.repo = new CustomizationRepository();
   }
 
+  // ─── Name clashes ───────────────────────────────────────────────────────────
+  // Names are compared ignoring case, against the person's own items and the
+  // built-in items they can see, so "home" can't sit next to the built-in "Home".
+
+  private async assertListNameFree(
+    model: BuiltInListModel,
+    userId: string,
+    name: string | undefined,
+    excludeId?: string
+  ): Promise<void> {
+    if (name === undefined) return;
+    if (await this.repo.findListNameClash(model, userId, name, excludeId)) {
+      throw new ConflictError(DUPLICATE_MSG);
+    }
+  }
+
   // ─── Generic helpers for system-default entities ─────────────────────────────
 
   private async checkOwnership(
@@ -48,6 +64,7 @@ export class CustomizationService {
   }
 
   async createPrayerLocation(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('prayerLocation', userId, data.name);
     try {
       return await this.repo.createPrayerLocation(userId, data);
     } catch (error) {
@@ -58,6 +75,7 @@ export class CustomizationService {
   async updatePrayerLocation(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findPrayerLocationById(id, userId);
     await this.checkOwnership(item, 'Prayer location');
+    await this.assertListNameFree('prayerLocation', userId, data.name, id);
     try {
       return await this.repo.updatePrayerLocation(id, data);
     } catch (error) {
@@ -82,6 +100,7 @@ export class CustomizationService {
   }
 
   async createOtherPrayerType(userId: string, data: CreateOtherPrayerTypeDto) {
+    await this.assertListNameFree('otherPrayerType', userId, data.name);
     try {
       return await this.repo.createOtherPrayerType(userId, data);
     } catch (error) {
@@ -92,6 +111,7 @@ export class CustomizationService {
   async updateOtherPrayerType(id: string, userId: string, data: UpdateOtherPrayerTypeDto) {
     const item = await this.repo.findOtherPrayerTypeById(id, userId);
     await this.checkOwnership(item, 'Other prayer type');
+    await this.assertListNameFree('otherPrayerType', userId, data.name, id);
     try {
       return await this.repo.updateOtherPrayerType(id, data);
     } catch (error) {
@@ -116,6 +136,7 @@ export class CustomizationService {
   }
 
   async createDhikrType(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('dhikrType', userId, data.name);
     try {
       return await this.repo.createDhikrType(userId, data);
     } catch (error) {
@@ -126,6 +147,7 @@ export class CustomizationService {
   async updateDhikrType(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findDhikrTypeById(id, userId);
     await this.checkOwnership(item, 'Dhikr type');
+    await this.assertListNameFree('dhikrType', userId, data.name, id);
     try {
       return await this.repo.updateDhikrType(id, data);
     } catch (error) {
@@ -150,6 +172,7 @@ export class CustomizationService {
   }
 
   async createFastingType(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('fastingType', userId, data.name);
     try {
       return await this.repo.createFastingType(userId, data);
     } catch (error) {
@@ -160,6 +183,7 @@ export class CustomizationService {
   async updateFastingType(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findFastingTypeById(id, userId);
     await this.checkOwnership(item, 'Fasting type');
+    await this.assertListNameFree('fastingType', userId, data.name, id);
     try {
       return await this.repo.updateFastingType(id, data);
     } catch (error) {
@@ -184,6 +208,7 @@ export class CustomizationService {
   }
 
   async createCharityType(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('charityType', userId, data.name);
     try {
       return await this.repo.createCharityType(userId, data);
     } catch (error) {
@@ -194,6 +219,7 @@ export class CustomizationService {
   async updateCharityType(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findCharityTypeById(id, userId);
     await this.checkOwnership(item, 'Charity type');
+    await this.assertListNameFree('charityType', userId, data.name, id);
     try {
       return await this.repo.updateCharityType(id, data);
     } catch (error) {
@@ -218,6 +244,7 @@ export class CustomizationService {
   }
 
   async createIslamicStudySubject(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('islamicStudySubject', userId, data.name);
     try {
       return await this.repo.createIslamicStudySubject(userId, data);
     } catch (error) {
@@ -228,6 +255,7 @@ export class CustomizationService {
   async updateIslamicStudySubject(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findIslamicStudySubjectById(id, userId);
     await this.checkOwnership(item, 'Islamic study subject');
+    await this.assertListNameFree('islamicStudySubject', userId, data.name, id);
     try {
       return await this.repo.updateIslamicStudySubject(id, data);
     } catch (error) {
@@ -252,6 +280,7 @@ export class CustomizationService {
   }
 
   async createStudyMode(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('studyMode', userId, data.name);
     try {
       return await this.repo.createStudyMode(userId, data);
     } catch (error) {
@@ -262,6 +291,7 @@ export class CustomizationService {
   async updateStudyMode(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findStudyModeById(id, userId);
     await this.checkOwnership(item, 'Study mode');
+    await this.assertListNameFree('studyMode', userId, data.name, id);
     try {
       return await this.repo.updateStudyMode(id, data);
     } catch (error) {
@@ -286,6 +316,7 @@ export class CustomizationService {
   }
 
   async createFitnessActivity(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('fitnessActivity', userId, data.name);
     try {
       return await this.repo.createFitnessActivity(userId, data);
     } catch (error) {
@@ -296,6 +327,7 @@ export class CustomizationService {
   async updateFitnessActivity(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findFitnessActivityById(id, userId);
     await this.checkOwnership(item, 'Fitness activity');
+    await this.assertListNameFree('fitnessActivity', userId, data.name, id);
     try {
       return await this.repo.updateFitnessActivity(id, data);
     } catch (error) {
@@ -320,6 +352,7 @@ export class CustomizationService {
   }
 
   async createNutritionFood(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('nutritionFood', userId, data.name);
     try {
       return await this.repo.createNutritionFood(userId, data);
     } catch (error) {
@@ -330,6 +363,7 @@ export class CustomizationService {
   async updateNutritionFood(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findNutritionFoodById(id, userId);
     await this.checkOwnership(item, 'Nutrition food');
+    await this.assertListNameFree('nutritionFood', userId, data.name, id);
     try {
       return await this.repo.updateNutritionFood(id, data);
     } catch (error) {
@@ -354,6 +388,7 @@ export class CustomizationService {
   }
 
   async createFitrahPractice(userId: string, data: CreateSimpleItemDto) {
+    await this.assertListNameFree('fitrahPractice', userId, data.name);
     try {
       return await this.repo.createFitrahPractice(userId, data);
     } catch (error) {
@@ -364,6 +399,7 @@ export class CustomizationService {
   async updateFitrahPractice(id: string, userId: string, data: CreateSimpleItemDto) {
     const item = await this.repo.findFitrahPracticeById(id, userId);
     await this.checkOwnership(item, 'Fitrah practice');
+    await this.assertListNameFree('fitrahPractice', userId, data.name, id);
     try {
       return await this.repo.updateFitrahPractice(id, data);
     } catch (error) {
@@ -388,6 +424,8 @@ export class CustomizationService {
   }
 
   async createSkill(userId: string, data: { name: string }) {
+    if (await this.repo.findSkillNameClash(userId, data.name))
+      throw new ConflictError(DUPLICATE_MSG);
     try {
       return await this.repo.createSkill(userId, data);
     } catch (error) {
@@ -398,6 +436,9 @@ export class CustomizationService {
   async updateSkill(id: string, userId: string, data: { name: string }) {
     const item = await this.repo.findSkillById(id, userId);
     if (!item) throw new NotFoundError('Skill not found');
+    if (await this.repo.findSkillNameClash(userId, data.name, id)) {
+      throw new ConflictError(DUPLICATE_MSG);
+    }
     try {
       return await this.repo.updateSkill(id, data);
     } catch (error) {
@@ -426,6 +467,8 @@ export class CustomizationService {
   async createTopic(skillId: string, userId: string, data: CreateSkillTopicDto) {
     const skill = await this.repo.findSkillById(skillId, userId);
     if (!skill) throw new NotFoundError('Skill not found');
+    if (await this.repo.findTopicNameClash(skillId, data.name))
+      throw new ConflictError(DUPLICATE_MSG);
     try {
       return await this.repo.createTopic(skillId, data);
     } catch (error) {
@@ -438,6 +481,12 @@ export class CustomizationService {
     if (!skill) throw new NotFoundError('Skill not found');
     const topic = await this.repo.findTopicById(topicId, skillId);
     if (!topic) throw new NotFoundError('Skill topic not found');
+    if (
+      data.name !== undefined &&
+      (await this.repo.findTopicNameClash(skillId, data.name, topicId))
+    ) {
+      throw new ConflictError(DUPLICATE_MSG);
+    }
     try {
       return await this.repo.updateTopic(topicId, data);
     } catch (error) {
@@ -464,6 +513,9 @@ export class CustomizationService {
   }
 
   async createIntention(userId: string, data: { name: string }) {
+    if (await this.repo.findIntentionNameClash(userId, data.name)) {
+      throw new ConflictError(DUPLICATE_MSG);
+    }
     try {
       return await this.repo.createIntention(userId, data);
     } catch (error) {
@@ -474,6 +526,9 @@ export class CustomizationService {
   async updateIntention(id: string, userId: string, data: { name: string }) {
     const item = await this.repo.findIntentionById(id, userId);
     if (!item) throw new NotFoundError('Intention not found');
+    if (await this.repo.findIntentionNameClash(userId, data.name, id)) {
+      throw new ConflictError(DUPLICATE_MSG);
+    }
     try {
       return await this.repo.updateIntention(id, data);
     } catch (error) {

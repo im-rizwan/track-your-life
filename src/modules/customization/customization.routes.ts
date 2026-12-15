@@ -66,6 +66,7 @@ router.get('/prayer-locations', authenticate, controller.listPrayerLocations);
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -102,6 +103,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -190,6 +192,7 @@ router.get('/other-prayer-types', authenticate, controller.listOtherPrayerTypes)
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -225,6 +228,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -292,6 +296,7 @@ router.get('/dhikr-types', authenticate, controller.listDhikrTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -326,6 +331,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -392,6 +398,7 @@ router.get('/fasting-types', authenticate, controller.listFastingTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -426,6 +433,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -492,6 +500,7 @@ router.get('/charity-types', authenticate, controller.listCharityTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -526,6 +535,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -592,6 +602,7 @@ router.get('/islamic-study-subjects', authenticate, controller.listIslamicStudyS
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -626,6 +637,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -692,6 +704,7 @@ router.get('/study-modes', authenticate, controller.listStudyModes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -726,6 +739,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -792,6 +806,7 @@ router.get('/fitness-activities', authenticate, controller.listFitnessActivities
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -826,6 +841,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -892,6 +908,7 @@ router.get('/nutrition-foods', authenticate, controller.listNutritionFoods);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -926,6 +943,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -992,6 +1010,7 @@ router.get('/fitrah-practices', authenticate, controller.listFitrahPractices);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1026,6 +1045,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1092,6 +1112,7 @@ router.get('/skills', authenticate, controller.listSkills);
  *     responses:
  *       201: { description: Skill created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.post('/skills', authenticate, validate(createSkillSchema), controller.createSkill);
@@ -1120,6 +1141,7 @@ router.post('/skills', authenticate, validate(createSkillSchema), controller.cre
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.updateSkill);
@@ -1209,6 +1231,7 @@ router.get(
  *       201: { description: Topic created }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
+ *       409: { description: The name is already used, ignoring case, by another topic in this skill }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1246,6 +1269,7 @@ router.post(
  *       200: { description: Topic updated }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
+ *       409: { description: The name is already used, ignoring case, by another topic in this skill }
  */
 router.patch(
   '/skills/:skillId/topics/:topicId',
@@ -1316,6 +1340,7 @@ router.get('/intentions', authenticate, controller.listIntentions);
  *     responses:
  *       201: { description: Intention created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1349,6 +1374,7 @@ router.post(
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.put(

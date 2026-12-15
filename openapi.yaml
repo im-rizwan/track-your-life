@@ -1159,6 +1159,10 @@ paths:
           description: Created successfully
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/prayer-locations/{id}:
@@ -1197,6 +1201,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1291,6 +1299,10 @@ paths:
           description: Created successfully
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/other-prayer-types/{id}:
@@ -1328,6 +1340,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1389,6 +1405,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/dhikr-types/{id}:
@@ -1426,6 +1446,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1487,6 +1511,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/fasting-types/{id}:
@@ -1524,6 +1552,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1585,6 +1617,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/charity-types/{id}:
@@ -1622,6 +1658,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1683,6 +1723,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/islamic-study-subjects/{id}:
@@ -1720,6 +1764,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1781,6 +1829,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/study-modes/{id}:
@@ -1818,6 +1870,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1879,6 +1935,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/fitness-activities/{id}:
@@ -1916,6 +1976,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1977,6 +2041,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/nutrition-foods/{id}:
@@ -2014,6 +2082,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -2075,6 +2147,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/fitrah-practices/{id}:
@@ -2112,6 +2188,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -2173,6 +2253,10 @@ paths:
           description: Skill created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
   /v1/customization/skills/{id}:
@@ -2208,6 +2292,10 @@ paths:
           description: Unauthorized
         '404':
           description: Skill not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
     delete:
@@ -2307,6 +2395,10 @@ paths:
           description: Unauthorized
         '404':
           description: Skill not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another topic in this skill: null
         '422':
           description: Validation error
   /v1/customization/skills/{skillId}/topics/{topicId}:
@@ -2347,6 +2439,10 @@ paths:
           description: Unauthorized
         '404':
           description: Topic not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another topic in this skill: null
     delete:
       tags:
         - Customization - Skills
@@ -2412,6 +2508,10 @@ paths:
           description: Intention created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
   /v1/customization/intentions/{id}:
@@ -2447,6 +2547,10 @@ paths:
           description: Unauthorized
         '404':
           description: Intention not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
     delete:
