@@ -7,6 +7,10 @@ import { AppError, BadRequestError, ConflictError } from '../errors/app-error';
 const HEADER = 'idempotency-key';
 const KEEP_HOURS = 24;
 const MAX_KEY_LENGTH = 255;
+// A request still unfinished after this long was cut off and won't finish.
+const STALE_IN_PROGRESS_MS = 2 * 60 * 1000;
+// Longest the reply waits for its response to be saved.
+const SAVE_WAIT_MS = 5000;
 
 function requestHash(req: Request): string {
   return createHash('sha256')
@@ -40,6 +44,7 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
     const userId = req.user.id;
     const hash = requestHash(req);
     const cutoff = new Date(Date.now() - KEEP_HOURS * 60 * 60 * 1000);
+    const staleBefore = new Date(Date.now() - STALE_IN_PROGRESS_MS);
 
     // Forget this person's keys older than 24 hours.
     await prisma.idempotencyKey.deleteMany({ where: { userId, createdAt: { lt: cutoff } } });
@@ -57,11 +62,19 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
           'IDEMPOTENCY_KEY_REUSED'
         );
       }
-      if (existing.statusCode === null) {
+      if (existing.statusCode === null && existing.createdAt >= staleBefore) {
         throw new ConflictError(
           'A request with this Idempotency-Key is still being processed',
           'IDEMPOTENCY_REQUEST_IN_PROGRESS'
         );
+      }
+      if (existing.statusCode === null) {
+        // The first request never finished (the server stopped mid-request),
+        // so let this retry run instead of refusing it for a day. Trade-off:
+        // if the server stopped after the first request's database write but
+        // before its response was saved, the retry runs the write again.
+        await prisma.idempotencyKey.deleteMany({ where: { userId, key, statusCode: null } });
+        return idempotency(req, res, next);
       }
       res.set('Idempotent-Replayed', 'true');
       if (existing.responseBody === null) {
@@ -91,24 +104,56 @@ export async function idempotency(req: Request, res: Response, next: NextFunctio
       return originalJson(payload);
     };
 
-    res.on('finish', () => {
+    // Save when the handler sends its response, not on 'finish': 'finish'
+    // never fires when the client hangs up first, which used to leave the key
+    // "still being processed" for 24 hours while the log had been saved.
+    // The reply goes out once the response is saved, so a retry sent right
+    // after the reply is replayed rather than refused as still running.
+    // Only the first response counts. While it is being saved nothing has
+    // been sent yet, so a later attempt to respond (an error after res.json)
+    // is ignored instead of going out first.
+    let ending = false;
+    const originalEnd = res.end.bind(res) as (...args: unknown[]) => Response;
+    res.end = ((...args: unknown[]) => {
+      if (ending) return res;
+      ending = true;
+      const status = res.statusCode;
       const where = { userId_key: { userId, key } };
-      const saved =
-        res.statusCode >= 500
+      const save =
+        status >= 500
           ? prisma.idempotencyKey.delete({ where })
           : prisma.idempotencyKey.update({
               where,
               data: {
-                statusCode: res.statusCode,
+                statusCode: status,
                 responseBody: body === null ? Prisma.DbNull : (body as Prisma.InputJsonValue),
               },
             });
-      saved.catch((error: unknown) => {
-        console.error('Failed to save idempotent response', {
-          error: error instanceof Error ? error.message : error,
-        });
+      const giveUp = new Promise<void>((resolve) => {
+        setTimeout(resolve, SAVE_WAIT_MS).unref();
       });
-    });
+      void Promise.race([
+        save.then(
+          () => undefined,
+          (error: unknown) => {
+            console.error('Failed to save idempotent response', {
+              error: error instanceof Error ? error.message : error,
+            });
+          }
+        ),
+        giveUp,
+      ])
+        .finally(() => {
+          if (!res.headersSent) res.statusCode = status;
+          originalEnd(...args);
+        })
+        .catch((error: unknown) => {
+          console.error('Failed to send idempotent response', {
+            error: error instanceof Error ? error.message : error,
+          });
+        });
+      return res;
+    }) as Response['end'];
 
     next();
   } catch (error) {

@@ -40,6 +40,26 @@ export const createSanitizedString = (minLength = 1, maxLength = 255) => {
     .transform((val) => val.replace(/\s+/g, ' ')); // Replace multiple spaces with single space
 };
 
+// A YYYY-MM-DD date that exists on the calendar, between 1900 and 2100.
+// The format check alone let 2026-02-30 through (stored as 2 March) and sent
+// 2026-13-01 to the database, which failed with a 500.
+export const isCalendarDate = (value: string): boolean => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  if (year < 1900 || year > 2100) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+};
+
+export const calendarDateSchema = (name = 'Date') =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { message: `${name} must be in YYYY-MM-DD format`, abort: true })
+    .refine(isCalendarDate, `${name} is not a real calendar date`);
+
 // Date string for tracking logs: YYYY-MM-DD, must be ≤ today and ≥ 1 year ago.
 //
 // "Today" is computed from the server's UTC clock, but clients send their own
@@ -51,33 +71,24 @@ export const createSanitizedString = (minLength = 1, maxLength = 255) => {
 // offset without needing per-user timezone context at the validation layer
 // (the user's stored IANA timezone isn't available here — this schema runs
 // before the request reaches a user-aware handler).
-export const trackingDateSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
-  .refine((date) => {
-    const tomorrowUtc = new Date();
-    tomorrowUtc.setUTCDate(tomorrowUtc.getUTCDate() + 1);
-    const maxDate = tomorrowUtc.toISOString().split('T')[0];
+export const trackingDateSchema = calendarDateSchema().refine((date) => {
+  const tomorrowUtc = new Date();
+  tomorrowUtc.setUTCDate(tomorrowUtc.getUTCDate() + 1);
+  const maxDate = tomorrowUtc.toISOString().split('T')[0];
 
-    const oneYearAgo = new Date();
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-    const oneYearAgoStr = oneYearAgo.toISOString().split('T')[0];
+  const oneYearAgo = new Date();
+  oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+  const oneYearAgoStr = oneYearAgo.toISOString().split('T')[0];
 
-    return date <= maxDate && date >= oneYearAgoStr;
-  }, 'Date must be between 1 year ago and today');
+  return date <= maxDate && date >= oneYearAgoStr;
+}, 'Date must be between 1 year ago and today');
 
 // Pagination + date filter for tracking list endpoints
 export const trackingPaginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  startDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'startDate must be YYYY-MM-DD')
-    .optional(),
-  endDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'endDate must be YYYY-MM-DD')
-    .optional(),
+  startDate: calendarDateSchema('startDate').optional(),
+  endDate: calendarDateSchema('endDate').optional(),
 });
 
 // Display names: any Unicode letter or combining mark (Arabic, Urdu, accented

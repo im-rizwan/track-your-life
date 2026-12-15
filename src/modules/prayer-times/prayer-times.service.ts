@@ -396,9 +396,16 @@ export class PrayerTimesService {
     isha: string;
   }> {
     const methodId = ALADHAN_METHOD_MAP[method];
-    const timestamp = Math.floor(date.getTime() / 1000); // Unix timestamp
+    // Ask for the calendar day by name (DD-MM-YYYY), which Aladhan accepts.
+    // A Unix timestamp of UTC midnight is a moment, not a day, and may be read
+    // in the location's timezone, which west of UTC is the evening before.
+    const day = [
+      String(date.getUTCDate()).padStart(2, '0'),
+      String(date.getUTCMonth() + 1).padStart(2, '0'),
+      date.getUTCFullYear(),
+    ].join('-');
 
-    const url = `${this.ALADHAN_BASE_URL}/${timestamp}?latitude=${latitude}&longitude=${longitude}&method=${methodId}`;
+    const url = `${this.ALADHAN_BASE_URL}/${day}?latitude=${latitude}&longitude=${longitude}&method=${methodId}`;
 
     try {
       const response = await fetch(url, {
@@ -486,13 +493,13 @@ export class PrayerTimesService {
   private adjustTime(timeStr: string, adjustmentMins: number): string {
     if (adjustmentMins === 0) return timeStr;
 
+    // Plain minute arithmetic on a 24-hour clock. Going through a Date in the
+    // server's local time broke on daylight-saving change days.
     const [hours, minutes] = timeStr.split(':').map(Number);
-    const date = new Date();
-    date.setHours(hours, minutes, 0, 0);
-    date.setMinutes(date.getMinutes() + adjustmentMins);
+    const total = (((hours * 60 + minutes + adjustmentMins) % 1440) + 1440) % 1440;
 
-    const adjustedHours = String(date.getHours()).padStart(2, '0');
-    const adjustedMinutes = String(date.getMinutes()).padStart(2, '0');
+    const adjustedHours = String(Math.floor(total / 60)).padStart(2, '0');
+    const adjustedMinutes = String(total % 60).padStart(2, '0');
 
     return `${adjustedHours}:${adjustedMinutes}`;
   }
@@ -524,7 +531,7 @@ export class PrayerTimesService {
   private getTodayForUser(timezone: string | null): Date {
     if (!timezone) {
       const fallback = new Date();
-      fallback.setHours(0, 0, 0, 0);
+      fallback.setUTCHours(0, 0, 0, 0);
       return fallback;
     }
 
@@ -542,7 +549,7 @@ export class PrayerTimesService {
         timezone,
       });
       const fallback = new Date();
-      fallback.setHours(0, 0, 0, 0);
+      fallback.setUTCHours(0, 0, 0, 0);
       return fallback;
     }
   }

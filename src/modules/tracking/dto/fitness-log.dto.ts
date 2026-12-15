@@ -13,7 +13,7 @@ export const createFitnessLogSchema = z.object({
   body: z.object({
     fitnessActivityId: cuidSchema,
     fitnessIntensityId: cuidSchema.optional(),
-    quantity: z.number().int().min(1),
+    quantity: z.number().int().min(1).max(1_000_000),
     quantityUnit: fitnessUnitSchema.optional(),
     date: trackingDateSchema,
     notes: z.string().max(500).optional(),
@@ -25,7 +25,7 @@ export const updateFitnessLogSchema = z.object({
   body: z.object({
     fitnessActivityId: cuidSchema.optional(),
     fitnessIntensityId: cuidSchema.nullable().optional(),
-    quantity: z.number().int().min(1).optional(),
+    quantity: z.number().int().min(1).max(1_000_000).optional(),
     quantityUnit: fitnessUnitSchema.nullable().optional(),
     date: trackingDateSchema.optional(),
     notes: z.string().max(500).nullable().optional(),

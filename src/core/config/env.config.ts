@@ -21,7 +21,10 @@ const envSchema = z.object({
 
   // Rate Limiting
   RATE_LIMIT_WINDOW_MS: z.coerce.number().default(900000), // 15 min
-  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(300),
+  // Requests per window from one network address when not signed in
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(1500),
+  // Requests per window for one signed-in account, from any address
+  RATE_LIMIT_MAX_REQUESTS_PER_USER: z.coerce.number().default(600),
 
   // Logging
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
@@ -79,6 +82,7 @@ export const config = {
   rateLimit: {
     windowMs: env.RATE_LIMIT_WINDOW_MS,
     max: env.RATE_LIMIT_MAX_REQUESTS,
+    maxPerUser: env.RATE_LIMIT_MAX_REQUESTS_PER_USER,
   },
   logging: {
     level: env.LOG_LEVEL,

@@ -242,9 +242,9 @@ router.get(
  *               notes: { type: string, maxLength: 500 }
  *     responses:
  *       201: { description: Created }
- *       400: { description: Invalid FK IDs }
+ *       400: { description: "Invalid FK IDs, or Jumu'ah on a day that isn't a Friday (code JUMMAH_NOT_FRIDAY)" }
  *       401: { description: Unauthorized }
- *       409: { description: "This prayer is already logged for this date (code PRAYER_ALREADY_LOGGED); update the existing log instead" }
+ *       409: { description: "This prayer is already logged for this date (code PRAYER_ALREADY_LOGGED); update the existing log instead. Zuhr and Jumu'ah count as one prayer on a Friday" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -305,10 +305,10 @@ router.get('/prayers/daily/:id', authenticate, validate(idParamSchema), controll
  *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
- *       400: { description: Invalid FK IDs }
+ *       400: { description: "Invalid FK IDs, or Jumu'ah on a day that isn't a Friday (code JUMMAH_NOT_FRIDAY)" }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       409: { description: "Another log already has this prayer on this date (code PRAYER_ALREADY_LOGGED)" }
+ *       409: { description: "Another log already has this prayer on this date (code PRAYER_ALREADY_LOGGED). Zuhr and Jumu'ah count as one prayer on a Friday" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -553,7 +553,7 @@ router.get('/quran', authenticate, validate(listQuranLogSchema), controller.list
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: "Validation error, or VERSES_EXCEED_SURAH when versesCount is more than the surah has (details.verseCount)" }
+ *       422: { description: "Validation error, VERSES_EXCEED_SURAH when versesCount is more than the surah has (details.verseCount), or JUZ_NOT_IN_SURAH when juzzNumber is outside the surah (details.juzStart, details.juzEnd)" }
  */
 router.post('/quran', authenticate, validate(createQuranLogSchema), controller.createQuranLog);
 
@@ -613,7 +613,7 @@ router.get('/quran/:id', authenticate, validate(idParamSchema), controller.getQu
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: "Validation error, or VERSES_EXCEED_SURAH when versesCount is more than the surah has (details.verseCount)" }
+ *       422: { description: "Validation error, VERSES_EXCEED_SURAH when versesCount is more than the surah has (details.verseCount), or JUZ_NOT_IN_SURAH when juzzNumber is outside the surah (details.juzStart, details.juzEnd)" }
  */
 router.put('/quran/:id', authenticate, validate(updateQuranLogSchema), controller.updateQuranLog);
 
@@ -1707,6 +1707,7 @@ router.get('/sleep', authenticate, validate(listSleepLogSchema), controller.list
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
+ *       409: { description: "The night overlaps another of your sleep logs (code SLEEP_OVERLAP, details.conflictingLogId)" }
  *       422: { description: Validation error }
  */
 router.post('/sleep', authenticate, validate(createSleepLogSchema), controller.createSleepLog);
@@ -1762,6 +1763,7 @@ router.get('/sleep/:id', authenticate, validate(idParamSchema), controller.getSl
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
+ *       409: { description: "The new times overlap another of your sleep logs (code SLEEP_OVERLAP, details.conflictingLogId)" }
  *       422: { description: Validation error }
  */
 router.put('/sleep/:id', authenticate, validate(updateSleepLogSchema), controller.updateSleepLog);

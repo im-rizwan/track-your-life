@@ -1,6 +1,7 @@
 """Test data factory functions for all entity types."""
 
-from datetime import date, datetime, timedelta
+import itertools
+from datetime import date, datetime, timedelta, timezone
 
 
 def today_str():
@@ -116,10 +117,18 @@ def nutrition_log_payload(nutrition_food_id, **overrides):
     return payload
 
 
+# The server refuses a night that overlaps another of the same user's nights,
+# and most tests share one user. So each default night gets its own 8-hour
+# window, 10 hours apart, starting two days back. The last two days stay free
+# for tests that pick their own times near now.
+_sleep_slots = itertools.count()
+
+
 def sleep_log_payload(**overrides):
-    now = datetime.utcnow()
-    bedtime = (now - timedelta(hours=8)).isoformat() + "Z"
-    wakeup = now.isoformat() + "Z"
+    slot = next(_sleep_slots)
+    wake = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None) - timedelta(days=2, hours=10 * slot)
+    bedtime = (wake - timedelta(hours=8)).isoformat() + "Z"
+    wakeup = wake.isoformat() + "Z"
     payload = {
         "bedtime": bedtime,
         "wakeupTime": wakeup,

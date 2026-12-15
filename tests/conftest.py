@@ -45,6 +45,18 @@ def _wait_for_health(url: str, timeout: int = 60):
     raise TimeoutError(f"App did not become healthy at {url} within {timeout}s")
 
 
+def _stop_app(proc):
+    """Stop npx and the node process it started."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+    except ProcessLookupError:
+        pass
+
+
 # ── Session-scoped fixtures ───────────────────────────────────────────────
 
 
@@ -111,33 +123,32 @@ def app_process(postgres_container, test_env):
         capture_output=True,
     )
 
-    # Start the app
+    # Start the app. Its output goes to a file: a pipe that nobody reads fills
+    # up after about 64 KB, and the app then stalls partway through a long run.
+    log_path = os.path.join(TESTS_DIR, "app-under-test.log")
+    log_file = open(log_path, "w")
     proc = subprocess.Popen(
         ["npx", "tsx", "src/server.ts"],
         env=env, cwd=PROJECT_ROOT,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdout=log_file, stderr=subprocess.STDOUT,
+        # Own process group, so teardown stops the app itself and not only npx.
+        start_new_session=True,
     )
 
     port = test_env.get("PORT", "3001")
     try:
         _wait_for_health(f"http://localhost:{port}/health", timeout=60)
     except TimeoutError:
-        proc.terminate()
-        proc.wait(timeout=10)
-        stdout = proc.stdout.read().decode() if proc.stdout else ""
-        stderr = proc.stderr.read().decode() if proc.stderr else ""
-        raise RuntimeError(
-            f"App failed to start.\nstdout: {stdout}\nstderr: {stderr}"
-        )
+        _stop_app(proc)
+        log_file.close()
+        with open(log_path) as f:
+            output = f.read()
+        raise RuntimeError(f"App failed to start.\noutput: {output}")
 
     yield proc
 
-    proc.send_signal(signal.SIGTERM)
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
+    _stop_app(proc)
+    log_file.close()
 
 
 @pytest.fixture(scope="session")

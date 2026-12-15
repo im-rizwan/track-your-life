@@ -141,8 +141,12 @@ export class CustomizationRepository {
     });
   }
 
+  // The person's own item, or a built-in one, so that changing or deleting a
+  // built-in item gets the documented 403 rather than a 404.
   findPrayerLocationById(id: string, userId: string) {
-    return prisma.prayerLocation.findFirst({ where: { id, userId } });
+    return prisma.prayerLocation.findFirst({
+      where: { id, OR: [{ userId }, { isDefault: true }] },
+    });
   }
 
   updatePrayerLocation(id: string, data: { name: string }) {
@@ -175,7 +179,9 @@ export class CustomizationRepository {
   }
 
   findOtherPrayerTypeById(id: string, userId: string) {
-    return prisma.otherPrayerType.findFirst({ where: { id, userId } });
+    return prisma.otherPrayerType.findFirst({
+      where: { id, OR: [{ userId }, { isDefault: true }] },
+    });
   }
 
   updateOtherPrayerType(id: string, data: { name?: string; requiresRakahCount?: boolean }) {
@@ -202,7 +208,7 @@ export class CustomizationRepository {
   }
 
   findDhikrTypeById(id: string, userId: string) {
-    return prisma.dhikrType.findFirst({ where: { id, userId } });
+    return prisma.dhikrType.findFirst({ where: { id, OR: [{ userId }, { isDefault: true }] } });
   }
 
   updateDhikrType(id: string, data: { name: string }) {
@@ -229,7 +235,7 @@ export class CustomizationRepository {
   }
 
   findFastingTypeById(id: string, userId: string) {
-    return prisma.fastingType.findFirst({ where: { id, userId } });
+    return prisma.fastingType.findFirst({ where: { id, OR: [{ userId }, { isDefault: true }] } });
   }
 
   updateFastingType(id: string, data: { name: string }) {
@@ -256,7 +262,7 @@ export class CustomizationRepository {
   }
 
   findCharityTypeById(id: string, userId: string) {
-    return prisma.charityType.findFirst({ where: { id, userId } });
+    return prisma.charityType.findFirst({ where: { id, OR: [{ userId }, { isDefault: true }] } });
   }
 
   updateCharityType(id: string, data: { name: string }) {
@@ -283,7 +289,9 @@ export class CustomizationRepository {
   }
 
   findIslamicStudySubjectById(id: string, userId: string) {
-    return prisma.islamicStudySubject.findFirst({ where: { id, userId } });
+    return prisma.islamicStudySubject.findFirst({
+      where: { id, OR: [{ userId }, { isDefault: true }] },
+    });
   }
 
   updateIslamicStudySubject(id: string, data: { name: string }) {
@@ -310,7 +318,7 @@ export class CustomizationRepository {
   }
 
   findStudyModeById(id: string, userId: string) {
-    return prisma.studyMode.findFirst({ where: { id, userId } });
+    return prisma.studyMode.findFirst({ where: { id, OR: [{ userId }, { isDefault: true }] } });
   }
 
   updateStudyMode(id: string, data: { name: string }) {
@@ -337,7 +345,9 @@ export class CustomizationRepository {
   }
 
   findFitnessActivityById(id: string, userId: string) {
-    return prisma.fitnessActivity.findFirst({ where: { id, userId } });
+    return prisma.fitnessActivity.findFirst({
+      where: { id, OR: [{ userId }, { isDefault: true }] },
+    });
   }
 
   updateFitnessActivity(id: string, data: { name: string }) {
@@ -364,7 +374,7 @@ export class CustomizationRepository {
   }
 
   findNutritionFoodById(id: string, userId: string) {
-    return prisma.nutritionFood.findFirst({ where: { id, userId } });
+    return prisma.nutritionFood.findFirst({ where: { id, OR: [{ userId }, { isDefault: true }] } });
   }
 
   updateNutritionFood(id: string, data: { name: string }) {
@@ -391,7 +401,9 @@ export class CustomizationRepository {
   }
 
   findFitrahPracticeById(id: string, userId: string) {
-    return prisma.fitrahPractice.findFirst({ where: { id, userId } });
+    return prisma.fitrahPractice.findFirst({
+      where: { id, OR: [{ userId }, { isDefault: true }] },
+    });
   }
 
   updateFitrahPractice(id: string, data: { name: string }) {

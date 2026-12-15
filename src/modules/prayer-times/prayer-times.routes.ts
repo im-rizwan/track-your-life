@@ -124,7 +124,9 @@ router.get('/config', authenticate, controller.getConfig);
  *                 description: Required for AUTOMATIC mode
  *               manualTimes:
  *                 type: object
- *                 description: Required for MANUAL mode
+ *                 description: >-
+ *                   Required for MANUAL mode. Fajr, Zuhr, Asr and Maghrib must be in that order;
+ *                   Isha must be after Maghrib, or after midnight and before Fajr (422 otherwise).
  *                 properties:
  *                   fajr:
  *                     type: string

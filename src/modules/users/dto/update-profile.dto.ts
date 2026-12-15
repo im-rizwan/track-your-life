@@ -15,7 +15,7 @@ export const updateProfileSchema = z.object({
         )
         .transform((val) => val.replace(/\s+/g, ' '))
         .optional(),
-      age: z.number().int().min(6).max(120).optional(),
+      age: z.number().int().min(6).max(120).nullable().optional(),
       city: z
         .string()
         .trim()

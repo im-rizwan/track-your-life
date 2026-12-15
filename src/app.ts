@@ -1,8 +1,7 @@
 import express, { Application } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
-import rateLimit from 'express-rate-limit';
-import { perIpLimiter, perEmailLimiter, rateLimitHandler } from './core/middleware/rate-limiters';
+import { apiLimiter, perIpLimiter, perEmailLimiter } from './core/middleware/rate-limiters';
 import swaggerUi from 'swagger-ui-express';
 import { config } from './core/config/env.config';
 import { errorHandler, notFoundHandler } from './core/middleware/error-handler';
@@ -56,23 +55,21 @@ export const createApp = (): Application => {
     cors({
       origin: config.cors.origin,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-ID'],
+      exposedHeaders: [
+        'Idempotent-Replayed',
+        'X-Request-ID',
+        'RateLimit-Policy',
+        'RateLimit-Limit',
+        'RateLimit-Remaining',
+        'RateLimit-Reset',
+      ],
       maxAge: 86400, // 24 hours
     })
   );
 
-  // Rate limiting
-  const limiter = rateLimit({
-    windowMs: config.rateLimit.windowMs,
-    max: config.rateLimit.max,
-    handler: rateLimitHandler('Too many requests from this IP, please try again later.'),
-    standardHeaders: true,
-    legacyHeaders: false,
-    // Skip rate limiting for health checks. This middleware is mounted at
-    // '/api/', so req.path is relative to the mount (e.g. '/v1/health').
-    skip: (req) => req.path.startsWith('/v1/health'),
-  });
-  app.use('/api/', limiter);
+  // Rate limiting: per signed-in account, or per address when signed out
+  app.use('/api/', apiLimiter);
 
   // Body parsing with configurable size limits (before the per-email limiters,
   // which read `email` from the body)
