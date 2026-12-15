@@ -70,11 +70,63 @@ import {
   updateIntentionLogSchema,
   listIntentionLogSchema,
 } from './dto/intention-log.dto';
+import { daySummarySchema } from './dto/day-summary.dto';
 
 const router = Router();
 const controller = new TrackingController();
 
 const idParamSchema = z.object({ params: z.object({ id: cuidSchema }) });
+
+// ─── Day summary ───────────────────────────────────────────────────────────────
+
+/**
+ * @openapi
+ * /v1/tracking/summary:
+ *   get:
+ *     tags: [Tracking - Summary]
+ *     summary: Everything logged on one day
+ *     description: >-
+ *       Returns every log for the given day from all 14 tracking lists in one
+ *       call, each list in the same shape as its own GET item, oldest first.
+ *       intentions holds every intention hold whose range covers the day, as
+ *       the intentions list filter does. Lists are not paginated.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: date
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-15' }
+ *     responses:
+ *       200:
+ *         description: Day summary retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     date: { type: string, format: date }
+ *                     dailyPrayers: { type: array, items: { type: object } }
+ *                     otherPrayers: { type: array, items: { type: object } }
+ *                     quran: { type: array, items: { type: object } }
+ *                     dhikr: { type: array, items: { type: object } }
+ *                     fasting: { type: array, items: { type: object } }
+ *                     charity: { type: array, items: { type: object } }
+ *                     islamicStudy: { type: array, items: { type: object } }
+ *                     skills: { type: array, items: { type: object } }
+ *                     fitness: { type: array, items: { type: object } }
+ *                     nutrition: { type: array, items: { type: object } }
+ *                     sleep: { type: array, items: { type: object } }
+ *                     fitrahPractices: { type: array, items: { type: object } }
+ *                     tasks: { type: array, items: { type: object } }
+ *                     intentions: { type: array, items: { type: object } }
+ *       401: { description: Unauthorized }
+ *       422: { description: Missing or invalid date }
+ */
+router.get('/summary', authenticate, validate(daySummarySchema), controller.getDaySummary);
 
 // ─── Daily Prayers ─────────────────────────────────────────────────────────────
 

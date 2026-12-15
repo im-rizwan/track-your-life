@@ -1209,4 +1209,94 @@ export class TrackingRepository {
   findUserTaskStatus(id: string) {
     return prisma.taskStatus.findFirst({ where: { id, isActive: true } });
   }
+
+  // ─── Day summary ─────────────────────────────────────────────────────────────
+
+  /** Every log for one day across the 14 tracking lists, plus the intention holds covering it. */
+  async findDaySummary(userId: string, day: string) {
+    const where = {
+      userId,
+      date: {
+        gte: new Date(day + 'T00:00:00.000Z'),
+        lte: new Date(day + 'T23:59:59.999Z'),
+      },
+    };
+    const orderBy = { createdAt: 'asc' as const };
+    const [
+      dailyPrayers,
+      otherPrayers,
+      quran,
+      dhikr,
+      fasting,
+      charity,
+      islamicStudy,
+      skills,
+      fitness,
+      nutrition,
+      sleep,
+      fitrahPractices,
+      tasks,
+      intentions,
+    ] = await Promise.all([
+      prisma.dailyPrayerLog.findMany({
+        where,
+        orderBy,
+        include: { prayerStatus: true, prayerLocation: true },
+      }),
+      prisma.otherPrayerLog.findMany({ where, orderBy, include: { otherPrayerType: true } }),
+      prisma.quranLog.findMany({ where, orderBy, include: { quranActivityType: true } }),
+      prisma.dhikrLog.findMany({ where, orderBy, include: { dhikrType: true } }),
+      prisma.fastingLog.findMany({ where, orderBy, include: { fastingType: true } }),
+      prisma.charityLog.findMany({ where, orderBy, include: { charityType: true } }),
+      prisma.islamicStudyLog.findMany({
+        where,
+        orderBy,
+        include: { subject: true, studyMode: true },
+      }),
+      prisma.skillProgressLog.findMany({
+        where,
+        orderBy,
+        include: { skill: true, skillTopic: true },
+      }),
+      prisma.fitnessLog.findMany({
+        where,
+        orderBy,
+        include: { fitnessActivity: true, fitnessIntensity: true },
+      }),
+      prisma.nutritionLog.findMany({ where, orderBy, include: { nutritionFood: true } }),
+      prisma.sleepLog.findMany({ where, orderBy }),
+      prisma.fitrahPracticeLog.findMany({
+        where,
+        orderBy,
+        include: { practices: { include: { practice: true } } },
+      }),
+      prisma.task.findMany({
+        where,
+        orderBy,
+        include: { intention: true, taskPriority: true, taskStatus: true },
+      }),
+      prisma.intentionLog.findMany({
+        where: { userId, ...holdOverlapWhere(day, day) },
+        orderBy,
+        include: { intention: true },
+      }),
+    ]);
+    return {
+      date: day,
+      dailyPrayers,
+      otherPrayers,
+      quran,
+      dhikr,
+      fasting,
+      charity,
+      islamicStudy,
+      skills,
+      fitness,
+      nutrition,
+      sleep,
+      fitrahPractices,
+      tasks,
+      intentions,
+    };
+  }
 }

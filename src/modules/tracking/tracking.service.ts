@@ -623,4 +623,10 @@ export class TrackingService {
     if (!log) throw new NotFoundError('Intention log not found');
     await this.repo.deleteIntentionLog(id);
   }
+
+  // ─── Day summary ─────────────────────────────────────────────────────────────
+
+  getDaySummary(userId: string, date: string) {
+    return this.repo.findDaySummary(userId, date);
+  }
 }

@@ -78,7 +78,8 @@ const swaggerDefinition = {
                     },
                     path: {
                       type: 'string',
-                      description: 'Dot path of the field inside location; empty for the whole object',
+                      description:
+                        'Dot path of the field inside location; empty for the whole object',
                       example: 'manualTimes.fajr',
                     },
                     message: {
@@ -284,6 +285,10 @@ const swaggerDefinition = {
     },
     { name: 'Tracking - Tasks', description: 'Log and manage daily task records' },
     { name: 'Tracking - Intentions', description: 'Log and manage intention tracking records' },
+    {
+      name: 'Tracking - Summary',
+      description: 'Everything logged on one day, across all tracking lists',
+    },
   ],
 };
 

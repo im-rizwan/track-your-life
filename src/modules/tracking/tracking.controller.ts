@@ -454,4 +454,11 @@ export class TrackingController {
     await this.service.deleteIntentionLog(req.params.id as string, req.user!.id);
     sendNoContent(res);
   });
+
+  // ─── Day summary ─────────────────────────────────────────────────────────────
+
+  getDaySummary = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+    const data = await this.service.getDaySummary(req.user!.id, req.query.date as string);
+    sendSuccess(res, data, 'Day summary retrieved successfully');
+  });
 }
