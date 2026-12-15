@@ -312,6 +312,9 @@ const swaggerDefinition = {
 
 const options = {
   definition: swaggerDefinition,
+  // Throw on a doc comment whose YAML doesn't parse, instead of printing a
+  // warning and leaving that route out of the spec.
+  failOnErrors: true,
   apis: ['./src/modules/**/*.routes.ts', './src/modules/**/*.routes.js'],
 };
 

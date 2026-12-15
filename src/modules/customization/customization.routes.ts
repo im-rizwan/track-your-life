@@ -270,10 +270,11 @@ router.delete(
  *   get:
  *     tags: [Customization - Dhikr Types]
  *     summary: List dhikr types
- *     description: >-. Each item has usageCount, the number of your logs that use it.
+ *     description: >-
  *       Returns system defaults merged with user's custom dhikr types. Built-in
  *       dhikr types carry arabicText, the Arabic shown on the counter; items
- *       people add have arabicText null.
+ *       people add have arabicText null. Each item has usageCount, the number
+ *       of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200:
