@@ -143,7 +143,12 @@ const swaggerDefinition = {
           },
           isActive: { type: 'boolean', example: true },
           lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
-          createdAt: { type: 'string', format: 'date-time' },
+          createdAt: {
+            type: 'string',
+            format: 'date-time',
+            description:
+              'When the account was created. Use it as the account start date, for example to mark days before the person joined.',
+          },
           updatedAt: { type: 'string', format: 'date-time' },
         },
       },
