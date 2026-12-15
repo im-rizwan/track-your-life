@@ -26,9 +26,9 @@ export const updateSleepLogSchema = z.object({
       .string()
       .datetime({ message: 'wakeupTime must be a valid ISO 8601 datetime' })
       .optional(),
-    sleepQuality: z.number().int().min(1).max(5).optional(),
+    sleepQuality: z.number().int().min(1).max(5).nullable().optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

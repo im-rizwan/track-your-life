@@ -19,10 +19,10 @@ export const updateSkillProgressLogSchema = z.object({
   params: z.object({ id: cuidSchema }),
   body: z.object({
     skillId: cuidSchema.optional(),
-    skillTopicId: cuidSchema.optional(),
+    skillTopicId: cuidSchema.nullable().optional(),
     progress: z.number().int().min(0).max(100).optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

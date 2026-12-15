@@ -184,16 +184,16 @@ router.get('/prayers/daily/:id', authenticate, validate(idParamSchema), controll
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               prayerName:
  *                 type: string
  *                 enum: [FAJR, ZUHR, ASR, MAGHRIB, ISHA, JUMMAH]
  *               prayerStatusId: { type: string }
- *               prayerLocationId: { type: string }
- *               khushuRating: { type: integer, minimum: 1, maximum: 5 }
+ *               prayerLocationId: { type: string, nullable: true }
+ *               khushuRating: { type: integer, minimum: 1, maximum: 5, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -337,12 +337,12 @@ router.get('/prayers/other/:id', authenticate, validate(idParamSchema), controll
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               otherPrayerTypeId: { type: string }
- *               rakahs: { type: integer, minimum: 2, maximum: 12 }
+ *               rakahs: { type: integer, minimum: 2, maximum: 12, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -479,15 +479,15 @@ router.get('/quran/:id', authenticate, validate(idParamSchema), controller.getQu
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               surahName: { type: string }
  *               surahNumber: { type: integer, minimum: 1, maximum: 114 }
  *               quranActivityTypeId: { type: string }
  *               versesCount: { type: integer, minimum: 1 }
- *               juzzNumber: { type: integer, minimum: 1, maximum: 30 }
+ *               juzzNumber: { type: integer, minimum: 1, maximum: 30, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -611,12 +611,12 @@ router.get('/dhikr/:id', authenticate, validate(idParamSchema), controller.getDh
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               dhikrTypeId: { type: string }
  *               count: { type: integer, minimum: 1 }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -744,11 +744,11 @@ router.get('/fasting/:id', authenticate, validate(idParamSchema), controller.get
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               fastingTypeId: { type: string }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -881,11 +881,11 @@ router.get('/charity/:id', authenticate, validate(idParamSchema), controller.get
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               charityTypeId: { type: string }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1030,13 +1030,13 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               subjectId: { type: string }
  *               studyModeId: { type: string }
  *               durationMins: { type: integer, minimum: 1 }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1181,13 +1181,13 @@ router.get('/skills/:id', authenticate, validate(idParamSchema), controller.getS
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               skillId: { type: string }
- *               skillTopicId: { type: string }
+ *               skillTopicId: { type: string, nullable: true }
  *               progress: { type: integer, minimum: 0, maximum: 100 }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1328,14 +1328,14 @@ router.get('/fitness/:id', authenticate, validate(idParamSchema), controller.get
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               fitnessActivityId: { type: string }
- *               fitnessIntensityId: { type: string }
+ *               fitnessIntensityId: { type: string, nullable: true }
  *               quantity: { type: integer, minimum: 1 }
- *               quantityUnit: { type: string, maxLength: 20 }
+ *               quantityUnit: { type: string, maxLength: 20, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1474,12 +1474,12 @@ router.get('/nutrition/:id', authenticate, validate(idParamSchema), controller.g
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               nutritionFoodId: { type: string }
- *               quantity: { type: string, maxLength: 50 }
+ *               quantity: { type: string, maxLength: 50, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1614,13 +1614,13 @@ router.get('/sleep/:id', authenticate, validate(idParamSchema), controller.getSl
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               bedtime: { type: string, format: date-time }
  *               wakeupTime: { type: string, format: date-time }
- *               sleepQuality: { type: integer, minimum: 1, maximum: 5 }
+ *               sleepQuality: { type: integer, minimum: 1, maximum: 5, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1761,14 +1761,14 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               practices:
  *                 type: array
  *                 items: { type: string }
  *                 minItems: 1
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1904,14 +1904,14 @@ router.get('/tasks/:id', authenticate, validate(idParamSchema), controller.getTa
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               title: { type: string, minLength: 1, maxLength: 200 }
- *               intentionId: { type: string }
- *               taskPriorityId: { type: string }
- *               taskStatusId: { type: string }
+ *               intentionId: { type: string, nullable: true }
+ *               taskPriorityId: { type: string, nullable: true }
+ *               taskStatusId: { type: string, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -2046,13 +2046,13 @@ router.get('/intentions/:id', authenticate, validate(idParamSchema), controller.
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
- *               intentionId: { type: string }
- *               startDate: { type: string, format: date }
- *               endDate: { type: string, format: date }
+ *               intentionId: { type: string, nullable: true }
+ *               startDate: { type: string, format: date, nullable: true }
+ *               endDate: { type: string, format: date, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }

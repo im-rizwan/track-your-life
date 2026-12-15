@@ -20,7 +20,7 @@ export const updateDhikrLogSchema = z.object({
     dhikrTypeId: cuidSchema.optional(),
     count: z.number().int().min(1).optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

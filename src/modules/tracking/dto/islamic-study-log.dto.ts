@@ -22,7 +22,7 @@ export const updateIslamicStudyLogSchema = z.object({
     studyModeId: cuidSchema.optional(),
     durationMins: z.number().int().min(1).optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

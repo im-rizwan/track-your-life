@@ -554,8 +554,11 @@ export class TrackingService {
       const intention = await this.repo.findUserIntention(data.intentionId, userId);
       if (!intention) throw new BadRequestError('Intention not found or not owned by user');
     }
-    const startDate = data.startDate ?? log.startDate?.toISOString().split('T')[0];
-    const endDate = data.endDate ?? log.endDate?.toISOString().split('T')[0];
+    // null clears a date, so only fall back to the stored value when the field is absent
+    const startDate =
+      data.startDate !== undefined ? data.startDate : log.startDate?.toISOString().split('T')[0];
+    const endDate =
+      data.endDate !== undefined ? data.endDate : log.endDate?.toISOString().split('T')[0];
     if (startDate && endDate && endDate < startDate) {
       throw new BadRequestError('endDate must be on or after startDate');
     }

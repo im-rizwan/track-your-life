@@ -24,9 +24,9 @@ export const updateQuranLogSchema = z.object({
     surahNumber: z.number().int().min(1).max(114).optional(),
     quranActivityTypeId: cuidSchema.optional(),
     versesCount: z.number().int().min(1).optional(),
-    juzzNumber: z.number().int().min(1).max(30).optional(),
+    juzzNumber: z.number().int().min(1).max(30).nullable().optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

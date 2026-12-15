@@ -18,9 +18,9 @@ export const updateOtherPrayerSchema = z.object({
   params: z.object({ id: cuidSchema }),
   body: z.object({
     otherPrayerTypeId: cuidSchema.optional(),
-    rakahs: z.number().int().min(2).max(12).optional(),
+    rakahs: z.number().int().min(2).max(12).nullable().optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

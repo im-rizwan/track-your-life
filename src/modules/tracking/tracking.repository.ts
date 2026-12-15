@@ -78,10 +78,10 @@ export class TrackingRepository {
     data: {
       prayerName?: string;
       prayerStatusId?: string;
-      prayerLocationId?: string;
-      khushuRating?: number;
+      prayerLocationId?: string | null;
+      khushuRating?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.dailyPrayerLog.update({
@@ -157,9 +157,9 @@ export class TrackingRepository {
     id: string,
     data: {
       otherPrayerTypeId?: string;
-      rakahs?: number;
+      rakahs?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.otherPrayerLog.update({
@@ -240,9 +240,9 @@ export class TrackingRepository {
       surahNumber?: number;
       quranActivityTypeId?: string;
       versesCount?: number;
-      juzzNumber?: number;
+      juzzNumber?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.quranLog.update({
@@ -316,7 +316,7 @@ export class TrackingRepository {
       dhikrTypeId?: string;
       count?: number;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.dhikrLog.update({
@@ -372,7 +372,10 @@ export class TrackingRepository {
     });
   }
 
-  updateFastingLog(id: string, data: { fastingTypeId?: string; date?: string; notes?: string }) {
+  updateFastingLog(
+    id: string,
+    data: { fastingTypeId?: string; date?: string; notes?: string | null }
+  ) {
     return prisma.fastingLog.update({
       where: { id },
       data: {
@@ -425,7 +428,10 @@ export class TrackingRepository {
     });
   }
 
-  updateCharityLog(id: string, data: { charityTypeId?: string; date?: string; notes?: string }) {
+  updateCharityLog(
+    id: string,
+    data: { charityTypeId?: string; date?: string; notes?: string | null }
+  ) {
     return prisma.charityLog.update({
       where: { id },
       data: {
@@ -499,7 +505,7 @@ export class TrackingRepository {
       studyModeId?: string;
       durationMins?: number;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.islamicStudyLog.update({
@@ -574,10 +580,10 @@ export class TrackingRepository {
     id: string,
     data: {
       skillId?: string;
-      skillTopicId?: string;
+      skillTopicId?: string | null;
       progress?: number;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.skillProgressLog.update({
@@ -654,11 +660,11 @@ export class TrackingRepository {
     id: string,
     data: {
       fitnessActivityId?: string;
-      fitnessIntensityId?: string;
+      fitnessIntensityId?: string | null;
       quantity?: number;
-      quantityUnit?: string;
+      quantityUnit?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.fitnessLog.update({
@@ -734,9 +740,9 @@ export class TrackingRepository {
     id: string,
     data: {
       nutritionFoodId?: string;
-      quantity?: string;
+      quantity?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.nutritionLog.update({
@@ -800,9 +806,9 @@ export class TrackingRepository {
     data: {
       bedtime?: string;
       wakeupTime?: string;
-      sleepQuality?: number;
+      sleepQuality?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.sleepLog.update({
@@ -880,7 +886,7 @@ export class TrackingRepository {
     data: {
       practices?: string[];
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.$transaction(async (tx) => {
@@ -965,11 +971,11 @@ export class TrackingRepository {
     id: string,
     data: {
       title?: string;
-      intentionId?: string;
-      taskPriorityId?: string;
-      taskStatusId?: string;
+      intentionId?: string | null;
+      taskPriorityId?: string | null;
+      taskStatusId?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.task.update({
@@ -1044,11 +1050,11 @@ export class TrackingRepository {
   updateIntentionLog(
     id: string,
     data: {
-      intentionId?: string;
-      startDate?: string;
-      endDate?: string;
+      intentionId?: string | null;
+      startDate?: string | null;
+      endDate?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.intentionLog.update({

@@ -20,11 +20,11 @@ export const updateTaskSchema = z.object({
   params: z.object({ id: cuidSchema }),
   body: z.object({
     title: z.string().min(1).max(200).optional(),
-    intentionId: cuidSchema.optional(),
-    taskPriorityId: cuidSchema.optional(),
-    taskStatusId: cuidSchema.optional(),
+    intentionId: cuidSchema.nullable().optional(),
+    taskPriorityId: cuidSchema.nullable().optional(),
+    taskStatusId: cuidSchema.nullable().optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 
