@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { TrackingRepository } from './tracking.repository';
 import {
   AppError,
@@ -72,8 +73,10 @@ export class TrackingService {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
-    await this.assertPrayerNotLogged(userId, data.prayerName, data.date);
-    return this.repo.createDailyPrayerLog(userId, data);
+    return this.repo.withPrayerDayLock(userId, data.prayerName, data.date, async (tx) => {
+      await this.assertPrayerNotLogged(userId, data.prayerName, data.date, undefined, tx);
+      return this.repo.createDailyPrayerLog(userId, data, tx);
+    });
   }
 
   async updateDailyPrayer(id: string, userId: string, data: UpdateDailyPrayerDto) {
@@ -88,12 +91,12 @@ export class TrackingService {
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
     if (data.prayerName || data.date) {
-      await this.assertPrayerNotLogged(
-        userId,
-        data.prayerName ?? log.prayerName,
-        data.date ?? log.date.toISOString().split('T')[0],
-        id
-      );
+      const prayerName = data.prayerName ?? log.prayerName;
+      const date = data.date ?? log.date.toISOString().split('T')[0];
+      return this.repo.withPrayerDayLock(userId, prayerName, date, async (tx) => {
+        await this.assertPrayerNotLogged(userId, prayerName, date, id, tx);
+        return this.repo.updateDailyPrayerLog(id, data, tx);
+      });
     }
     return this.repo.updateDailyPrayerLog(id, data);
   }
@@ -104,9 +107,16 @@ export class TrackingService {
     userId: string,
     prayerName: string,
     date: string,
-    excludeId?: string
+    excludeId?: string,
+    db?: Prisma.TransactionClient
   ) {
-    const existing = await this.repo.findDailyPrayerLogForDay(userId, prayerName, date, excludeId);
+    const existing = await this.repo.findDailyPrayerLogForDay(
+      userId,
+      prayerName,
+      date,
+      excludeId,
+      db
+    );
     if (existing) {
       throw new ConflictError(
         'This prayer is already logged for this date. Update the existing log instead.',
@@ -385,8 +395,11 @@ export class TrackingService {
       const skill = await this.repo.findUserSkill(data.skillId, userId);
       if (!skill) throw new BadRequestError('Skill not found or not owned by user');
     }
-    if (data.skillTopicId) {
-      const topic = await this.repo.findSkillTopic(data.skillTopicId, skillId);
+    // Check the topic the log ends up with, the stored one too when only the
+    // skill changes, so a log can't point at another skill's topic.
+    const skillTopicId = data.skillTopicId !== undefined ? data.skillTopicId : log.skillTopicId;
+    if (skillTopicId) {
+      const topic = await this.repo.findSkillTopic(skillTopicId, skillId);
       if (!topic) throw new BadRequestError('Skill topic does not belong to the specified skill');
     }
     return this.repo.updateSkillProgressLog(id, data);

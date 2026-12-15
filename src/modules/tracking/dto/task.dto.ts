@@ -7,7 +7,7 @@ import {
 
 export const createTaskSchema = z.object({
   body: z.object({
-    title: z.string().min(1).max(200),
+    title: z.string().trim().min(1).max(200),
     intentionId: cuidSchema.optional(),
     taskPriorityId: cuidSchema.optional(),
     taskStatusId: cuidSchema.optional(),
@@ -19,7 +19,7 @@ export const createTaskSchema = z.object({
 export const updateTaskSchema = z.object({
   params: z.object({ id: cuidSchema }),
   body: z.object({
-    title: z.string().min(1).max(200).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
     intentionId: cuidSchema.nullable().optional(),
     taskPriorityId: cuidSchema.nullable().optional(),
     taskStatusId: cuidSchema.nullable().optional(),

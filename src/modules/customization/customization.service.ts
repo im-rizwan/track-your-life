@@ -47,6 +47,19 @@ export class CustomizationService {
     return items.map((item) => ({ ...item, usageCount: counts.get(item.id) ?? 0 }));
   }
 
+  /**
+   * Refuses a delete while this person's logs still use the item. Some links
+   * don't block a delete in the database: logs of a skill or an intention are
+   * deleted with it, and a log's prayer location or skill topic is cleared.
+   * So the check runs before the delete instead of relying on a database error.
+   */
+  private async assertNotInUse(model: UsageModel, id: string, userId: string): Promise<void> {
+    const usageCount = (await this.repo.countUsage(model, userId, [id])).get(id) ?? 0;
+    if (usageCount > 0) {
+      throw new AppError(409, CONFLICT_MSG, true, 'ITEM_IN_USE', { usageCount });
+    }
+  }
+
   /** A delete blocked by logs becomes 409 ITEM_IN_USE with how many logs use the item. */
   private async throwIfInUse(
     model: UsageModel,
@@ -114,6 +127,7 @@ export class CustomizationService {
   async deletePrayerLocation(id: string, userId: string) {
     const item = await this.repo.findPrayerLocationById(id, userId);
     await this.checkOwnership(item, 'Prayer location');
+    await this.assertNotInUse('prayerLocation', id, userId);
     try {
       await this.repo.deletePrayerLocation(id);
     } catch (error) {
@@ -154,6 +168,7 @@ export class CustomizationService {
   async deleteOtherPrayerType(id: string, userId: string) {
     const item = await this.repo.findOtherPrayerTypeById(id, userId);
     await this.checkOwnership(item, 'Other prayer type');
+    await this.assertNotInUse('otherPrayerType', id, userId);
     try {
       await this.repo.deleteOtherPrayerType(id);
     } catch (error) {
@@ -190,6 +205,7 @@ export class CustomizationService {
   async deleteDhikrType(id: string, userId: string) {
     const item = await this.repo.findDhikrTypeById(id, userId);
     await this.checkOwnership(item, 'Dhikr type');
+    await this.assertNotInUse('dhikrType', id, userId);
     try {
       await this.repo.deleteDhikrType(id);
     } catch (error) {
@@ -226,6 +242,7 @@ export class CustomizationService {
   async deleteFastingType(id: string, userId: string) {
     const item = await this.repo.findFastingTypeById(id, userId);
     await this.checkOwnership(item, 'Fasting type');
+    await this.assertNotInUse('fastingType', id, userId);
     try {
       await this.repo.deleteFastingType(id);
     } catch (error) {
@@ -262,6 +279,7 @@ export class CustomizationService {
   async deleteCharityType(id: string, userId: string) {
     const item = await this.repo.findCharityTypeById(id, userId);
     await this.checkOwnership(item, 'Charity type');
+    await this.assertNotInUse('charityType', id, userId);
     try {
       await this.repo.deleteCharityType(id);
     } catch (error) {
@@ -302,6 +320,7 @@ export class CustomizationService {
   async deleteIslamicStudySubject(id: string, userId: string) {
     const item = await this.repo.findIslamicStudySubjectById(id, userId);
     await this.checkOwnership(item, 'Islamic study subject');
+    await this.assertNotInUse('islamicStudySubject', id, userId);
     try {
       await this.repo.deleteIslamicStudySubject(id);
     } catch (error) {
@@ -338,6 +357,7 @@ export class CustomizationService {
   async deleteStudyMode(id: string, userId: string) {
     const item = await this.repo.findStudyModeById(id, userId);
     await this.checkOwnership(item, 'Study mode');
+    await this.assertNotInUse('studyMode', id, userId);
     try {
       await this.repo.deleteStudyMode(id);
     } catch (error) {
@@ -378,6 +398,7 @@ export class CustomizationService {
   async deleteFitnessActivity(id: string, userId: string) {
     const item = await this.repo.findFitnessActivityById(id, userId);
     await this.checkOwnership(item, 'Fitness activity');
+    await this.assertNotInUse('fitnessActivity', id, userId);
     try {
       await this.repo.deleteFitnessActivity(id);
     } catch (error) {
@@ -414,6 +435,7 @@ export class CustomizationService {
   async deleteNutritionFood(id: string, userId: string) {
     const item = await this.repo.findNutritionFoodById(id, userId);
     await this.checkOwnership(item, 'Nutrition food');
+    await this.assertNotInUse('nutritionFood', id, userId);
     try {
       await this.repo.deleteNutritionFood(id);
     } catch (error) {
@@ -450,6 +472,7 @@ export class CustomizationService {
   async deleteFitrahPractice(id: string, userId: string) {
     const item = await this.repo.findFitrahPracticeById(id, userId);
     await this.checkOwnership(item, 'Fitrah practice');
+    await this.assertNotInUse('fitrahPractice', id, userId);
     try {
       await this.repo.deleteFitrahPractice(id);
     } catch (error) {
@@ -489,6 +512,7 @@ export class CustomizationService {
   async deleteSkill(id: string, userId: string) {
     const item = await this.repo.findSkillById(id, userId);
     if (!item) throw new NotFoundError('Skill not found');
+    await this.assertNotInUse('skill', id, userId);
     try {
       await this.repo.deleteSkill(id);
     } catch (error) {
@@ -539,6 +563,7 @@ export class CustomizationService {
     if (!skill) throw new NotFoundError('Skill not found');
     const topic = await this.repo.findTopicById(topicId, skillId);
     if (!topic) throw new NotFoundError('Skill topic not found');
+    await this.assertNotInUse('skillTopic', topicId, userId);
     try {
       await this.repo.deleteTopic(topicId);
     } catch (error) {
@@ -579,6 +604,7 @@ export class CustomizationService {
   async deleteIntention(id: string, userId: string) {
     const item = await this.repo.findIntentionById(id, userId);
     if (!item) throw new NotFoundError('Intention not found');
+    await this.assertNotInUse('intention', id, userId);
     try {
       await this.repo.deleteIntention(id);
     } catch (error) {

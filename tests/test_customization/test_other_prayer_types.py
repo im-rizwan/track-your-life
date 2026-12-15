@@ -8,6 +8,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from utils.assertions import (
+    assert_forbidden,
     assert_success,
     assert_created,
     assert_unauthorized,
@@ -261,21 +262,17 @@ class TestUpdateOtherPrayerType:
         body = assert_success(resp)
         assert body["data"]["requiresRakahCount"] is toggled
 
-    def test_update_system_default_returns_404(
+    def test_update_system_default_returns_403(
         self, api_client, auth_headers, default_other_prayer_type_id
     ):
-        """Updating a system default returns 404.
-
-        System defaults have no userId, so the ownership-scoped query returns
-        'not found' rather than 'forbidden'.
-        """
+        """Updating a system default returns 403, as the API spec documents."""
         resp = api_client.put(
             f"{BASE_URL}/{default_other_prayer_type_id}",
             json={"name": "Hacked Default"},
             headers=auth_headers,
         )
 
-        assert_not_found(resp)
+        assert_forbidden(resp)
 
     def test_update_not_found_returns_404(self, api_client, auth_headers):
         """Updating a non-existent item returns 404."""
@@ -330,19 +327,15 @@ class TestDeleteOtherPrayerType:
         resp = api_client.delete(f"{BASE_URL}/{item_id}", headers=auth_headers)
         assert resp.status_code == 204
 
-    def test_delete_system_default_returns_404(
+    def test_delete_system_default_returns_403(
         self, api_client, auth_headers, default_other_prayer_type_id
     ):
-        """Deleting a system default returns 404.
-
-        System defaults have no userId, so the ownership-scoped query returns
-        'not found' rather than 'forbidden'.
-        """
+        """Deleting a system default returns 403, as the API spec documents."""
         resp = api_client.delete(
             f"{BASE_URL}/{default_other_prayer_type_id}", headers=auth_headers
         )
 
-        assert_not_found(resp)
+        assert_forbidden(resp)
 
     def test_delete_not_found_returns_404(self, api_client, auth_headers):
         """Deleting a non-existent item returns 404."""

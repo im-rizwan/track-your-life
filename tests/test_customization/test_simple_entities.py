@@ -8,6 +8,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from utils.assertions import (
+    assert_forbidden,
     assert_success,
     assert_created,
     assert_unauthorized,
@@ -236,14 +237,10 @@ class TestUpdateSimpleEntities:
         assert body["data"]["name"] == f"{sample_name} Updated"
 
     @pytest.mark.parametrize("slug,sample_name", SIMPLE_ENTITIES)
-    def test_update_system_default_returns_404(
+    def test_update_system_default_returns_403(
         self, api_client, auth_headers, slug, sample_name
     ):
-        """Updating a system-default item returns 404.
-
-        System defaults have no userId, so the ownership-scoped query returns
-        'not found' rather than 'forbidden'.
-        """
+        """Updating a system-default item returns 403, as the API spec documents."""
         default_id = _get_default_id(api_client, auth_headers, slug)
 
         resp = api_client.put(
@@ -252,7 +249,7 @@ class TestUpdateSimpleEntities:
             headers=auth_headers,
         )
 
-        assert_not_found(resp)
+        assert_forbidden(resp)
 
     @pytest.mark.parametrize("slug,sample_name", SIMPLE_ENTITIES)
     def test_update_not_found_returns_404(
@@ -315,21 +312,17 @@ class TestDeleteSimpleEntities:
         assert resp.status_code == 204
 
     @pytest.mark.parametrize("slug,sample_name", SIMPLE_ENTITIES)
-    def test_delete_system_default_returns_404(
+    def test_delete_system_default_returns_403(
         self, api_client, auth_headers, slug, sample_name
     ):
-        """Deleting a system-default item returns 404.
-
-        System defaults have no userId, so the ownership-scoped query returns
-        'not found' rather than 'forbidden'.
-        """
+        """Deleting a system-default item returns 403, as the API spec documents."""
         default_id = _get_default_id(api_client, auth_headers, slug)
 
         resp = api_client.delete(
             f"{_url(slug)}/{default_id}", headers=auth_headers
         )
 
-        assert_not_found(resp)
+        assert_forbidden(resp)
 
     @pytest.mark.parametrize("slug,sample_name", SIMPLE_ENTITIES)
     def test_delete_not_found_returns_404(

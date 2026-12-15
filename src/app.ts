@@ -56,7 +56,15 @@ export const createApp = (): Application => {
     cors({
       origin: config.cors.origin,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-ID'],
+      exposedHeaders: [
+        'Idempotent-Replayed',
+        'X-Request-ID',
+        'RateLimit-Policy',
+        'RateLimit-Limit',
+        'RateLimit-Remaining',
+        'RateLimit-Reset',
+      ],
       maxAge: 86400, // 24 hours
     })
   );

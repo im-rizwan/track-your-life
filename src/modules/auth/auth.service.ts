@@ -81,6 +81,12 @@ const verificationRequired = (): UnauthorizedError =>
     'PASSWORD_RESET_REQUIRED'
   );
 
+// A hash with the same cost as real passwords, compared against on sign-in
+// attempts for unknown emails. Started when the module loads, so the first
+// unknown email isn't slower than the rest.
+const dummyHash: Promise<string> = bcrypt.hash('not-a-real-password', 12);
+const dummyPasswordHash = (): Promise<string> => dummyHash;
+
 export class AuthService {
   private repository: AuthRepository;
 
@@ -809,6 +815,9 @@ export class AuthService {
       if (unknownEmailAttempts.record(data.email) >= MAX_FAILED_LOGINS) {
         throw verificationRequired();
       }
+      // Spend the same bcrypt time a real account would, so response time
+      // doesn't tell which emails are registered.
+      await bcrypt.compare(data.password, await dummyPasswordHash());
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 

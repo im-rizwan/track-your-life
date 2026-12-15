@@ -29,6 +29,27 @@ export const errorHandler = (
     return;
   }
 
+  // Other body-parser rejections (body over the size limit, unsupported
+  // charset or encoding) carry their own 4xx status. They used to fall through
+  // to the 500 below.
+  const parserError = err as Error & { status?: number; type?: string };
+  if (
+    typeof parserError.type === 'string' &&
+    typeof parserError.status === 'number' &&
+    parserError.status >= 400 &&
+    parserError.status < 500
+  ) {
+    const tooLarge = parserError.type === 'entity.too.large';
+    res.status(parserError.status).json({
+      success: false,
+      error: {
+        code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'INVALID_BODY',
+        message: tooLarge ? 'Request body is too large' : parserError.message,
+      },
+    });
+    return;
+  }
+
   // Prisma unique-constraint violations (P2002) happen when two concurrent
   // requests race past an application-level existence check and both attempt
   // to insert the same unique value. This is a conflict, not a server fault —

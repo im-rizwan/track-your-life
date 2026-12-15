@@ -161,7 +161,7 @@ export class UsersService {
     userId: string,
     data: {
       displayName?: string;
-      age?: number;
+      age?: number | null;
       city?: string;
       country?: string;
       latitude?: number;

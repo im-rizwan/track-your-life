@@ -4,6 +4,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from utils.assertions import (
+    assert_forbidden,
     assert_success,
     assert_created,
     assert_unauthorized,
@@ -194,21 +195,17 @@ class TestUpdatePrayerLocation:
         body = assert_success(resp)
         assert body["data"]["name"] == "Updated Location Name"
 
-    def test_update_system_default_returns_404(
+    def test_update_system_default_returns_403(
         self, api_client, auth_headers, default_prayer_location_id
     ):
-        """Updating a system default item returns 404.
-
-        System defaults have no userId, so the ownership-scoped query returns
-        'not found' rather than 'forbidden'.
-        """
+        """Updating a system default item returns 403, as the API spec documents."""
         resp = api_client.put(
             f"{BASE_URL}/{default_prayer_location_id}",
             json={"name": "Hacked Default"},
             headers=auth_headers,
         )
 
-        assert_not_found(resp)
+        assert_forbidden(resp)
 
     def test_update_not_found_returns_404(self, api_client, auth_headers):
         """Updating a non-existent item returns 404."""
@@ -294,19 +291,15 @@ class TestDeletePrayerLocation:
         ids = [item["id"] for item in body["data"]]
         assert item_id not in ids
 
-    def test_delete_system_default_returns_404(
+    def test_delete_system_default_returns_403(
         self, api_client, auth_headers, default_prayer_location_id
     ):
-        """Deleting a system default item returns 404.
-
-        System defaults have no userId, so the ownership-scoped query returns
-        'not found' rather than 'forbidden'.
-        """
+        """Deleting a system default item returns 403, as the API spec documents."""
         resp = api_client.delete(
             f"{BASE_URL}/{default_prayer_location_id}", headers=auth_headers
         )
 
-        assert_not_found(resp)
+        assert_forbidden(resp)
 
     def test_delete_not_found_returns_404(self, api_client, auth_headers):
         """Deleting a non-existent item returns 404."""

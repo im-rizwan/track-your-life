@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../core/database/prisma.client';
 import { PaginationParams, PaginatedResult } from './types/tracking.types';
 
@@ -59,7 +60,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { prayerStatus: true, prayerLocation: true },
         }),
       () => prisma.dailyPrayerLog.count({ where }),
@@ -75,6 +76,24 @@ export class TrackingRepository {
     });
   }
 
+  /**
+   * Runs work in a transaction that holds a lock on one person's prayer and
+   * day, so two requests for the same prayer can't both pass the "not logged
+   * yet" check and save two logs.
+   */
+  withPrayerDayLock<T>(
+    userId: string,
+    prayerName: string,
+    date: string,
+    work: (tx: Prisma.TransactionClient) => Promise<T>
+  ): Promise<T> {
+    return prisma.$transaction(async (tx) => {
+      const key = `daily-prayer:${userId}:${prayerName}:${date}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+      return work(tx);
+    });
+  }
+
   createDailyPrayerLog(
     userId: string,
     data: {
@@ -84,9 +103,10 @@ export class TrackingRepository {
       khushuRating?: number;
       date: string;
       notes?: string;
-    }
+    },
+    db: Prisma.TransactionClient = prisma
   ) {
-    return prisma.dailyPrayerLog.create({
+    return db.dailyPrayerLog.create({
       data: {
         userId,
         prayerName: data.prayerName as 'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH',
@@ -109,9 +129,10 @@ export class TrackingRepository {
       khushuRating?: number | null;
       date?: string;
       notes?: string | null;
-    }
+    },
+    db: Prisma.TransactionClient = prisma
   ) {
-    return prisma.dailyPrayerLog.update({
+    return db.dailyPrayerLog.update({
       where: { id },
       data: {
         ...(data.prayerName && {
@@ -127,8 +148,14 @@ export class TrackingRepository {
     });
   }
 
-  findDailyPrayerLogForDay(userId: string, prayerName: string, date: string, excludeId?: string) {
-    return prisma.dailyPrayerLog.findFirst({
+  findDailyPrayerLogForDay(
+    userId: string,
+    prayerName: string,
+    date: string,
+    excludeId?: string,
+    db: Prisma.TransactionClient = prisma
+  ) {
+    return db.dailyPrayerLog.findFirst({
       where: {
         userId,
         prayerName: prayerName as 'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH',
@@ -155,7 +182,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { otherPrayerType: true },
         }),
       () => prisma.otherPrayerLog.count({ where }),
@@ -229,7 +256,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { quranActivityType: true },
         }),
       () => prisma.quranLog.count({ where }),
@@ -315,7 +342,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { dhikrType: true },
         }),
       () => prisma.dhikrLog.count({ where }),
@@ -386,7 +413,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { fastingType: true },
         }),
       () => prisma.fastingLog.count({ where }),
@@ -442,7 +469,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { charityType: true },
         }),
       () => prisma.charityLog.count({ where }),
@@ -498,7 +525,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { subject: true, studyMode: true },
         }),
       () => prisma.islamicStudyLog.count({ where }),
@@ -576,7 +603,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { skill: true, skillTopic: true },
         }),
       () => prisma.skillProgressLog.count({ where }),
@@ -654,7 +681,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { fitnessActivity: true, fitnessIntensity: true },
         }),
       () => prisma.fitnessLog.count({ where }),
@@ -738,7 +765,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { nutritionFood: true },
         }),
       () => prisma.nutritionLog.count({ where }),
@@ -807,7 +834,13 @@ export class TrackingRepository {
     const dateWhere = buildDateWhere(startDate, endDate);
     const where = { userId, ...(dateWhere && { date: dateWhere }) };
     return paginate(
-      (skip, take) => prisma.sleepLog.findMany({ where, skip, take, orderBy: { date: 'desc' } }),
+      (skip, take) =>
+        prisma.sleepLog.findMany({
+          where,
+          skip,
+          take,
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        }),
       () => prisma.sleepLog.count({ where }),
       page,
       limit
@@ -878,7 +911,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { practices: { include: { practice: true } } },
         }),
       () => prisma.fitrahPracticeLog.count({ where }),
@@ -965,7 +998,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { intention: true, taskPriority: true, taskStatus: true },
         }),
       () => prisma.task.count({ where }),
@@ -1046,7 +1079,7 @@ export class TrackingRepository {
           where,
           skip,
           take,
-          orderBy: { date: 'desc' },
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
           include: { intention: true },
         }),
       () => prisma.intentionLog.count({ where }),

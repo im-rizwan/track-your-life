@@ -1,14 +1,12 @@
 import { z } from 'zod';
 import {
+  calendarDateSchema,
   cuidSchema,
   trackingDateSchema,
   trackingPaginationSchema,
 } from '../../../core/utils/common-schemas';
 
-const optionalDateString = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
-  .optional();
+const optionalDateString = calendarDateSchema().optional();
 
 export const createIntentionLogSchema = z.object({
   body: z.object({

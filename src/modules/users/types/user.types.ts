@@ -16,7 +16,7 @@ export interface UpdateUserData {
   email?: string;
   password?: string;
   displayName?: string;
-  age?: number;
+  age?: number | null;
   city?: string;
   country?: string;
   latitude?: number | null;
