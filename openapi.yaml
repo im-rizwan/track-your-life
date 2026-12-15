@@ -2466,9 +2466,6 @@ paths:
                   uptime:
                     type: number
                     example: 123.456
-                  environment:
-                    type: string
-                    example: development
   /v1/health/db:
     get:
       tags:
