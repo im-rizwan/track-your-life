@@ -70,7 +70,7 @@ import {
   updateIntentionLogSchema,
   listIntentionLogSchema,
 } from './dto/intention-log.dto';
-import { daySummarySchema } from './dto/day-summary.dto';
+import { daySummarySchema, daysSummarySchema } from './dto/day-summary.dto';
 
 const router = Router();
 const controller = new TrackingController();
@@ -127,6 +127,60 @@ const idParamSchema = z.object({ params: z.object({ id: cuidSchema }) });
  *       422: { description: Missing or invalid date }
  */
 router.get('/summary', authenticate, validate(daySummarySchema), controller.getDaySummary);
+
+/**
+ * @openapi
+ * /v1/tracking/summary/days:
+ *   get:
+ *     tags: [Tracking - Summary]
+ *     summary: Entry counts per day over a range
+ *     description: >-
+ *       For the Rhythm week, month and year views. Returns, for each day in the
+ *       range that has at least one entry, how many entries each area has.
+ *       Days with no entries are left out. The range can be at most 366 days.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: startDate
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-01' }
+ *       - in: query
+ *         name: endDate
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-31' }
+ *     responses:
+ *       200:
+ *         description: Days summary retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     startDate: { type: string, format: date }
+ *                     endDate: { type: string, format: date }
+ *                     days:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           date: { type: string, format: date }
+ *                           total: { type: integer, example: 7 }
+ *                           counts:
+ *                             type: object
+ *                             description: >-
+ *                               Entries per area that day. Keys are dailyPrayers,
+ *                               otherPrayers, quran, dhikr, fasting, charity,
+ *                               islamicStudy, skills, fitness, nutrition, sleep,
+ *                               fitrahPractices and tasks; areas with none are left out.
+ *                             additionalProperties: { type: integer }
+ *       401: { description: Unauthorized }
+ *       422: { description: Missing or invalid dates, endDate before startDate, or more than 366 days }
+ */
+router.get('/summary/days', authenticate, validate(daysSummarySchema), controller.getDaysSummary);
 
 // ─── Daily Prayers ─────────────────────────────────────────────────────────────
 

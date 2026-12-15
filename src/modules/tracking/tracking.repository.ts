@@ -1212,6 +1212,50 @@ export class TrackingRepository {
 
   // ─── Day summary ─────────────────────────────────────────────────────────────
 
+  /**
+   * How many entries each area has on each day of a range, for the Rhythm views.
+   * Only days with at least one entry are returned, oldest first.
+   */
+  async findDaysSummary(userId: string, start: string, end: string) {
+    const where = {
+      userId,
+      date: { gte: new Date(start + 'T00:00:00.000Z'), lte: new Date(end + 'T23:59:59.999Z') },
+    };
+    const select = { date: true } as const;
+    const sources: [string, Promise<{ date: Date }[]>][] = [
+      ['dailyPrayers', prisma.dailyPrayerLog.findMany({ where, select })],
+      ['otherPrayers', prisma.otherPrayerLog.findMany({ where, select })],
+      ['quran', prisma.quranLog.findMany({ where, select })],
+      ['dhikr', prisma.dhikrLog.findMany({ where, select })],
+      ['fasting', prisma.fastingLog.findMany({ where, select })],
+      ['charity', prisma.charityLog.findMany({ where, select })],
+      ['islamicStudy', prisma.islamicStudyLog.findMany({ where, select })],
+      ['skills', prisma.skillProgressLog.findMany({ where, select })],
+      ['fitness', prisma.fitnessLog.findMany({ where, select })],
+      ['nutrition', prisma.nutritionLog.findMany({ where, select })],
+      ['sleep', prisma.sleepLog.findMany({ where, select })],
+      ['fitrahPractices', prisma.fitrahPracticeLog.findMany({ where, select })],
+      ['tasks', prisma.task.findMany({ where, select })],
+    ];
+    const results = await Promise.all(sources.map(([, q]) => q));
+    const byDay = new Map<string, Record<string, number>>();
+    results.forEach((rows, i) => {
+      const area = sources[i][0];
+      for (const { date } of rows) {
+        const day = date.toISOString().slice(0, 10);
+        const counts = byDay.get(day) ?? {};
+        counts[area] = (counts[area] ?? 0) + 1;
+        byDay.set(day, counts);
+      }
+    });
+    const days = [...byDay.keys()].sort().map((date) => {
+      const counts = byDay.get(date)!;
+      const total = Object.values(counts).reduce((a, b) => a + b, 0);
+      return { date, total, counts };
+    });
+    return { startDate: start, endDate: end, days };
+  }
+
   /** Every log for one day across the 14 tracking lists, plus the intention holds covering it. */
   async findDaySummary(userId: string, day: string) {
     const where = {

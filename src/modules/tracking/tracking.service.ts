@@ -636,4 +636,8 @@ export class TrackingService {
   getDaySummary(userId: string, date: string) {
     return this.repo.findDaySummary(userId, date);
   }
+
+  getDaysSummary(userId: string, startDate: string, endDate: string) {
+    return this.repo.findDaysSummary(userId, startDate, endDate);
+  }
 }
