@@ -545,7 +545,7 @@ router.get('/quran', authenticate, validate(listQuranLogSchema), controller.list
  *                 description: Ignored. The server sets the name from surahNumber.
  *               surahNumber: { type: integer, minimum: 1, maximum: 114 }
  *               quranActivityTypeId: { type: string }
- *               versesCount: { type: integer, minimum: 1 }
+ *               versesCount: { type: integer, minimum: 1, description: "At most the surah's verse count (verseCount in /reference/surahs)" }
  *               juzzNumber: { type: integer, minimum: 1, maximum: 30 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
@@ -553,7 +553,7 @@ router.get('/quran', authenticate, validate(listQuranLogSchema), controller.list
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or VERSES_EXCEED_SURAH when versesCount is more than the surah has (details.verseCount)" }
  */
 router.post('/quran', authenticate, validate(createQuranLogSchema), controller.createQuranLog);
 
@@ -604,7 +604,7 @@ router.get('/quran/:id', authenticate, validate(idParamSchema), controller.getQu
  *                 description: Ignored. The name follows surahNumber.
  *               surahNumber: { type: integer, minimum: 1, maximum: 114 }
  *               quranActivityTypeId: { type: string }
- *               versesCount: { type: integer, minimum: 1 }
+ *               versesCount: { type: integer, minimum: 1, description: "At most the surah's verse count (verseCount in /reference/surahs)" }
  *               juzzNumber: { type: integer, minimum: 1, maximum: 30, nullable: true }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500, nullable: true }
@@ -613,7 +613,7 @@ router.get('/quran/:id', authenticate, validate(idParamSchema), controller.getQu
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or VERSES_EXCEED_SURAH when versesCount is more than the surah has (details.verseCount)" }
  */
 router.put('/quran/:id', authenticate, validate(updateQuranLogSchema), controller.updateQuranLog);
 

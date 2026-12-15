@@ -1293,6 +1293,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
  *       409: { description: The name is already used, ignoring case, by another topic in this skill }
+ *       422: { description: Validation error (name must be 2 to 100 characters) }
  */
 router.patch(
   '/skills/:skillId/topics/:topicId',
