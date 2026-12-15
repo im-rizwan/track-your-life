@@ -109,6 +109,7 @@ export class PrayerTimesRepository {
     asr: string;
     maghrib: string;
     isha: string;
+    sunrise: string | null;
     source: PrayerTimeSource;
   }): Promise<PrayerTime> {
     return prisma.prayerTime.upsert({
@@ -125,6 +126,7 @@ export class PrayerTimesRepository {
         asr: data.asr,
         maghrib: data.maghrib,
         isha: data.isha,
+        sunrise: data.sunrise,
         source: data.source,
       },
     });

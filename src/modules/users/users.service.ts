@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { randomInt } from 'crypto';
 import { UsersRepository } from './users.repository';
+import { PrayerTimesRepository } from '../prayer-times/prayer-times.repository';
 import { CreateUserData, UpdateUserData, PublicUser } from './types/user.types';
 import {
   ConflictError,
@@ -16,9 +17,11 @@ import geoTz from 'geo-tz';
 
 export class UsersService {
   private repository: UsersRepository;
+  private prayerTimesRepository: PrayerTimesRepository;
 
   constructor() {
     this.repository = new UsersRepository();
+    this.prayerTimesRepository = new PrayerTimesRepository();
   }
 
   // Generate 6-digit OTP
@@ -180,12 +183,34 @@ export class UsersService {
       longitude: data.longitude,
     };
 
+    const coordinatesSent = data.latitude !== undefined && data.longitude !== undefined;
+    const coordinatesChanged =
+      coordinatesSent && (data.latitude !== user.latitude || data.longitude !== user.longitude);
+    const placeChanged =
+      (data.city !== undefined && data.city !== user.city) ||
+      (data.country !== undefined && data.country !== user.country);
+
     // Derive timezone if both latitude and longitude are provided
-    if (data.latitude !== undefined && data.longitude !== undefined) {
-      updateData.timezone = this.getTimezoneFromCoordinates(data.latitude, data.longitude);
+    if (coordinatesSent) {
+      updateData.timezone = this.getTimezoneFromCoordinates(data.latitude!, data.longitude!);
+    } else if (placeChanged && (user.latitude !== null || user.longitude !== null)) {
+      // A new city without coordinates would otherwise keep the old city's
+      // coordinates (and timezone), and calculated prayer times would follow
+      // the old place. The app looks up coordinates for a typed city and sends
+      // them with it; until it does, the location is unknown.
+      updateData.latitude = null;
+      updateData.longitude = null;
+      updateData.timezone = null;
     }
 
     const updatedUser = await this.repository.update(userId, updateData);
+
+    // Cached prayer times belong to the old location; drop them so today's
+    // times follow the new one straight away instead of when the cache expires.
+    if (coordinatesChanged || updateData.latitude === null) {
+      await this.prayerTimesRepository.deleteCachedPrayerTimes(userId);
+    }
+
     return this.repository.excludePassword(updatedUser);
   }
 

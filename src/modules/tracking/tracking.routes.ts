@@ -70,11 +70,117 @@ import {
   updateIntentionLogSchema,
   listIntentionLogSchema,
 } from './dto/intention-log.dto';
+import { daySummarySchema, daysSummarySchema } from './dto/day-summary.dto';
 
 const router = Router();
 const controller = new TrackingController();
 
 const idParamSchema = z.object({ params: z.object({ id: cuidSchema }) });
+
+// ─── Day summary ───────────────────────────────────────────────────────────────
+
+/**
+ * @openapi
+ * /v1/tracking/summary:
+ *   get:
+ *     tags: [Tracking - Summary]
+ *     summary: Everything logged on one day
+ *     description: >-
+ *       Returns every log for the given day from all 14 tracking lists in one
+ *       call, each list in the same shape as its own GET item, oldest first.
+ *       intentions holds every intention hold whose range covers the day, as
+ *       the intentions list filter does. Lists are not paginated.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: date
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-15' }
+ *     responses:
+ *       200:
+ *         description: Day summary retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     date: { type: string, format: date }
+ *                     dailyPrayers: { type: array, items: { type: object } }
+ *                     otherPrayers: { type: array, items: { type: object } }
+ *                     quran: { type: array, items: { type: object } }
+ *                     dhikr: { type: array, items: { type: object } }
+ *                     fasting: { type: array, items: { type: object } }
+ *                     charity: { type: array, items: { type: object } }
+ *                     islamicStudy: { type: array, items: { type: object } }
+ *                     skills: { type: array, items: { type: object } }
+ *                     fitness: { type: array, items: { type: object } }
+ *                     nutrition: { type: array, items: { type: object } }
+ *                     sleep: { type: array, items: { type: object } }
+ *                     fitrahPractices: { type: array, items: { type: object } }
+ *                     tasks: { type: array, items: { type: object } }
+ *                     intentions: { type: array, items: { type: object } }
+ *       401: { description: Unauthorized }
+ *       422: { description: Missing or invalid date }
+ */
+router.get('/summary', authenticate, validate(daySummarySchema), controller.getDaySummary);
+
+/**
+ * @openapi
+ * /v1/tracking/summary/days:
+ *   get:
+ *     tags: [Tracking - Summary]
+ *     summary: Entry counts per day over a range
+ *     description: >-
+ *       For the Rhythm week, month and year views. Returns, for each day in the
+ *       range that has at least one entry, how many entries each area has.
+ *       Days with no entries are left out. The range can be at most 366 days.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: startDate
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-01' }
+ *       - in: query
+ *         name: endDate
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-31' }
+ *     responses:
+ *       200:
+ *         description: Days summary retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     startDate: { type: string, format: date }
+ *                     endDate: { type: string, format: date }
+ *                     days:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           date: { type: string, format: date }
+ *                           total: { type: integer, example: 7 }
+ *                           counts:
+ *                             type: object
+ *                             description: >-
+ *                               Entries per area that day. Keys are dailyPrayers,
+ *                               otherPrayers, quran, dhikr, fasting, charity,
+ *                               islamicStudy, skills, fitness, nutrition, sleep,
+ *                               fitrahPractices and tasks; areas with none are left out.
+ *                             additionalProperties: { type: integer }
+ *       401: { description: Unauthorized }
+ *       422: { description: Missing or invalid dates, endDate before startDate, or more than 366 days }
+ */
+router.get('/summary/days', authenticate, validate(daysSummarySchema), controller.getDaysSummary);
 
 // ─── Daily Prayers ─────────────────────────────────────────────────────────────
 
@@ -116,6 +222,8 @@ router.get(
  *     tags: [Tracking - Daily Prayers]
  *     summary: Log a daily prayer
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -136,6 +244,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
+ *       409: { description: "This prayer is already logged for this date (code PRAYER_ALREADY_LOGGED); update the existing log instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -184,21 +293,22 @@ router.get('/prayers/daily/:id', authenticate, validate(idParamSchema), controll
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               prayerName:
  *                 type: string
  *                 enum: [FAJR, ZUHR, ASR, MAGHRIB, ISHA, JUMMAH]
  *               prayerStatusId: { type: string }
- *               prayerLocationId: { type: string }
- *               khushuRating: { type: integer, minimum: 1, maximum: 5 }
+ *               prayerLocationId: { type: string, nullable: true }
+ *               khushuRating: { type: integer, minimum: 1, maximum: 5, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
+ *       409: { description: "Another log already has this prayer on this date (code PRAYER_ALREADY_LOGGED)" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -273,6 +383,8 @@ router.get(
  *     tags: [Tracking - Other Prayers]
  *     summary: Log an other prayer
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -282,12 +394,12 @@ router.get(
  *             required: [otherPrayerTypeId, date]
  *             properties:
  *               otherPrayerTypeId: { type: string }
- *               rakahs: { type: integer, minimum: 2, maximum: 12 }
+ *               rakahs: { type: integer, minimum: 1, maximum: 12, description: Required when the prayer type has requiresRakahCount }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
  *       201: { description: Created }
- *       400: { description: Invalid FK IDs }
+ *       400: { description: "Invalid FK IDs, or the prayer type requires a rakah count and none was sent (code RAKAHS_REQUIRED)" }
  *       401: { description: Unauthorized }
  *       422: { description: Validation error }
  */
@@ -337,15 +449,15 @@ router.get('/prayers/other/:id', authenticate, validate(idParamSchema), controll
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               otherPrayerTypeId: { type: string }
- *               rakahs: { type: integer, minimum: 2, maximum: 12 }
+ *               rakahs: { type: integer, minimum: 1, maximum: 12, description: Required when the prayer type has requiresRakahCount, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
- *       400: { description: Invalid FK IDs }
+ *       400: { description: "Invalid FK IDs, or the result would have no rakah count for a type that requires one (code RAKAHS_REQUIRED)" }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
  *       422: { description: Validation error }
@@ -417,15 +529,20 @@ router.get('/quran', authenticate, validate(listQuranLogSchema), controller.list
  *     tags: [Tracking - Quran]
  *     summary: Log a Quran activity
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
  *         application/json:
  *           schema:
  *             type: object
- *             required: [surahName, surahNumber, quranActivityTypeId, versesCount, date]
+ *             required: [surahNumber, quranActivityTypeId, versesCount, date]
  *             properties:
- *               surahName: { type: string }
+ *               surahName:
+ *                 type: string
+ *                 deprecated: true
+ *                 description: Ignored. The server sets the name from surahNumber.
  *               surahNumber: { type: integer, minimum: 1, maximum: 114 }
  *               quranActivityTypeId: { type: string }
  *               versesCount: { type: integer, minimum: 1 }
@@ -479,15 +596,18 @@ router.get('/quran/:id', authenticate, validate(idParamSchema), controller.getQu
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
- *               surahName: { type: string }
+ *               surahName:
+ *                 type: string
+ *                 deprecated: true
+ *                 description: Ignored. The name follows surahNumber.
  *               surahNumber: { type: integer, minimum: 1, maximum: 114 }
  *               quranActivityTypeId: { type: string }
  *               versesCount: { type: integer, minimum: 1 }
- *               juzzNumber: { type: integer, minimum: 1, maximum: 30 }
+ *               juzzNumber: { type: integer, minimum: 1, maximum: 30, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -552,6 +672,8 @@ router.get('/dhikr', authenticate, validate(listDhikrLogSchema), controller.list
  *     tags: [Tracking - Dhikr]
  *     summary: Log a dhikr entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -561,7 +683,7 @@ router.get('/dhikr', authenticate, validate(listDhikrLogSchema), controller.list
  *             required: [dhikrTypeId, count, date]
  *             properties:
  *               dhikrTypeId: { type: string }
- *               count: { type: integer, minimum: 1 }
+ *               count: { type: integer, minimum: 1, maximum: 100000 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
@@ -611,12 +733,12 @@ router.get('/dhikr/:id', authenticate, validate(idParamSchema), controller.getDh
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               dhikrTypeId: { type: string }
- *               count: { type: integer, minimum: 1 }
+ *               count: { type: integer, minimum: 1, maximum: 100000 }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -681,6 +803,8 @@ router.get('/fasting', authenticate, validate(listFastingLogSchema), controller.
  *     tags: [Tracking - Fasting]
  *     summary: Log a fasting entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -744,11 +868,11 @@ router.get('/fasting/:id', authenticate, validate(idParamSchema), controller.get
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               fastingTypeId: { type: string }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -818,6 +942,8 @@ router.get('/charity', authenticate, validate(listCharityLogSchema), controller.
  *     tags: [Tracking - Charity]
  *     summary: Log a charity entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -881,11 +1007,11 @@ router.get('/charity/:id', authenticate, validate(idParamSchema), controller.get
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               charityTypeId: { type: string }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -960,6 +1086,8 @@ router.get(
  *     tags: [Tracking - Islamic Study]
  *     summary: Log an Islamic study session
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -970,7 +1098,7 @@ router.get(
  *             properties:
  *               subjectId: { type: string }
  *               studyModeId: { type: string }
- *               durationMins: { type: integer, minimum: 1 }
+ *               durationMins: { type: integer, minimum: 1, maximum: 1440 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
@@ -1030,13 +1158,13 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               subjectId: { type: string }
  *               studyModeId: { type: string }
- *               durationMins: { type: integer, minimum: 1 }
+ *               durationMins: { type: integer, minimum: 1, maximum: 1440 }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1116,6 +1244,8 @@ router.get(
  *     tags: [Tracking - Skill Progress]
  *     summary: Log a skill progress entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1181,13 +1311,13 @@ router.get('/skills/:id', authenticate, validate(idParamSchema), controller.getS
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               skillId: { type: string }
- *               skillTopicId: { type: string }
+ *               skillTopicId: { type: string, nullable: true }
  *               progress: { type: integer, minimum: 0, maximum: 100 }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1262,6 +1392,8 @@ router.get('/fitness', authenticate, validate(listFitnessLogSchema), controller.
  *     tags: [Tracking - Fitness]
  *     summary: Log a fitness activity
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1273,7 +1405,7 @@ router.get('/fitness', authenticate, validate(listFitnessLogSchema), controller.
  *               fitnessActivityId: { type: string }
  *               fitnessIntensityId: { type: string }
  *               quantity: { type: integer, minimum: 1 }
- *               quantityUnit: { type: string, maxLength: 20 }
+ *               quantityUnit: { type: string, enum: [minutes, km, laps, steps, reps] }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
@@ -1328,14 +1460,14 @@ router.get('/fitness/:id', authenticate, validate(idParamSchema), controller.get
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               fitnessActivityId: { type: string }
- *               fitnessIntensityId: { type: string }
+ *               fitnessIntensityId: { type: string, nullable: true }
  *               quantity: { type: integer, minimum: 1 }
- *               quantityUnit: { type: string, maxLength: 20 }
+ *               quantityUnit: { type: string, enum: [minutes, km, laps, steps, reps], nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1410,6 +1542,8 @@ router.get(
  *     tags: [Tracking - Nutrition]
  *     summary: Log a nutrition entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1474,12 +1608,12 @@ router.get('/nutrition/:id', authenticate, validate(idParamSchema), controller.g
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               nutritionFoodId: { type: string }
- *               quantity: { type: string, maxLength: 50 }
+ *               quantity: { type: string, maxLength: 50, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1554,6 +1688,8 @@ router.get('/sleep', authenticate, validate(listSleepLogSchema), controller.list
  *     tags: [Tracking - Sleep]
  *     summary: Log a sleep entry
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1563,7 +1699,7 @@ router.get('/sleep', authenticate, validate(listSleepLogSchema), controller.list
  *             required: [bedtime, wakeupTime, date]
  *             properties:
  *               bedtime: { type: string, format: date-time }
- *               wakeupTime: { type: string, format: date-time }
+ *               wakeupTime: { type: string, format: date-time, description: 'After bedtime, and at most 24 hours later (400)' }
  *               sleepQuality: { type: integer, minimum: 1, maximum: 5 }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
@@ -1614,13 +1750,13 @@ router.get('/sleep/:id', authenticate, validate(idParamSchema), controller.getSl
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               bedtime: { type: string, format: date-time }
- *               wakeupTime: { type: string, format: date-time }
- *               sleepQuality: { type: integer, minimum: 1, maximum: 5 }
+ *               wakeupTime: { type: string, format: date-time, description: 'After bedtime, and at most 24 hours later (400)' }
+ *               sleepQuality: { type: integer, minimum: 1, maximum: 5, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1690,6 +1826,8 @@ router.get(
  *     tags: [Tracking - Fitrah Practices]
  *     summary: Log fitrah practices
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1761,14 +1899,14 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               practices:
  *                 type: array
  *                 items: { type: string }
  *                 minItems: 1
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1843,6 +1981,8 @@ router.get('/tasks', authenticate, validate(listTaskSchema), controller.listTask
  *     tags: [Tracking - Tasks]
  *     summary: Create a task
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -1904,14 +2044,14 @@ router.get('/tasks/:id', authenticate, validate(idParamSchema), controller.getTa
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               title: { type: string, minLength: 1, maxLength: 200 }
- *               intentionId: { type: string }
- *               taskPriorityId: { type: string }
- *               taskStatusId: { type: string }
+ *               intentionId: { type: string, nullable: true }
+ *               taskPriorityId: { type: string, nullable: true }
+ *               taskStatusId: { type: string, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }
@@ -1949,6 +2089,11 @@ router.delete('/tasks/:id', authenticate, validate(idParamSchema), controller.de
  *   get:
  *     tags: [Tracking - Intentions]
  *     summary: List intention logs
+ *     description: >-
+ *       startDate and endDate keep every hold whose range overlaps them, so
+ *       startDate=endDate=today lists what is held now. A hold runs from its
+ *       startDate (or its log date) to its endDate; with a startDate and no
+ *       endDate it is still going, and with neither it covers its log date.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - in: query
@@ -1981,6 +2126,8 @@ router.get(
  *     tags: [Tracking - Intentions]
  *     summary: Log an intention
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdempotencyKey'
  *     requestBody:
  *       required: true
  *       content:
@@ -2046,13 +2193,13 @@ router.get('/intentions/:id', authenticate, validate(idParamSchema), controller.
  *         application/json:
  *           schema:
  *             type: object
- *             description: All fields optional
+ *             description: All fields optional. Send null to clear an optional field.
  *             properties:
- *               intentionId: { type: string }
- *               startDate: { type: string, format: date }
- *               endDate: { type: string, format: date }
+ *               intentionId: { type: string, nullable: true }
+ *               startDate: { type: string, format: date, nullable: true }
+ *               endDate: { type: string, format: date, nullable: true }
  *               date: { type: string, format: date }
- *               notes: { type: string, maxLength: 500 }
+ *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
  *       400: { description: Invalid FK IDs }

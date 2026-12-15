@@ -29,7 +29,7 @@ const skillIdParamSchema = z.object({ params: z.object({ skillId: cuidSchema }) 
  *   get:
  *     tags: [Customization - Prayer Locations]
  *     summary: List prayer locations
- *     description: Returns system defaults (isDefault=true) merged with user's custom items
+ *     description: Returns system defaults (isDefault=true) merged with user's custom items. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200:
@@ -66,6 +66,7 @@ router.get('/prayer-locations', authenticate, controller.listPrayerLocations);
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -102,6 +103,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -128,7 +130,7 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/prayer-locations/:id',
@@ -145,7 +147,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Other Prayer Types]
  *     summary: List other prayer types
- *     description: Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's custom types
+ *     description: Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's custom types. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200:
@@ -190,6 +192,7 @@ router.get('/other-prayer-types', authenticate, controller.listOtherPrayerTypes)
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -225,6 +228,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -250,7 +254,7 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/other-prayer-types/:id',
@@ -266,10 +270,31 @@ router.delete(
  *   get:
  *     tags: [Customization - Dhikr Types]
  *     summary: List dhikr types
- *     description: Returns system defaults merged with user's custom dhikr types
+ *     description: >-. Each item has usageCount, the number of your logs that use it.
+ *       Returns system defaults merged with user's custom dhikr types. Built-in
+ *       dhikr types carry arabicText, the Arabic shown on the counter; items
+ *       people add have arabicText null.
  *     security: [{ BearerAuth: [] }]
  *     responses:
- *       200: { description: Dhikr types retrieved }
+ *       200:
+ *         description: Dhikr types retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     allOf:
+ *                       - $ref: '#/components/schemas/CustomizationItem'
+ *                       - type: object
+ *                         properties:
+ *                           arabicText:
+ *                             type: string
+ *                             nullable: true
+ *                             example: سُبْحَانَ اللَّهِ
  *       401: { description: Unauthorized }
  */
 router.get('/dhikr-types', authenticate, controller.listDhikrTypes);
@@ -292,6 +317,7 @@ router.get('/dhikr-types', authenticate, controller.listDhikrTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -326,6 +352,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -350,7 +377,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/dhikr-types/:id',
@@ -366,7 +393,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Fasting Types]
  *     summary: List fasting types
- *     description: Returns system defaults merged with user's custom fasting types
+ *     description: Returns system defaults merged with user's custom fasting types. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Fasting types retrieved }
@@ -392,6 +419,7 @@ router.get('/fasting-types', authenticate, controller.listFastingTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -426,6 +454,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -450,7 +479,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/fasting-types/:id',
@@ -466,7 +495,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Charity Types]
  *     summary: List charity types
- *     description: Returns system defaults merged with user's custom charity types
+ *     description: Returns system defaults merged with user's custom charity types. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Charity types retrieved }
@@ -492,6 +521,7 @@ router.get('/charity-types', authenticate, controller.listCharityTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -526,6 +556,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -550,7 +581,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/charity-types/:id',
@@ -566,7 +597,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Islamic Study Subjects]
  *     summary: List Islamic study subjects
- *     description: Returns system defaults merged with user's custom subjects
+ *     description: Returns system defaults merged with user's custom subjects. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Islamic study subjects retrieved }
@@ -592,6 +623,7 @@ router.get('/islamic-study-subjects', authenticate, controller.listIslamicStudyS
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -626,6 +658,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -650,7 +683,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/islamic-study-subjects/:id',
@@ -666,7 +699,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Study Modes]
  *     summary: List study modes
- *     description: Returns system defaults merged with user's custom study modes
+ *     description: Returns system defaults merged with user's custom study modes. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Study modes retrieved }
@@ -692,6 +725,7 @@ router.get('/study-modes', authenticate, controller.listStudyModes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -726,6 +760,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -750,7 +785,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/study-modes/:id',
@@ -766,7 +801,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Fitness Activities]
  *     summary: List fitness activities
- *     description: Returns system defaults merged with user's custom fitness activities
+ *     description: Returns system defaults merged with user's custom fitness activities. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Fitness activities retrieved }
@@ -792,6 +827,7 @@ router.get('/fitness-activities', authenticate, controller.listFitnessActivities
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -826,6 +862,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -850,7 +887,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/fitness-activities/:id',
@@ -866,7 +903,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Nutrition Foods]
  *     summary: List nutrition foods
- *     description: Returns system defaults merged with user's custom nutrition foods
+ *     description: Returns system defaults merged with user's custom nutrition foods. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Nutrition foods retrieved }
@@ -892,6 +929,7 @@ router.get('/nutrition-foods', authenticate, controller.listNutritionFoods);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -926,6 +964,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -950,7 +989,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/nutrition-foods/:id',
@@ -966,7 +1005,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Fitrah Practices]
  *     summary: List fitrah practices
- *     description: Returns system defaults merged with user's custom fitrah practices
+ *     description: Returns system defaults merged with user's custom fitrah practices. Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Fitrah practices retrieved }
@@ -992,6 +1031,7 @@ router.get('/fitrah-practices', authenticate, controller.listFitrahPractices);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1026,6 +1066,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
+ *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1050,7 +1091,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: Item referenced in tracking logs }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/fitrah-practices/:id',
@@ -1066,7 +1107,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Skills]
  *     summary: List user's skills
- *     description: Returns all user-owned skills (no system defaults)
+ *     description: Returns all user-owned skills (no system defaults). Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Skills retrieved }
@@ -1092,6 +1133,7 @@ router.get('/skills', authenticate, controller.listSkills);
  *     responses:
  *       201: { description: Skill created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.post('/skills', authenticate, validate(createSkillSchema), controller.createSkill);
@@ -1120,6 +1162,7 @@ router.post('/skills', authenticate, validate(createSkillSchema), controller.cre
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.updateSkill);
@@ -1140,7 +1183,7 @@ router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: Skill referenced in tracking logs }
+ *       409: { description: "Skill is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.deleteSkill);
 
@@ -1151,6 +1194,7 @@ router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.d
  *   get:
  *     tags: [Customization - Skills]
  *     summary: List topics for a skill
+ *     description: Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - in: path
@@ -1209,6 +1253,7 @@ router.get(
  *       201: { description: Topic created }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
+ *       409: { description: The name is already used, ignoring case, by another topic in this skill }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1246,6 +1291,7 @@ router.post(
  *       200: { description: Topic updated }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
+ *       409: { description: The name is already used, ignoring case, by another topic in this skill }
  */
 router.patch(
   '/skills/:skillId/topics/:topicId',
@@ -1274,7 +1320,7 @@ router.patch(
  *       204: { description: Topic deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
- *       409: { description: Topic referenced in tracking logs }
+ *       409: { description: "Topic is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete(
   '/skills/:skillId/topics/:topicId',
@@ -1290,7 +1336,7 @@ router.delete(
  *   get:
  *     tags: [Customization - Intentions]
  *     summary: List user's intentions
- *     description: Returns all user-owned intentions (no system defaults)
+ *     description: Returns all user-owned intentions (no system defaults). Each item has usageCount, the number of your logs that use it.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200: { description: Intentions retrieved }
@@ -1316,6 +1362,7 @@ router.get('/intentions', authenticate, controller.listIntentions);
  *     responses:
  *       201: { description: Intention created }
  *       401: { description: Unauthorized }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1349,6 +1396,7 @@ router.post(
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
+ *       409: { description: The name is already used, ignoring case, by another of your items }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1374,7 +1422,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
- *       409: { description: Intention referenced in tracking logs }
+ *       409: { description: "Intention is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
  */
 router.delete('/intentions/:id', authenticate, validate(idParamSchema), controller.deleteIntention);
 

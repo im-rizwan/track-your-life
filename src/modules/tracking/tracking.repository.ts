@@ -8,6 +8,33 @@ function buildDateWhere(startDate?: string, endDate?: string) {
   return Object.keys(dateFilter).length > 0 ? dateFilter : undefined;
 }
 
+/**
+ * Intention holds cover a range of days, so the startDate/endDate filter keeps
+ * every hold whose range overlaps it, not only holds logged inside it.
+ * A hold runs from startDate (or its log date) to endDate. With a startDate
+ * and no endDate it is still going; with neither it covers its log date only.
+ */
+function holdOverlapWhere(startDate?: string, endDate?: string) {
+  const and: object[] = [];
+  if (endDate) {
+    const filterEnd = new Date(endDate + 'T23:59:59.999Z');
+    and.push({
+      OR: [{ startDate: { lte: filterEnd } }, { startDate: null, date: { lte: filterEnd } }],
+    });
+  }
+  if (startDate) {
+    const filterStart = new Date(startDate + 'T00:00:00.000Z');
+    and.push({
+      OR: [
+        { endDate: { gte: filterStart } },
+        { endDate: null, startDate: { not: null } },
+        { endDate: null, startDate: null, date: { gte: filterStart } },
+      ],
+    });
+  }
+  return and.length > 0 ? { AND: and } : {};
+}
+
 async function paginate<T>(
   findMany: (skip: number, take: number) => Promise<T[]>,
   count: () => Promise<number>,
@@ -78,10 +105,10 @@ export class TrackingRepository {
     data: {
       prayerName?: string;
       prayerStatusId?: string;
-      prayerLocationId?: string;
-      khushuRating?: number;
+      prayerLocationId?: string | null;
+      khushuRating?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.dailyPrayerLog.update({
@@ -97,6 +124,18 @@ export class TrackingRepository {
         ...(data.notes !== undefined && { notes: data.notes }),
       },
       include: { prayerStatus: true, prayerLocation: true },
+    });
+  }
+
+  findDailyPrayerLogForDay(userId: string, prayerName: string, date: string, excludeId?: string) {
+    return prisma.dailyPrayerLog.findFirst({
+      where: {
+        userId,
+        prayerName: prayerName as 'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH',
+        date: new Date(date + 'T00:00:00.000Z'),
+        ...(excludeId && { id: { not: excludeId } }),
+      },
+      select: { id: true },
     });
   }
 
@@ -157,9 +196,9 @@ export class TrackingRepository {
     id: string,
     data: {
       otherPrayerTypeId?: string;
-      rakahs?: number;
+      rakahs?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.otherPrayerLog.update({
@@ -240,9 +279,9 @@ export class TrackingRepository {
       surahNumber?: number;
       quranActivityTypeId?: string;
       versesCount?: number;
-      juzzNumber?: number;
+      juzzNumber?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.quranLog.update({
@@ -316,7 +355,7 @@ export class TrackingRepository {
       dhikrTypeId?: string;
       count?: number;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.dhikrLog.update({
@@ -372,7 +411,10 @@ export class TrackingRepository {
     });
   }
 
-  updateFastingLog(id: string, data: { fastingTypeId?: string; date?: string; notes?: string }) {
+  updateFastingLog(
+    id: string,
+    data: { fastingTypeId?: string; date?: string; notes?: string | null }
+  ) {
     return prisma.fastingLog.update({
       where: { id },
       data: {
@@ -425,7 +467,10 @@ export class TrackingRepository {
     });
   }
 
-  updateCharityLog(id: string, data: { charityTypeId?: string; date?: string; notes?: string }) {
+  updateCharityLog(
+    id: string,
+    data: { charityTypeId?: string; date?: string; notes?: string | null }
+  ) {
     return prisma.charityLog.update({
       where: { id },
       data: {
@@ -499,7 +544,7 @@ export class TrackingRepository {
       studyModeId?: string;
       durationMins?: number;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.islamicStudyLog.update({
@@ -574,10 +619,10 @@ export class TrackingRepository {
     id: string,
     data: {
       skillId?: string;
-      skillTopicId?: string;
+      skillTopicId?: string | null;
       progress?: number;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.skillProgressLog.update({
@@ -654,11 +699,11 @@ export class TrackingRepository {
     id: string,
     data: {
       fitnessActivityId?: string;
-      fitnessIntensityId?: string;
+      fitnessIntensityId?: string | null;
       quantity?: number;
-      quantityUnit?: string;
+      quantityUnit?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.fitnessLog.update({
@@ -734,9 +779,9 @@ export class TrackingRepository {
     id: string,
     data: {
       nutritionFoodId?: string;
-      quantity?: string;
+      quantity?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.nutritionLog.update({
@@ -800,9 +845,9 @@ export class TrackingRepository {
     data: {
       bedtime?: string;
       wakeupTime?: string;
-      sleepQuality?: number;
+      sleepQuality?: number | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.sleepLog.update({
@@ -880,7 +925,7 @@ export class TrackingRepository {
     data: {
       practices?: string[];
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.$transaction(async (tx) => {
@@ -965,11 +1010,11 @@ export class TrackingRepository {
     id: string,
     data: {
       title?: string;
-      intentionId?: string;
-      taskPriorityId?: string;
-      taskStatusId?: string;
+      intentionId?: string | null;
+      taskPriorityId?: string | null;
+      taskStatusId?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.task.update({
@@ -994,8 +1039,7 @@ export class TrackingRepository {
 
   findIntentionLogs(userId: string, params: PaginationParams) {
     const { page, limit, startDate, endDate } = params;
-    const dateWhere = buildDateWhere(startDate, endDate);
-    const where = { userId, ...(dateWhere && { date: dateWhere }) };
+    const where = { userId, ...holdOverlapWhere(startDate, endDate) };
     return paginate(
       (skip, take) =>
         prisma.intentionLog.findMany({
@@ -1044,11 +1088,11 @@ export class TrackingRepository {
   updateIntentionLog(
     id: string,
     data: {
-      intentionId?: string;
-      startDate?: string;
-      endDate?: string;
+      intentionId?: string | null;
+      startDate?: string | null;
+      endDate?: string | null;
       date?: string;
-      notes?: string;
+      notes?: string | null;
     }
   ) {
     return prisma.intentionLog.update({
@@ -1164,5 +1208,139 @@ export class TrackingRepository {
 
   findUserTaskStatus(id: string) {
     return prisma.taskStatus.findFirst({ where: { id, isActive: true } });
+  }
+
+  // ─── Day summary ─────────────────────────────────────────────────────────────
+
+  /**
+   * How many entries each area has on each day of a range, for the Rhythm views.
+   * Only days with at least one entry are returned, oldest first.
+   */
+  async findDaysSummary(userId: string, start: string, end: string) {
+    const where = {
+      userId,
+      date: { gte: new Date(start + 'T00:00:00.000Z'), lte: new Date(end + 'T23:59:59.999Z') },
+    };
+    const select = { date: true } as const;
+    const sources: [string, Promise<{ date: Date }[]>][] = [
+      ['dailyPrayers', prisma.dailyPrayerLog.findMany({ where, select })],
+      ['otherPrayers', prisma.otherPrayerLog.findMany({ where, select })],
+      ['quran', prisma.quranLog.findMany({ where, select })],
+      ['dhikr', prisma.dhikrLog.findMany({ where, select })],
+      ['fasting', prisma.fastingLog.findMany({ where, select })],
+      ['charity', prisma.charityLog.findMany({ where, select })],
+      ['islamicStudy', prisma.islamicStudyLog.findMany({ where, select })],
+      ['skills', prisma.skillProgressLog.findMany({ where, select })],
+      ['fitness', prisma.fitnessLog.findMany({ where, select })],
+      ['nutrition', prisma.nutritionLog.findMany({ where, select })],
+      ['sleep', prisma.sleepLog.findMany({ where, select })],
+      ['fitrahPractices', prisma.fitrahPracticeLog.findMany({ where, select })],
+      ['tasks', prisma.task.findMany({ where, select })],
+    ];
+    const results = await Promise.all(sources.map(([, q]) => q));
+    const byDay = new Map<string, Record<string, number>>();
+    results.forEach((rows, i) => {
+      const area = sources[i][0];
+      for (const { date } of rows) {
+        const day = date.toISOString().slice(0, 10);
+        const counts = byDay.get(day) ?? {};
+        counts[area] = (counts[area] ?? 0) + 1;
+        byDay.set(day, counts);
+      }
+    });
+    const days = [...byDay.keys()].sort().map((date) => {
+      const counts = byDay.get(date)!;
+      const total = Object.values(counts).reduce((a, b) => a + b, 0);
+      return { date, total, counts };
+    });
+    return { startDate: start, endDate: end, days };
+  }
+
+  /** Every log for one day across the 14 tracking lists, plus the intention holds covering it. */
+  async findDaySummary(userId: string, day: string) {
+    const where = {
+      userId,
+      date: {
+        gte: new Date(day + 'T00:00:00.000Z'),
+        lte: new Date(day + 'T23:59:59.999Z'),
+      },
+    };
+    const orderBy = { createdAt: 'asc' as const };
+    const [
+      dailyPrayers,
+      otherPrayers,
+      quran,
+      dhikr,
+      fasting,
+      charity,
+      islamicStudy,
+      skills,
+      fitness,
+      nutrition,
+      sleep,
+      fitrahPractices,
+      tasks,
+      intentions,
+    ] = await Promise.all([
+      prisma.dailyPrayerLog.findMany({
+        where,
+        orderBy,
+        include: { prayerStatus: true, prayerLocation: true },
+      }),
+      prisma.otherPrayerLog.findMany({ where, orderBy, include: { otherPrayerType: true } }),
+      prisma.quranLog.findMany({ where, orderBy, include: { quranActivityType: true } }),
+      prisma.dhikrLog.findMany({ where, orderBy, include: { dhikrType: true } }),
+      prisma.fastingLog.findMany({ where, orderBy, include: { fastingType: true } }),
+      prisma.charityLog.findMany({ where, orderBy, include: { charityType: true } }),
+      prisma.islamicStudyLog.findMany({
+        where,
+        orderBy,
+        include: { subject: true, studyMode: true },
+      }),
+      prisma.skillProgressLog.findMany({
+        where,
+        orderBy,
+        include: { skill: true, skillTopic: true },
+      }),
+      prisma.fitnessLog.findMany({
+        where,
+        orderBy,
+        include: { fitnessActivity: true, fitnessIntensity: true },
+      }),
+      prisma.nutritionLog.findMany({ where, orderBy, include: { nutritionFood: true } }),
+      prisma.sleepLog.findMany({ where, orderBy }),
+      prisma.fitrahPracticeLog.findMany({
+        where,
+        orderBy,
+        include: { practices: { include: { practice: true } } },
+      }),
+      prisma.task.findMany({
+        where,
+        orderBy,
+        include: { intention: true, taskPriority: true, taskStatus: true },
+      }),
+      prisma.intentionLog.findMany({
+        where: { userId, ...holdOverlapWhere(day, day) },
+        orderBy,
+        include: { intention: true },
+      }),
+    ]);
+    return {
+      date: day,
+      dailyPrayers,
+      otherPrayers,
+      quran,
+      dhikr,
+      fasting,
+      charity,
+      islamicStudy,
+      skills,
+      fitness,
+      nutrition,
+      sleep,
+      fitrahPractices,
+      tasks,
+      intentions,
+    };
   }
 }

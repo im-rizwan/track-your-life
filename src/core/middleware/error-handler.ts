@@ -69,6 +69,7 @@ export const errorHandler = (
       error: {
         code: err.code || 'OPERATIONAL_ERROR',
         message: err.message,
+        ...(err.details !== undefined && { details: err.details }),
       },
     });
     return;

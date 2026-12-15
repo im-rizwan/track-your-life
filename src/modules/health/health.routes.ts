@@ -29,9 +29,6 @@ const controller = new HealthController();
  *                 uptime:
  *                   type: number
  *                   example: 123.456
- *                 environment:
- *                   type: string
- *                   example: development
  */
 router.get('/', controller.healthCheck);
 

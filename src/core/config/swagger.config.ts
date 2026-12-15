@@ -15,6 +15,8 @@ const swaggerDefinition = {
       '',
       '**Wrong passwords at sign-in:** after 5 wrong passwords on an account within 15 minutes, sign-in is refused with `PASSWORD_RESET_REQUIRED` (even for the correct password) and a reset code is emailed automatically (at most once per 10 minutes). The user verifies the code (`POST /auth/verify-reset-otp`) and sets a new password (`POST /auth/reset-password`), which signs them in and clears the counter. Unknown emails behave identically.',
       '',
+      '**Safe retries:** any signed-in POST can carry an `Idempotency-Key` header (1-255 characters, for example a UUID made when the entry is first saved on the phone). The first response is kept for 24 hours under that key; a retry with the same key and body gets it back with `Idempotent-Replayed: true` and nothing is saved twice. The same key with a different body gets 422 `IDEMPOTENCY_KEY_REUSED`; a retry while the first request is still running gets 409 `IDEMPOTENCY_REQUEST_IN_PROGRESS`. Responses of 500 and above are not kept, so those can be retried with the same key.',
+      '',
       '**Passwords:** 8-72 bytes (non-Latin characters take 2-4 bytes each), with an uppercase letter, a lowercase letter, a digit and a special character. Spaces and Unicode are allowed.',
     ].join('\n'),
     contact: {
@@ -37,6 +39,17 @@ const swaggerDefinition = {
     },
   ],
   components: {
+    parameters: {
+      IdempotencyKey: {
+        in: 'header',
+        name: 'Idempotency-Key',
+        required: false,
+        description:
+          'Makes a retried POST safe: the same key and body within 24 hours returns the first response instead of saving again. See Safe retries above.',
+        schema: { type: 'string', minLength: 1, maxLength: 255 },
+        example: '3f1c9a52-6a8e-4c4e-9a0e-1d2b7f6c8e41',
+      },
+    },
     securitySchemes: {
       BearerAuth: {
         type: 'http',
@@ -63,6 +76,31 @@ const swaggerDefinition = {
               message: {
                 type: 'string',
                 example: 'Validation failed',
+              },
+              details: {
+                type: 'array',
+                description:
+                  'Only on request validation errors (code VALIDATION_ERROR, HTTP 422): one entry per invalid field, so each message can be shown under its field.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    location: {
+                      type: 'string',
+                      enum: ['body', 'query', 'params'],
+                      example: 'body',
+                    },
+                    path: {
+                      type: 'string',
+                      description:
+                        'Dot path of the field inside location; empty for the whole object',
+                      example: 'manualTimes.fajr',
+                    },
+                    message: {
+                      type: 'string',
+                      example: 'Time must be in HH:mm format',
+                    },
+                  },
+                },
               },
             },
           },
@@ -119,7 +157,12 @@ const swaggerDefinition = {
           },
           isActive: { type: 'boolean', example: true },
           lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
-          createdAt: { type: 'string', format: 'date-time' },
+          createdAt: {
+            type: 'string',
+            format: 'date-time',
+            description:
+              'When the account was created. Use it as the account start date, for example to mark days before the person joined.',
+          },
           updatedAt: { type: 'string', format: 'date-time' },
         },
       },
@@ -155,6 +198,11 @@ const swaggerDefinition = {
           isDefault: { type: 'boolean', example: true },
           isActive: { type: 'boolean', example: true },
           userId: { type: 'string', nullable: true },
+          usageCount: {
+            type: 'integer',
+            example: 14,
+            description: 'How many of your logs use this item (list responses only)',
+          },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -255,6 +303,10 @@ const swaggerDefinition = {
     },
     { name: 'Tracking - Tasks', description: 'Log and manage daily task records' },
     { name: 'Tracking - Intentions', description: 'Log and manage intention tracking records' },
+    {
+      name: 'Tracking - Summary',
+      description: 'Everything logged on one day, across all tracking lists',
+    },
   ],
 };
 

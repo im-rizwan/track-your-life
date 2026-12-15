@@ -1,9 +1,10 @@
 import { TrackingRepository } from './tracking.repository';
-import { NotFoundError, BadRequestError } from '../../core/errors/app-error';
+import { NotFoundError, BadRequestError, ConflictError } from '../../core/errors/app-error';
 import { PaginationParams } from './types/tracking.types';
 import { CreateDailyPrayerDto, UpdateDailyPrayerDto } from './dto/daily-prayer.dto';
 import { CreateOtherPrayerDto, UpdateOtherPrayerDto } from './dto/other-prayer.dto';
 import { CreateQuranLogDto, UpdateQuranLogDto } from './dto/quran-log.dto';
+import { findSurah } from '../reference/reference.service';
 import { CreateDhikrLogDto, UpdateDhikrLogDto } from './dto/dhikr-log.dto';
 import { CreateFastingLogDto, UpdateFastingLogDto } from './dto/fasting-log.dto';
 import { CreateCharityLogDto, UpdateCharityLogDto } from './dto/charity-log.dto';
@@ -19,6 +20,13 @@ import {
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 import { CreateIntentionLogDto, UpdateIntentionLogDto } from './dto/intention-log.dto';
 
+function surahNameFor(surahNumber: number): string {
+  const surah = findSurah(surahNumber);
+  if (!surah) throw new BadRequestError('Invalid surah number', 'INVALID_SURAH');
+  return surah.name;
+}
+
+const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 export class TrackingService {
   private repo: TrackingRepository;
 
@@ -45,6 +53,7 @@ export class TrackingService {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
+    await this.assertPrayerNotLogged(userId, data.prayerName, data.date);
     return this.repo.createDailyPrayerLog(userId, data);
   }
 
@@ -59,7 +68,32 @@ export class TrackingService {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
     }
+    if (data.prayerName || data.date) {
+      await this.assertPrayerNotLogged(
+        userId,
+        data.prayerName ?? log.prayerName,
+        data.date ?? log.date.toISOString().split('T')[0],
+        id
+      );
+    }
     return this.repo.updateDailyPrayerLog(id, data);
+  }
+
+  // One log per prayer per day: the app shows one circle per prayer, so a
+  // second log for the same prayer and date is a conflict, not a new entry.
+  private async assertPrayerNotLogged(
+    userId: string,
+    prayerName: string,
+    date: string,
+    excludeId?: string
+  ) {
+    const existing = await this.repo.findDailyPrayerLogForDay(userId, prayerName, date, excludeId);
+    if (existing) {
+      throw new ConflictError(
+        'This prayer is already logged for this date. Update the existing log instead.',
+        'PRAYER_ALREADY_LOGGED'
+      );
+    }
   }
 
   async deleteDailyPrayer(id: string, userId: string) {
@@ -83,17 +117,32 @@ export class TrackingService {
   async createOtherPrayer(userId: string, data: CreateOtherPrayerDto) {
     const type = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
     if (!type) throw new BadRequestError('Invalid other prayer type ID');
+    this.assertRakahsGiven(type, data.rakahs);
     return this.repo.createOtherPrayerLog(userId, data);
   }
 
   async updateOtherPrayer(id: string, userId: string, data: UpdateOtherPrayerDto) {
     const log = await this.repo.findOtherPrayerLogById(id, userId);
     if (!log) throw new NotFoundError('Other prayer log not found');
+    let type = log.otherPrayerType;
     if (data.otherPrayerTypeId) {
-      const type = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
-      if (!type) throw new BadRequestError('Invalid other prayer type ID');
+      const newType = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
+      if (!newType) throw new BadRequestError('Invalid other prayer type ID');
+      type = newType;
     }
+    this.assertRakahsGiven(type, data.rakahs !== undefined ? data.rakahs : log.rakahs);
     return this.repo.updateOtherPrayerLog(id, data);
+  }
+
+  // A prayer type marked requiresRakahCount (Tahajjud, Witr, ...) can't be
+  // logged without a rakah count.
+  private assertRakahsGiven(
+    type: { name: string; requiresRakahCount: boolean },
+    rakahs: number | null | undefined
+  ) {
+    if (type.requiresRakahCount && (rakahs === null || rakahs === undefined)) {
+      throw new BadRequestError(`${type.name} needs a rakah count`, 'RAKAHS_REQUIRED');
+    }
   }
 
   async deleteOtherPrayer(id: string, userId: string) {
@@ -117,7 +166,8 @@ export class TrackingService {
   async createQuranLog(userId: string, data: CreateQuranLogDto) {
     const type = await this.repo.findAccessibleQuranActivityType(data.quranActivityTypeId);
     if (!type) throw new BadRequestError('Invalid Quran activity type ID');
-    return this.repo.createQuranLog(userId, data);
+    // The name always comes from the number, so the two can't disagree.
+    return this.repo.createQuranLog(userId, { ...data, surahName: surahNameFor(data.surahNumber) });
   }
 
   async updateQuranLog(id: string, userId: string, data: UpdateQuranLogDto) {
@@ -127,7 +177,11 @@ export class TrackingService {
       const type = await this.repo.findAccessibleQuranActivityType(data.quranActivityTypeId);
       if (!type) throw new BadRequestError('Invalid Quran activity type ID');
     }
-    return this.repo.updateQuranLog(id, data);
+    const { surahName: _ignored, ...rest } = data;
+    return this.repo.updateQuranLog(id, {
+      ...rest,
+      ...(data.surahNumber !== undefined && { surahName: surahNameFor(data.surahNumber) }),
+    });
   }
 
   async deleteQuranLog(id: string, userId: string) {
@@ -416,6 +470,9 @@ export class TrackingService {
     if (new Date(data.wakeupTime) <= new Date(data.bedtime)) {
       throw new BadRequestError('Wake up time must be after bedtime');
     }
+    if (new Date(data.wakeupTime).getTime() - new Date(data.bedtime).getTime() > MAX_SLEEP_MS) {
+      throw new BadRequestError('A night of sleep can be at most 24 hours');
+    }
     return this.repo.createSleepLog(userId, data);
   }
 
@@ -426,6 +483,9 @@ export class TrackingService {
     const wakeupTime = data.wakeupTime ?? log.wakeupTime.toISOString();
     if (new Date(wakeupTime) <= new Date(bedtime)) {
       throw new BadRequestError('Wake up time must be after bedtime');
+    }
+    if (new Date(wakeupTime).getTime() - new Date(bedtime).getTime() > MAX_SLEEP_MS) {
+      throw new BadRequestError('A night of sleep can be at most 24 hours');
     }
     return this.repo.updateSleepLog(id, data);
   }
@@ -554,8 +614,11 @@ export class TrackingService {
       const intention = await this.repo.findUserIntention(data.intentionId, userId);
       if (!intention) throw new BadRequestError('Intention not found or not owned by user');
     }
-    const startDate = data.startDate ?? log.startDate?.toISOString().split('T')[0];
-    const endDate = data.endDate ?? log.endDate?.toISOString().split('T')[0];
+    // null clears a date, so only fall back to the stored value when the field is absent
+    const startDate =
+      data.startDate !== undefined ? data.startDate : log.startDate?.toISOString().split('T')[0];
+    const endDate =
+      data.endDate !== undefined ? data.endDate : log.endDate?.toISOString().split('T')[0];
     if (startDate && endDate && endDate < startDate) {
       throw new BadRequestError('endDate must be on or after startDate');
     }
@@ -566,5 +629,15 @@ export class TrackingService {
     const log = await this.repo.findIntentionLogById(id, userId);
     if (!log) throw new NotFoundError('Intention log not found');
     await this.repo.deleteIntentionLog(id);
+  }
+
+  // ─── Day summary ─────────────────────────────────────────────────────────────
+
+  getDaySummary(userId: string, date: string) {
+    return this.repo.findDaySummary(userId, date);
+  }
+
+  getDaysSummary(userId: string, startDate: string, endDate: string) {
+    return this.repo.findDaysSummary(userId, startDate, endDate);
   }
 }

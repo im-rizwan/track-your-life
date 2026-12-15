@@ -1,12 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { UnauthorizedError } from '../errors/app-error';
 import { AuthService } from '../../modules/auth/auth.service';
+import { idempotency } from './idempotency';
 
 const authService = new AuthService();
 
 export const authenticate = async (
   req: Request,
-  _res: Response,
+  res: Response,
   next: NextFunction
 ): Promise<void> => {
   try {
@@ -28,7 +29,8 @@ export const authenticate = async (
     req.user = user;
     req.sessionId = sessionId;
 
-    next();
+    // Authenticated POSTs can be retried safely with an Idempotency-Key header.
+    await idempotency(req, res, next);
   } catch (error) {
     next(error);
   }

@@ -31,7 +31,7 @@ export const updateFitrahPracticeLogSchema = z.object({
       .refine(noDuplicatePractices, 'practices must not contain duplicate IDs')
       .optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

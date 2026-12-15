@@ -29,7 +29,21 @@ export interface DailyPrayerTimes {
   asr: string;
   maghrib: string;
   isha: string;
+  /** HH:MM, from the calculation; null in manual mode */
+  sunrise: string | null;
   source: PrayerTimeSource;
+}
+
+// Today's times with what the Today screen needs around them
+export interface TodayPrayerTimes extends DailyPrayerTimes {
+  /** Tomorrow's Fajr (HH:MM) for the next-prayer line after Isha; null if it can't be had */
+  tomorrowFajr: string | null;
+  /** Jumu'ah time on Fridays (the Dhuhr time); null on other days */
+  jumuah: string | null;
+  /** The person's IANA time zone the times are in; null if no location is set */
+  timezone: string | null;
+  /** True when the calculation service was down and these are older cached times for today */
+  stale: boolean;
 }
 
 // Aladhan API response format

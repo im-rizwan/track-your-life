@@ -24,10 +24,10 @@ export const updateIntentionLogSchema = z.object({
   params: z.object({ id: cuidSchema }),
   body: z.object({
     intentionId: cuidSchema.optional(),
-    startDate: optionalDateString,
-    endDate: optionalDateString,
+    startDate: optionalDateString.nullable(),
+    endDate: optionalDateString.nullable(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

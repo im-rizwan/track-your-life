@@ -18,7 +18,7 @@ export const updateFastingLogSchema = z.object({
   body: z.object({
     fastingTypeId: cuidSchema.optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

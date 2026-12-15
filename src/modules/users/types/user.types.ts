@@ -19,9 +19,9 @@ export interface UpdateUserData {
   age?: number;
   city?: string;
   country?: string;
-  latitude?: number;
-  longitude?: number;
-  timezone?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  timezone?: string | null;
   isOnboarded?: boolean;
   isEmailVerified?: boolean;
   // Legacy fields (for backward compatibility)

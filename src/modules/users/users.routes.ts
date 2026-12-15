@@ -70,7 +70,13 @@ router.get('/profile', controller.getProfile);
  *     tags:
  *       - Users
  *     summary: Update user profile
- *     description: Update the authenticated user's profile information
+ *     description: >-
+ *       Update the authenticated user's profile information. Sending new
+ *       latitude and longitude clears today's cached prayer times so they follow
+ *       the new place at once. Changing city or country without coordinates
+ *       clears the stored coordinates and timezone (the app looks up coordinates
+ *       for a typed city and sends them with it); calculated prayer times then
+ *       need coordinates again.
  *     security:
  *       - BearerAuth: []
  *     requestBody:

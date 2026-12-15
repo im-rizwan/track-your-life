@@ -1,3 +1,4 @@
+Not all input has been taken into account at your final specification.
 openapi: 3.0.0
 info:
   title: Muhasabah API
@@ -30,6 +31,16 @@ info:
     and clears the counter. Unknown emails behave identically.
 
 
+    **Safe retries:** any signed-in POST can carry an `Idempotency-Key` header
+    (1-255 characters, for example a UUID made when the entry is first saved on
+    the phone). The first response is kept for 24 hours under that key; a retry
+    with the same key and body gets it back with `Idempotent-Replayed: true` and
+    nothing is saved twice. The same key with a different body gets 422
+    `IDEMPOTENCY_KEY_REUSED`; a retry while the first request is still running
+    gets 409 `IDEMPOTENCY_REQUEST_IN_PROGRESS`. Responses of 500 and above are
+    not kept, so those can be retried with the same key.
+
+
     **Passwords:** 8-72 bytes (non-Latin characters take 2-4 bytes each), with
     an uppercase letter, a lowercase letter, a digit and a special character.
     Spaces and Unicode are allowed.
@@ -43,6 +54,19 @@ servers:
     description: Development server
   - url: https://track-your-life.onrender.com/api
 components:
+  parameters:
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: false
+      description: >-
+        Makes a retried POST safe: the same key and body within 24 hours returns
+        the first response instead of saving again. See Safe retries above.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+      example: 3f1c9a52-6a8e-4c4e-9a0e-1d2b7f6c8e41
   securitySchemes:
     BearerAuth:
       type: http
@@ -65,6 +89,31 @@ components:
             message:
               type: string
               example: Validation failed
+            details:
+              type: array
+              description: >-
+                Only on request validation errors (code VALIDATION_ERROR, HTTP
+                422): one entry per invalid field, so each message can be shown
+                under its field.
+              items:
+                type: object
+                properties:
+                  location:
+                    type: string
+                    enum:
+                      - body
+                      - query
+                      - params
+                    example: body
+                  path:
+                    type: string
+                    description: >-
+                      Dot path of the field inside location; empty for the whole
+                      object
+                    example: manualTimes.fajr
+                  message:
+                    type: string
+                    example: Time must be in HH:mm format
     SuccessResponse:
       type: object
       properties:
@@ -144,6 +193,9 @@ components:
         createdAt:
           type: string
           format: date-time
+          description: >-
+            When the account was created. Use it as the account start date, for
+            example to mark days before the person joined.
         updatedAt:
           type: string
           format: date-time
@@ -181,6 +233,10 @@ components:
         userId:
           type: string
           nullable: true
+        usageCount:
+          type: integer
+          example: 14
+          description: How many of your logs use this item (list responses only)
         createdAt:
           type: string
           format: date-time
@@ -277,6 +333,8 @@ tags:
     description: Log and manage daily task records
   - name: Tracking - Intentions
     description: Log and manage intention tracking records
+  - name: Tracking - Summary
+    description: Everything logged on one day, across all tracking lists
 paths:
   /v1/auth/register:
     post:
@@ -1086,7 +1144,9 @@ paths:
       tags:
         - Customization - Prayer Locations
       summary: List prayer locations
-      description: Returns system defaults (isDefault=true) merged with user's custom items
+      description: >-
+        Returns system defaults (isDefault=true) merged with user's custom
+        items. Each item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1131,6 +1191,10 @@ paths:
           description: Created successfully
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/prayer-locations/{id}:
@@ -1169,6 +1233,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1194,7 +1262,9 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/other-prayer-types:
     get:
       tags:
@@ -1202,7 +1272,8 @@ paths:
       summary: List other prayer types
       description: >-
         Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's
-        custom types
+        custom types. Each item has usageCount, the number of your logs that use
+        it.
       security:
         - BearerAuth: []
       responses:
@@ -1263,6 +1334,10 @@ paths:
           description: Created successfully
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/other-prayer-types/{id}:
@@ -1300,6 +1375,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1322,20 +1401,10 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/dhikr-types:
-    get:
-      tags:
-        - Customization - Dhikr Types
-      summary: List dhikr types
-      description: Returns system defaults merged with user's custom dhikr types
-      security:
-        - BearerAuth: []
-      responses:
-        '200':
-          description: Dhikr types retrieved
-        '401':
-          description: Unauthorized
     post:
       tags:
         - Customization - Dhikr Types
@@ -1361,6 +1430,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/dhikr-types/{id}:
@@ -1398,6 +1471,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1420,13 +1497,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/fasting-types:
     get:
       tags:
         - Customization - Fasting Types
       summary: List fasting types
-      description: Returns system defaults merged with user's custom fasting types
+      description: >-
+        Returns system defaults merged with user's custom fasting types. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1459,6 +1540,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/fasting-types/{id}:
@@ -1496,6 +1581,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1518,13 +1607,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/charity-types:
     get:
       tags:
         - Customization - Charity Types
       summary: List charity types
-      description: Returns system defaults merged with user's custom charity types
+      description: >-
+        Returns system defaults merged with user's custom charity types. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1557,6 +1650,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/charity-types/{id}:
@@ -1594,6 +1691,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1616,13 +1717,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/islamic-study-subjects:
     get:
       tags:
         - Customization - Islamic Study Subjects
       summary: List Islamic study subjects
-      description: Returns system defaults merged with user's custom subjects
+      description: >-
+        Returns system defaults merged with user's custom subjects. Each item
+        has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1655,6 +1760,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/islamic-study-subjects/{id}:
@@ -1692,6 +1801,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1714,13 +1827,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/study-modes:
     get:
       tags:
         - Customization - Study Modes
       summary: List study modes
-      description: Returns system defaults merged with user's custom study modes
+      description: >-
+        Returns system defaults merged with user's custom study modes. Each item
+        has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1753,6 +1870,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/study-modes/{id}:
@@ -1790,6 +1911,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1812,13 +1937,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/fitness-activities:
     get:
       tags:
         - Customization - Fitness Activities
       summary: List fitness activities
-      description: Returns system defaults merged with user's custom fitness activities
+      description: >-
+        Returns system defaults merged with user's custom fitness activities.
+        Each item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1851,6 +1980,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/fitness-activities/{id}:
@@ -1888,6 +2021,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -1910,13 +2047,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/nutrition-foods:
     get:
       tags:
         - Customization - Nutrition Foods
       summary: List nutrition foods
-      description: Returns system defaults merged with user's custom nutrition foods
+      description: >-
+        Returns system defaults merged with user's custom nutrition foods. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -1949,6 +2090,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/nutrition-foods/{id}:
@@ -1986,6 +2131,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -2008,13 +2157,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/fitrah-practices:
     get:
       tags:
         - Customization - Fitrah Practices
       summary: List fitrah practices
-      description: Returns system defaults merged with user's custom fitrah practices
+      description: >-
+        Returns system defaults merged with user's custom fitrah practices. Each
+        item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2047,6 +2200,10 @@ paths:
           description: Created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
   /v1/customization/fitrah-practices/{id}:
@@ -2084,6 +2241,10 @@ paths:
           description: Cannot modify system defaults
         '404':
           description: Not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by one of your items or a built-in item: null
         '422':
           description: Validation error
     delete:
@@ -2106,13 +2267,17 @@ paths:
         '403':
           description: Cannot delete system defaults
         '409':
-          description: Item referenced in tracking logs
+          description: >-
+            Item is used in your logs: code ITEM_IN_USE, details.usageCount says
+            how many
   /v1/customization/skills:
     get:
       tags:
         - Customization - Skills
       summary: List user's skills
-      description: Returns all user-owned skills (no system defaults)
+      description: >-
+        Returns all user-owned skills (no system defaults). Each item has
+        usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2145,6 +2310,10 @@ paths:
           description: Skill created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
   /v1/customization/skills/{id}:
@@ -2180,6 +2349,10 @@ paths:
           description: Unauthorized
         '404':
           description: Skill not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
     delete:
@@ -2203,12 +2376,15 @@ paths:
         '404':
           description: Skill not found
         '409':
-          description: Skill referenced in tracking logs
+          description: >-
+            Skill is used in your logs: code ITEM_IN_USE, details.usageCount
+            says how many
   /v1/customization/skills/{skillId}/topics:
     get:
       tags:
         - Customization - Skills
       summary: List topics for a skill
+      description: Each item has usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       parameters:
@@ -2279,6 +2455,10 @@ paths:
           description: Unauthorized
         '404':
           description: Skill not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another topic in this skill: null
         '422':
           description: Validation error
   /v1/customization/skills/{skillId}/topics/{topicId}:
@@ -2319,6 +2499,10 @@ paths:
           description: Unauthorized
         '404':
           description: Topic not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another topic in this skill: null
     delete:
       tags:
         - Customization - Skills
@@ -2345,13 +2529,17 @@ paths:
         '404':
           description: Topic not found
         '409':
-          description: Topic referenced in tracking logs
+          description: >-
+            Topic is used in your logs: code ITEM_IN_USE, details.usageCount
+            says how many
   /v1/customization/intentions:
     get:
       tags:
         - Customization - Intentions
       summary: List user's intentions
-      description: Returns all user-owned intentions (no system defaults)
+      description: >-
+        Returns all user-owned intentions (no system defaults). Each item has
+        usageCount, the number of your logs that use it.
       security:
         - BearerAuth: []
       responses:
@@ -2384,6 +2572,10 @@ paths:
           description: Intention created
         '401':
           description: Unauthorized
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
   /v1/customization/intentions/{id}:
@@ -2419,6 +2611,10 @@ paths:
           description: Unauthorized
         '404':
           description: Intention not found
+        '409':
+          description: The name is already used
+          ignoring case: null
+          by another of your items: null
         '422':
           description: Validation error
     delete:
@@ -2442,7 +2638,9 @@ paths:
         '404':
           description: Intention not found
         '409':
-          description: Intention referenced in tracking logs
+          description: >-
+            Intention is used in your logs: code ITEM_IN_USE, details.usageCount
+            says how many
   /v1/health:
     get:
       tags:
@@ -2466,9 +2664,6 @@ paths:
                   uptime:
                     type: number
                     example: 123.456
-                  environment:
-                    type: string
-                    example: development
   /v1/health/db:
     get:
       tags:
@@ -2716,6 +2911,8 @@ paths:
       description: >-
         Retrieve today's prayer times based on user's configuration. Returns
         cached times if available and fresh (<24h), otherwise fetches from API.
+        If the API is down and older times for today are cached, returns those
+        with stale true instead of 503.
       security:
         - BearerAuth: []
       responses:
@@ -2751,6 +2948,42 @@ paths:
                       isha:
                         type: string
                         example: '19:55'
+                      sunrise:
+                        type: string
+                        nullable: true
+                        description: >-
+                          Not a prayer. Null in manual mode and on times cached
+                          before it was stored.
+                        example: '06:58'
+                      tomorrowFajr:
+                        type: string
+                        nullable: true
+                        description: >-
+                          Tomorrow's Fajr, for the next-prayer line after Isha.
+                          In manual mode it is the manual Fajr. Null if it
+                          couldn't be fetched.
+                        example: '05:33'
+                      jumuah:
+                        type: string
+                        nullable: true
+                        description: >-
+                          On Fridays, the Jumu'ah time, which is the Dhuhr time.
+                          Null on other days.
+                        example: null
+                      timezone:
+                        type: string
+                        nullable: true
+                        description: >-
+                          IANA time zone the times are in. Null when no location
+                          is set.
+                        example: Asia/Kolkata
+                      stale:
+                        type: boolean
+                        description: >-
+                          True when the calculation service was down and these
+                          are today's older cached times. Always false from
+                          refresh.
+                        example: false
                       source:
                         type: string
                         enum:
@@ -2764,7 +2997,9 @@ paths:
         '404':
           description: Prayer times not configured
         '503':
-          description: External prayer time service unavailable
+          description: >-
+            External prayer time service unavailable and no times for today
+            cached
   /v1/prayer-times/refresh:
     post:
       tags:
@@ -2808,6 +3043,42 @@ paths:
                       isha:
                         type: string
                         example: '19:55'
+                      sunrise:
+                        type: string
+                        nullable: true
+                        description: >-
+                          Not a prayer. Null in manual mode and on times cached
+                          before it was stored.
+                        example: '06:58'
+                      tomorrowFajr:
+                        type: string
+                        nullable: true
+                        description: >-
+                          Tomorrow's Fajr, for the next-prayer line after Isha.
+                          In manual mode it is the manual Fajr. Null if it
+                          couldn't be fetched.
+                        example: '05:33'
+                      jumuah:
+                        type: string
+                        nullable: true
+                        description: >-
+                          On Fridays, the Jumu'ah time, which is the Dhuhr time.
+                          Null on other days.
+                        example: null
+                      timezone:
+                        type: string
+                        nullable: true
+                        description: >-
+                          IANA time zone the times are in. Null when no location
+                          is set.
+                        example: Asia/Kolkata
+                      stale:
+                        type: boolean
+                        description: >-
+                          True when the calculation service was down and these
+                          are today's older cached times. Always false from
+                          refresh.
+                        example: false
                       source:
                         type: string
                         example: API
@@ -2884,11 +3155,48 @@ paths:
       tags:
         - Reference
       summary: Get all 114 Quran surahs
+      description: >-
+        Each surah comes with its English meaning, its verse count (Hafs count,
+        6236 in all) and the juz where it starts and ends.
       security:
         - BearerAuth: []
       responses:
         '200':
           description: Surahs retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        number:
+                          type: integer
+                          example: 67
+                        name:
+                          type: string
+                          example: Al-Mulk
+                        arabicName:
+                          type: string
+                          example: الملك
+                        meaning:
+                          type: string
+                          example: The Sovereignty
+                        verseCount:
+                          type: integer
+                          example: 30
+                        juzStart:
+                          type: integer
+                          example: 29
+                        juzEnd:
+                          type: integer
+                          example: 29
         '401':
           description: Unauthorized
   /v1/reference/juzz:
@@ -2915,6 +3223,176 @@ paths:
           description: Countries retrieved
         '401':
           description: Unauthorized
+  /v1/tracking/summary:
+    get:
+      tags:
+        - Tracking - Summary
+      summary: Everything logged on one day
+      description: >-
+        Returns every log for the given day from all 14 tracking lists in one
+        call, each list in the same shape as its own GET item, oldest first.
+        intentions holds every intention hold whose range covers the day, as the
+        intentions list filter does. Lists are not paginated.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: date
+          required: true
+          schema:
+            type: string
+            format: date
+            example: '2026-12-15'
+      responses:
+        '200':
+          description: Day summary retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      date:
+                        type: string
+                        format: date
+                      dailyPrayers:
+                        type: array
+                        items:
+                          type: object
+                      otherPrayers:
+                        type: array
+                        items:
+                          type: object
+                      quran:
+                        type: array
+                        items:
+                          type: object
+                      dhikr:
+                        type: array
+                        items:
+                          type: object
+                      fasting:
+                        type: array
+                        items:
+                          type: object
+                      charity:
+                        type: array
+                        items:
+                          type: object
+                      islamicStudy:
+                        type: array
+                        items:
+                          type: object
+                      skills:
+                        type: array
+                        items:
+                          type: object
+                      fitness:
+                        type: array
+                        items:
+                          type: object
+                      nutrition:
+                        type: array
+                        items:
+                          type: object
+                      sleep:
+                        type: array
+                        items:
+                          type: object
+                      fitrahPractices:
+                        type: array
+                        items:
+                          type: object
+                      tasks:
+                        type: array
+                        items:
+                          type: object
+                      intentions:
+                        type: array
+                        items:
+                          type: object
+        '401':
+          description: Unauthorized
+        '422':
+          description: Missing or invalid date
+  /v1/tracking/summary/days:
+    get:
+      tags:
+        - Tracking - Summary
+      summary: Entry counts per day over a range
+      description: >-
+        For the Rhythm week, month and year views. Returns, for each day in the
+        range that has at least one entry, how many entries each area has. Days
+        with no entries are left out. The range can be at most 366 days.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: startDate
+          required: true
+          schema:
+            type: string
+            format: date
+            example: '2026-12-01'
+        - in: query
+          name: endDate
+          required: true
+          schema:
+            type: string
+            format: date
+            example: '2026-12-31'
+      responses:
+        '200':
+          description: Days summary retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      startDate:
+                        type: string
+                        format: date
+                      endDate:
+                        type: string
+                        format: date
+                      days:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            date:
+                              type: string
+                              format: date
+                            total:
+                              type: integer
+                              example: 7
+                            counts:
+                              type: object
+                              description: >-
+                                Entries per area that day. Keys are
+                                dailyPrayers, otherPrayers, quran, dhikr,
+                                fasting, charity, islamicStudy, skills, fitness,
+                                nutrition, sleep, fitrahPractices and tasks;
+                                areas with none are left out.
+                              additionalProperties:
+                                type: integer
+        '401':
+          description: Unauthorized
+        '422':
+          description: Missing or invalid dates
+          endDate before startDate: null
+          or more than 366 days: null
   /v1/tracking/prayers/daily:
     get:
       tags:
@@ -2955,6 +3433,8 @@ paths:
       summary: Log a daily prayer
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -2996,6 +3476,10 @@ paths:
           description: Invalid FK IDs
         '401':
           description: Unauthorized
+        '409':
+          description: >-
+            This prayer is already logged for this date (code
+            PRAYER_ALREADY_LOGGED); update the existing log instead
         '422':
           description: Validation error
   /v1/tracking/prayers/daily/{id}:
@@ -3038,7 +3522,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 prayerName:
                   type: string
@@ -3053,16 +3537,19 @@ paths:
                   type: string
                 prayerLocationId:
                   type: string
+                  nullable: true
                 khushuRating:
                   type: integer
                   minimum: 1
                   maximum: 5
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -3072,6 +3559,10 @@ paths:
           description: Unauthorized
         '404':
           description: Not found
+        '409':
+          description: >-
+            Another log already has this prayer on this date (code
+            PRAYER_ALREADY_LOGGED)
         '422':
           description: Validation error
     delete:
@@ -3134,6 +3625,8 @@ paths:
       summary: Log an other prayer
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3148,8 +3641,9 @@ paths:
                   type: string
                 rakahs:
                   type: integer
-                  minimum: 2
+                  minimum: 1
                   maximum: 12
+                  description: Required when the prayer type has requiresRakahCount
                 date:
                   type: string
                   format: date
@@ -3160,7 +3654,9 @@ paths:
         '201':
           description: Created
         '400':
-          description: Invalid FK IDs
+          description: >-
+            Invalid FK IDs, or the prayer type requires a rakah count and none
+            was sent (code RAKAHS_REQUIRED)
         '401':
           description: Unauthorized
         '422':
@@ -3205,25 +3701,30 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 otherPrayerTypeId:
                   type: string
                 rakahs:
                   type: integer
-                  minimum: 2
+                  minimum: 1
                   maximum: 12
+                  description: Required when the prayer type has requiresRakahCount
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
         '400':
-          description: Invalid FK IDs
+          description: >-
+            Invalid FK IDs, or the result would have no rakah count for a type
+            that requires one (code RAKAHS_REQUIRED)
         '401':
           description: Unauthorized
         '404':
@@ -3290,6 +3791,8 @@ paths:
       summary: Log a Quran activity
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3297,7 +3800,6 @@ paths:
             schema:
               type: object
               required:
-                - surahName
                 - surahNumber
                 - quranActivityTypeId
                 - versesCount
@@ -3305,6 +3807,8 @@ paths:
               properties:
                 surahName:
                   type: string
+                  deprecated: true
+                  description: Ignored. The server sets the name from surahNumber.
                 surahNumber:
                   type: integer
                   minimum: 1
@@ -3373,10 +3877,12 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 surahName:
                   type: string
+                  deprecated: true
+                  description: Ignored. The name follows surahNumber.
                 surahNumber:
                   type: integer
                   minimum: 1
@@ -3390,12 +3896,14 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 30
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -3467,6 +3975,8 @@ paths:
       summary: Log a dhikr entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3483,6 +3993,7 @@ paths:
                 count:
                   type: integer
                   minimum: 1
+                  maximum: 100000
                 date:
                   type: string
                   format: date
@@ -3538,19 +4049,21 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 dhikrTypeId:
                   type: string
                 count:
                   type: integer
                   minimum: 1
+                  maximum: 100000
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -3622,6 +4135,8 @@ paths:
       summary: Log a fasting entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3689,7 +4204,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 fastingTypeId:
                   type: string
@@ -3699,6 +4214,7 @@ paths:
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -3770,6 +4286,8 @@ paths:
       summary: Log a charity entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3837,7 +4355,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 charityTypeId:
                   type: string
@@ -3847,6 +4365,7 @@ paths:
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -3918,6 +4437,8 @@ paths:
       summary: Log an Islamic study session
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3937,6 +4458,7 @@ paths:
                 durationMins:
                   type: integer
                   minimum: 1
+                  maximum: 1440
                 date:
                   type: string
                   format: date
@@ -3992,7 +4514,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 subjectId:
                   type: string
@@ -4001,12 +4523,14 @@ paths:
                 durationMins:
                   type: integer
                   minimum: 1
+                  maximum: 1440
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -4078,6 +4602,8 @@ paths:
       summary: Log a skill progress entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4152,12 +4678,13 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 skillId:
                   type: string
                 skillTopicId:
                   type: string
+                  nullable: true
                 progress:
                   type: integer
                   minimum: 0
@@ -4168,6 +4695,7 @@ paths:
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -4239,6 +4767,8 @@ paths:
       summary: Log a fitness activity
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4259,7 +4789,12 @@ paths:
                   minimum: 1
                 quantityUnit:
                   type: string
-                  maxLength: 20
+                  enum:
+                    - minutes
+                    - km
+                    - laps
+                    - steps
+                    - reps
                 date:
                   type: string
                   format: date
@@ -4315,24 +4850,32 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 fitnessActivityId:
                   type: string
                 fitnessIntensityId:
                   type: string
+                  nullable: true
                 quantity:
                   type: integer
                   minimum: 1
                 quantityUnit:
                   type: string
-                  maxLength: 20
+                  enum:
+                    - minutes
+                    - km
+                    - laps
+                    - steps
+                    - reps
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -4404,6 +4947,8 @@ paths:
       summary: Log a nutrition entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4474,19 +5019,21 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 nutritionFoodId:
                   type: string
                 quantity:
                   type: string
                   maxLength: 50
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -4558,6 +5105,8 @@ paths:
       summary: Log a sleep entry
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4575,6 +5124,7 @@ paths:
                 wakeupTime:
                   type: string
                   format: date-time
+                  description: After bedtime, and at most 24 hours later (400)
                 sleepQuality:
                   type: integer
                   minimum: 1
@@ -4634,7 +5184,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 bedtime:
                   type: string
@@ -4642,16 +5192,19 @@ paths:
                 wakeupTime:
                   type: string
                   format: date-time
+                  description: After bedtime, and at most 24 hours later (400)
                 sleepQuality:
                   type: integer
                   minimum: 1
                   maximum: 5
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -4723,6 +5276,8 @@ paths:
       summary: Log fitrah practices
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4793,7 +5348,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 practices:
                   type: array
@@ -4806,6 +5361,7 @@ paths:
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -4877,6 +5433,8 @@ paths:
       summary: Create a task
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4952,7 +5510,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 title:
                   type: string
@@ -4960,16 +5518,20 @@ paths:
                   maxLength: 200
                 intentionId:
                   type: string
+                  nullable: true
                 taskPriorityId:
                   type: string
+                  nullable: true
                 taskStatusId:
                   type: string
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -5006,6 +5568,11 @@ paths:
       tags:
         - Tracking - Intentions
       summary: List intention logs
+      description: >-
+        startDate and endDate keep every hold whose range overlaps them, so
+        startDate=endDate=today lists what is held now. A hold runs from its
+        startDate (or its log date) to its endDate; with a startDate and no
+        endDate it is still going, and with neither it covers its log date.
       security:
         - BearerAuth: []
       parameters:
@@ -5041,6 +5608,8 @@ paths:
       summary: Log an intention
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -5114,22 +5683,26 @@ paths:
           application/json:
             schema:
               type: object
-              description: All fields optional
+              description: All fields optional. Send null to clear an optional field.
               properties:
                 intentionId:
                   type: string
+                  nullable: true
                 startDate:
                   type: string
                   format: date
+                  nullable: true
                 endDate:
                   type: string
                   format: date
+                  nullable: true
                 date:
                   type: string
                   format: date
                 notes:
                   type: string
                   maxLength: 500
+                  nullable: true
       responses:
         '200':
           description: Updated
@@ -5192,7 +5765,13 @@ paths:
       tags:
         - Users
       summary: Update user profile
-      description: Update the authenticated user's profile information
+      description: >-
+        Update the authenticated user's profile information. Sending new
+        latitude and longitude clears today's cached prayer times so they follow
+        the new place at once. Changing city or country without coordinates
+        clears the stored coordinates and timezone (the app looks up coordinates
+        for a typed city and sends them with it); calculated prayer times then
+        need coordinates again.
       security:
         - BearerAuth: []
       requestBody:

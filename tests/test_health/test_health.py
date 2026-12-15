@@ -40,7 +40,7 @@ class TestApiHealth:
         assert resp.status_code == 200
 
     def test_api_health_response_has_correct_structure(self, api_client):
-        """API health response contains status, timestamp, uptime, and environment."""
+        """API health response contains status, timestamp and uptime, and no environment."""
         resp = api_client.get("/api/v1/health")
 
         assert resp.status_code == 200
@@ -53,8 +53,8 @@ class TestApiHealth:
         assert "uptime" in body
         assert isinstance(body["uptime"], (int, float))
         assert body["uptime"] > 0
-        assert "environment" in body
-        assert body["environment"] == "test"
+        # The deployment environment is not exposed to clients
+        assert "environment" not in body
 
 
 class TestDatabaseHealth:

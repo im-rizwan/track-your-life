@@ -226,7 +226,11 @@ router.patch(
  *     tags:
  *       - Prayer Times
  *     summary: Get today's prayer times
- *     description: Retrieve today's prayer times based on user's configuration. Returns cached times if available and fresh (<24h), otherwise fetches from API.
+ *     description: >-
+ *       Retrieve today's prayer times based on user's configuration. Returns
+ *       cached times if available and fresh (<24h), otherwise fetches from API.
+ *       If the API is down and older times for today are cached, returns those
+ *       with stale true instead of 503.
  *     security:
  *       - BearerAuth: []
  *     responses:
@@ -262,6 +266,30 @@ router.patch(
  *                     isha:
  *                       type: string
  *                       example: "19:55"
+ *                     sunrise:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Not a prayer. Null in manual mode and on times cached before it was stored.
+ *                       example: "06:58"
+ *                     tomorrowFajr:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Tomorrow's Fajr, for the next-prayer line after Isha. In manual mode it is the manual Fajr. Null if it couldn't be fetched.
+ *                       example: "05:33"
+ *                     jumuah:
+ *                       type: string
+ *                       nullable: true
+ *                       description: On Fridays, the Jumu'ah time, which is the Dhuhr time. Null on other days.
+ *                       example: null
+ *                     timezone:
+ *                       type: string
+ *                       nullable: true
+ *                       description: IANA time zone the times are in. Null when no location is set.
+ *                       example: "Asia/Kolkata"
+ *                     stale:
+ *                       type: boolean
+ *                       description: True when the calculation service was down and these are today's older cached times. Always false from refresh.
+ *                       example: false
  *                     source:
  *                       type: string
  *                       enum: [API, MANUAL]
@@ -273,7 +301,7 @@ router.patch(
  *       401:
  *         description: Unauthorized
  *       503:
- *         description: External prayer time service unavailable
+ *         description: External prayer time service unavailable and no times for today cached
  */
 router.get('/today', authenticate, controller.getTodaysPrayerTimes);
 
@@ -320,6 +348,30 @@ router.get('/today', authenticate, controller.getTodaysPrayerTimes);
  *                     isha:
  *                       type: string
  *                       example: "19:55"
+ *                     sunrise:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Not a prayer. Null in manual mode and on times cached before it was stored.
+ *                       example: "06:58"
+ *                     tomorrowFajr:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Tomorrow's Fajr, for the next-prayer line after Isha. In manual mode it is the manual Fajr. Null if it couldn't be fetched.
+ *                       example: "05:33"
+ *                     jumuah:
+ *                       type: string
+ *                       nullable: true
+ *                       description: On Fridays, the Jumu'ah time, which is the Dhuhr time. Null on other days.
+ *                       example: null
+ *                     timezone:
+ *                       type: string
+ *                       nullable: true
+ *                       description: IANA time zone the times are in. Null when no location is set.
+ *                       example: "Asia/Kolkata"
+ *                     stale:
+ *                       type: boolean
+ *                       description: True when the calculation service was down and these are today's older cached times. Always false from refresh.
+ *                       example: false
  *                     source:
  *                       type: string
  *                       example: "API"

@@ -9,7 +9,7 @@ export const createIslamicStudyLogSchema = z.object({
   body: z.object({
     subjectId: cuidSchema,
     studyModeId: cuidSchema,
-    durationMins: z.number().int().min(1),
+    durationMins: z.number().int().min(1).max(1440),
     date: trackingDateSchema,
     notes: z.string().max(500).optional(),
   }),
@@ -20,9 +20,9 @@ export const updateIslamicStudyLogSchema = z.object({
   body: z.object({
     subjectId: cuidSchema.optional(),
     studyModeId: cuidSchema.optional(),
-    durationMins: z.number().int().min(1).optional(),
+    durationMins: z.number().int().min(1).max(1440).optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

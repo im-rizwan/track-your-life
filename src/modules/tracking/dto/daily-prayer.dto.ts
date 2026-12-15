@@ -21,10 +21,10 @@ export const updateDailyPrayerSchema = z.object({
   body: z.object({
     prayerName: z.enum(['FAJR', 'ZUHR', 'ASR', 'MAGHRIB', 'ISHA', 'JUMMAH']).optional(),
     prayerStatusId: cuidSchema.optional(),
-    prayerLocationId: cuidSchema.optional(),
-    khushuRating: z.number().int().min(1).max(5).optional(),
+    prayerLocationId: cuidSchema.nullable().optional(),
+    khushuRating: z.number().int().min(1).max(5).nullable().optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

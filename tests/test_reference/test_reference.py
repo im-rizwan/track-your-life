@@ -371,6 +371,30 @@ class TestSurahs:
         numbers = [item["number"] for item in body["data"]]
         assert numbers == list(range(1, 115))
 
+    def test_surahs_have_meaning_verse_count_and_juz_range(self, api_client, auth_headers):
+        """Each surah has a meaning, a verse count and the juz it starts and ends in (row 27)."""
+        body = assert_success(api_client.get(self.ENDPOINT, headers=auth_headers))
+        for item in body["data"]:
+            assert isinstance(item["meaning"], str) and item["meaning"]
+            assert item["verseCount"] >= 3
+            assert 1 <= item["juzStart"] <= item["juzEnd"] <= 30
+
+    def test_verse_counts_total_6236(self, api_client, auth_headers):
+        """The verse counts add up to the 6236 verses of the Hafs count."""
+        body = assert_success(api_client.get(self.ENDPOINT, headers=auth_headers))
+        assert sum(item["verseCount"] for item in body["data"]) == 6236
+
+    def test_known_surah_details(self, api_client, auth_headers):
+        """Spot-check a few surahs against the mushaf."""
+        body = assert_success(api_client.get(self.ENDPOINT, headers=auth_headers))
+        by_number = {item["number"]: item for item in body["data"]}
+        assert by_number[67]["verseCount"] == 30
+        assert by_number[67]["meaning"] == "The Sovereignty"
+        assert (by_number[2]["juzStart"], by_number[2]["juzEnd"]) == (1, 3)
+        assert (by_number[18]["juzStart"], by_number[18]["juzEnd"]) == (15, 16)
+        assert by_number[1]["verseCount"] == 7
+        assert by_number[114]["juzEnd"] == 30
+
     def test_requires_auth(self, api_client):
         """Returns 401 without an auth token."""
         resp = api_client.get(self.ENDPOINT)

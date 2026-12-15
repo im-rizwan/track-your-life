@@ -18,9 +18,9 @@ export const updateNutritionLogSchema = z.object({
   params: z.object({ id: cuidSchema }),
   body: z.object({
     nutritionFoodId: cuidSchema.optional(),
-    quantity: z.string().max(50).optional(),
+    quantity: z.string().max(50).nullable().optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

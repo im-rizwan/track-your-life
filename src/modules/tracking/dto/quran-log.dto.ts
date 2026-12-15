@@ -7,7 +7,8 @@ import {
 
 export const createQuranLogSchema = z.object({
   body: z.object({
-    surahName: z.string().min(1).max(100),
+    // Optional and ignored: the server sets the name from surahNumber.
+    surahName: z.string().min(1).max(100).optional(),
     surahNumber: z.number().int().min(1).max(114),
     quranActivityTypeId: cuidSchema,
     versesCount: z.number().int().min(1),
@@ -20,13 +21,14 @@ export const createQuranLogSchema = z.object({
 export const updateQuranLogSchema = z.object({
   params: z.object({ id: cuidSchema }),
   body: z.object({
+    // Optional and ignored: the name follows surahNumber.
     surahName: z.string().min(1).max(100).optional(),
     surahNumber: z.number().int().min(1).max(114).optional(),
     quranActivityTypeId: cuidSchema.optional(),
     versesCount: z.number().int().min(1).optional(),
-    juzzNumber: z.number().int().min(1).max(30).optional(),
+    juzzNumber: z.number().int().min(1).max(30).nullable().optional(),
     date: trackingDateSchema.optional(),
-    notes: z.string().max(500).optional(),
+    notes: z.string().max(500).nullable().optional(),
   }),
 });
 

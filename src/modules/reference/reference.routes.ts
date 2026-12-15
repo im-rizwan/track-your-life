@@ -86,10 +86,31 @@ router.get('/fitness-intensities', authenticate, controller.getFitnessIntensitie
  *   get:
  *     tags: [Reference]
  *     summary: Get all 114 Quran surahs
+ *     description: >-
+ *       Each surah comes with its English meaning, its verse count (Hafs count,
+ *       6236 in all) and the juz where it starts and ends.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200:
  *         description: Surahs retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       number: { type: integer, example: 67 }
+ *                       name: { type: string, example: Al-Mulk }
+ *                       arabicName: { type: string, example: الملك }
+ *                       meaning: { type: string, example: The Sovereignty }
+ *                       verseCount: { type: integer, example: 30 }
+ *                       juzStart: { type: integer, example: 29 }
+ *                       juzEnd: { type: integer, example: 29 }
  *       401:
  *         description: Unauthorized
  */
