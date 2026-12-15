@@ -109,17 +109,32 @@ export class TrackingService {
   async createOtherPrayer(userId: string, data: CreateOtherPrayerDto) {
     const type = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
     if (!type) throw new BadRequestError('Invalid other prayer type ID');
+    this.assertRakahsGiven(type, data.rakahs);
     return this.repo.createOtherPrayerLog(userId, data);
   }
 
   async updateOtherPrayer(id: string, userId: string, data: UpdateOtherPrayerDto) {
     const log = await this.repo.findOtherPrayerLogById(id, userId);
     if (!log) throw new NotFoundError('Other prayer log not found');
+    let type = log.otherPrayerType;
     if (data.otherPrayerTypeId) {
-      const type = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
-      if (!type) throw new BadRequestError('Invalid other prayer type ID');
+      const newType = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
+      if (!newType) throw new BadRequestError('Invalid other prayer type ID');
+      type = newType;
     }
+    this.assertRakahsGiven(type, data.rakahs !== undefined ? data.rakahs : log.rakahs);
     return this.repo.updateOtherPrayerLog(id, data);
+  }
+
+  // A prayer type marked requiresRakahCount (Tahajjud, Witr, ...) can't be
+  // logged without a rakah count.
+  private assertRakahsGiven(
+    type: { name: string; requiresRakahCount: boolean },
+    rakahs: number | null | undefined
+  ) {
+    if (type.requiresRakahCount && (rakahs === null || rakahs === undefined)) {
+      throw new BadRequestError(`${type.name} needs a rakah count`, 'RAKAHS_REQUIRED');
+    }
   }
 
   async deleteOtherPrayer(id: string, userId: string) {

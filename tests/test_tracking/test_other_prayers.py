@@ -144,11 +144,11 @@ class TestCreateOtherPrayer:
 
         assert_error(resp, 400)
 
-    def test_create_rakahs_below_2_returns_422(
+    def test_create_rakahs_below_1_returns_422(
         self, api_client, auth_headers, other_prayer_type_id
     ):
-        """rakahs below 2 returns 422."""
-        payload = other_prayer_payload(other_prayer_type_id, rakahs=1)
+        """rakahs below 1 returns 422 (one rakah is allowed, for Witr)."""
+        payload = other_prayer_payload(other_prayer_type_id, rakahs=0)
 
         resp = api_client.post(BASE_URL, json=payload, headers=auth_headers)
 

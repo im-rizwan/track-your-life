@@ -3184,8 +3184,9 @@ paths:
                   type: string
                 rakahs:
                   type: integer
-                  minimum: 2
+                  minimum: 1
                   maximum: 12
+                  description: Required when the prayer type has requiresRakahCount
                 date:
                   type: string
                   format: date
@@ -3196,7 +3197,9 @@ paths:
         '201':
           description: Created
         '400':
-          description: Invalid FK IDs
+          description: >-
+            Invalid FK IDs, or the prayer type requires a rakah count and none
+            was sent (code RAKAHS_REQUIRED)
         '401':
           description: Unauthorized
         '422':
@@ -3247,8 +3250,9 @@ paths:
                   type: string
                 rakahs:
                   type: integer
-                  minimum: 2
+                  minimum: 1
                   maximum: 12
+                  description: Required when the prayer type has requiresRakahCount
                   nullable: true
                 date:
                   type: string
@@ -3261,7 +3265,9 @@ paths:
         '200':
           description: Updated
         '400':
-          description: Invalid FK IDs
+          description: >-
+            Invalid FK IDs, or the result would have no rakah count for a type
+            that requires one (code RAKAHS_REQUIRED)
         '401':
           description: Unauthorized
         '404':

@@ -26,8 +26,10 @@ def daily_prayer_payload(prayer_status_id, prayer_name="FAJR", **overrides):
 
 
 def other_prayer_payload(other_prayer_type_id, **overrides):
+    # Most built-in types require a rakah count, so send one by default
     payload = {
         "otherPrayerTypeId": other_prayer_type_id,
+        "rakahs": 2,
         "date": today_str(),
     }
     payload.update(overrides)

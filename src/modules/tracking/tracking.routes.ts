@@ -284,12 +284,12 @@ router.get(
  *             required: [otherPrayerTypeId, date]
  *             properties:
  *               otherPrayerTypeId: { type: string }
- *               rakahs: { type: integer, minimum: 2, maximum: 12 }
+ *               rakahs: { type: integer, minimum: 1, maximum: 12, description: Required when the prayer type has requiresRakahCount }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
  *       201: { description: Created }
- *       400: { description: Invalid FK IDs }
+ *       400: { description: "Invalid FK IDs, or the prayer type requires a rakah count and none was sent (code RAKAHS_REQUIRED)" }
  *       401: { description: Unauthorized }
  *       422: { description: Validation error }
  */
@@ -342,12 +342,12 @@ router.get('/prayers/other/:id', authenticate, validate(idParamSchema), controll
  *             description: All fields optional. Send null to clear an optional field.
  *             properties:
  *               otherPrayerTypeId: { type: string }
- *               rakahs: { type: integer, minimum: 2, maximum: 12, nullable: true }
+ *               rakahs: { type: integer, minimum: 1, maximum: 12, description: Required when the prayer type has requiresRakahCount, nullable: true }
  *               date: { type: string, format: date }
  *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
- *       400: { description: Invalid FK IDs }
+ *       400: { description: "Invalid FK IDs, or the result would have no rakah count for a type that requires one (code RAKAHS_REQUIRED)" }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
  *       422: { description: Validation error }
