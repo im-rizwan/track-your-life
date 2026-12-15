@@ -3,6 +3,59 @@ import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
+type BuiltInSeed = {
+  name: string;
+  /** Older built-in names for the same item, renamed in place. */
+  renamedFrom?: string[];
+  requiresRakahCount?: boolean;
+};
+
+type BuiltInRow = { id: string; name: string };
+
+// The shape the ten built-in list models share, enough for syncing them.
+type BuiltInDelegate = {
+  findFirst(args: { where: object }): Promise<BuiltInRow | null>;
+  create(args: { data: object }): Promise<BuiltInRow>;
+  update(args: { where: { id: string }; data: object }): Promise<BuiltInRow>;
+  updateMany(args: { where: object; data: object }): Promise<{ count: number }>;
+};
+
+async function syncBuiltIns(
+  label: string,
+  model: unknown,
+  items: BuiltInSeed[]
+): Promise<BuiltInRow[]> {
+  const delegate = model as BuiltInDelegate;
+  const rows: BuiltInRow[] = [];
+  for (const { renamedFrom = [], ...item } of items) {
+    const data = { ...item, isDefault: true, isActive: true };
+    const existing =
+      (await delegate.findFirst({
+        where: { userId: null, name: { equals: item.name, mode: 'insensitive' } },
+      })) ??
+      (renamedFrom.length
+        ? await delegate.findFirst({ where: { userId: null, name: { in: renamedFrom } } })
+        : null);
+    rows.push(
+      existing
+        ? await delegate.update({ where: { id: existing.id }, data })
+        : await delegate.create({ data })
+    );
+  }
+  const retired = await delegate.updateMany({
+    where: { userId: null, isActive: true, id: { notIn: rows.map((row) => row.id) } },
+    data: { isActive: false },
+  });
+  console.log(`  ✓ ${rows.length} default ${label} (${retired.count} older ones set inactive)`);
+  return rows;
+}
+
+function builtIn(rows: BuiltInRow[], name: string): BuiltInRow {
+  const row = rows.find((r) => r.name === name);
+  if (!row) throw new Error(`Built-in item "${name}" was not seeded`);
+  return row;
+}
+
 async function main() {
   console.log('🌱 Starting database seed...\n');
 
@@ -233,223 +286,104 @@ async function main() {
 
   console.log('\n🎨 Seeding default customization options...');
 
-  // Default Prayer Locations
-  const defaultPrayerLocationData = [
-    { name: 'Masjid', isDefault: true, isActive: true },
-    { name: 'Home (Jamaah)', isDefault: true, isActive: true },
-    { name: 'Home (Individual)', isDefault: true, isActive: true },
-    { name: 'Work', isDefault: true, isActive: true },
-  ];
+  // The built-in items match the lists on the app's screens (decided 15 Dec).
+  // Each list is synced, not only created: an item already there under the same
+  // name (ignoring case) or under an older name in `renamedFrom` is updated in
+  // place, so logs that point to it follow the new name. Older built-ins that
+  // are no longer on a list are set inactive rather than deleted, because
+  // existing logs still point to them.
 
-  const defaultPrayerLocations = [];
-  for (const location of defaultPrayerLocationData) {
-    const existing = await prisma.prayerLocation.findFirst({
-      where: { userId: null, name: location.name },
-    });
-    if (!existing) {
-      const created = await prisma.prayerLocation.create({ data: location });
-      defaultPrayerLocations.push(created);
-    } else {
-      defaultPrayerLocations.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultPrayerLocations.length} default prayer locations`);
+  const defaultPrayerLocations = await syncBuiltIns('prayer locations', prisma.prayerLocation, [
+    { name: 'Home' },
+    { name: 'Masjid' },
+    { name: 'Work' },
+  ]);
 
-  // Default Other Prayer Types
-  const defaultOtherPrayerTypeData = [
-    { name: 'Tahajjud', isDefault: true, requiresRakahCount: true, isActive: true },
-    { name: 'Duha', isDefault: true, requiresRakahCount: true, isActive: true },
-    { name: 'Witr', isDefault: true, requiresRakahCount: true, isActive: true },
-    { name: 'Eid', isDefault: true, requiresRakahCount: false, isActive: true },
-  ];
+  const defaultOtherPrayerTypes = await syncBuiltIns('other prayer types', prisma.otherPrayerType, [
+    { name: 'Sunnah', requiresRakahCount: true },
+    { name: 'Witr', requiresRakahCount: true },
+    { name: 'Duha', requiresRakahCount: true },
+    { name: 'Tahajjud', requiresRakahCount: true },
+    { name: 'Istikhara', requiresRakahCount: true },
+  ]);
 
-  const defaultOtherPrayerTypes = [];
-  for (const prayerType of defaultOtherPrayerTypeData) {
-    const existing = await prisma.otherPrayerType.findFirst({
-      where: { userId: null, name: prayerType.name },
-    });
-    if (!existing) {
-      const created = await prisma.otherPrayerType.create({ data: prayerType });
-      defaultOtherPrayerTypes.push(created);
-    } else {
-      defaultOtherPrayerTypes.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultOtherPrayerTypes.length} default other prayer types`);
+  await syncBuiltIns('dhikr types', prisma.dhikrType, [
+    { name: 'Subhanallah' },
+    { name: 'Alhamdulillah' },
+    { name: 'Allahu akbar' },
+    { name: 'Istighfar' },
+    { name: 'Salawat' },
+  ]);
 
-  // Default Dhikr Types
-  const defaultDhikrTypeData = [
-    { name: 'SubhanAllah', isDefault: true, isActive: true },
-    { name: 'Alhamdulillah', isDefault: true, isActive: true },
-    { name: 'Allahu Akbar', isDefault: true, isActive: true },
-    { name: 'Istighfar', isDefault: true, isActive: true },
-  ];
+  const defaultFastingTypes = await syncBuiltIns('fasting types', prisma.fastingType, [
+    { name: 'Monday or Thursday' },
+    { name: 'White days', renamedFrom: ['Ayyam Al Bidh'] },
+    { name: 'Making up a Ramadan fast' },
+    { name: 'Ramadan' },
+    { name: 'Arafah' },
+    { name: 'Ashura' },
+    { name: 'Shawwal six' },
+  ]);
 
-  const defaultDhikrTypes = [];
-  for (const dhikr of defaultDhikrTypeData) {
-    const existing = await prisma.dhikrType.findFirst({
-      where: { userId: null, name: dhikr.name },
-    });
-    if (!existing) {
-      const created = await prisma.dhikrType.create({ data: dhikr });
-      defaultDhikrTypes.push(created);
-    } else {
-      defaultDhikrTypes.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultDhikrTypes.length} default dhikr types`);
+  const defaultCharityTypes = await syncBuiltIns('charity types', prisma.charityType, [
+    { name: 'Sadaqah' },
+    { name: 'Zakat', renamedFrom: ['Zakah'] },
+    { name: 'Sadaqah jariyah' },
+    { name: 'Helping someone' },
+    { name: 'Time given' },
+    { name: 'A kind word' },
+  ]);
 
-  // Default Fasting Types
-  const defaultFastingTypeData = [
-    { name: 'Ramadan', isDefault: true, isActive: true },
-    { name: 'Ayyam Al Bidh', isDefault: true, isActive: true },
-    { name: 'Arafah', isDefault: true, isActive: true },
-    { name: 'Ashura', isDefault: true, isActive: true },
-  ];
+  const defaultIslamicStudySubjects = await syncBuiltIns(
+    'Islamic study subjects',
+    prisma.islamicStudySubject,
+    [
+      { name: 'Tafsir' },
+      { name: 'Hadith', renamedFrom: ['Hadith Studies'] },
+      { name: 'Fiqh of prayer' },
+      { name: 'Seerah' },
+      { name: 'Aqeedah' },
+      { name: 'Arabic' },
+    ]
+  );
 
-  const defaultFastingTypes = [];
-  for (const fasting of defaultFastingTypeData) {
-    const existing = await prisma.fastingType.findFirst({
-      where: { userId: null, name: fasting.name },
-    });
-    if (!existing) {
-      const created = await prisma.fastingType.create({ data: fasting });
-      defaultFastingTypes.push(created);
-    } else {
-      defaultFastingTypes.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultFastingTypes.length} default fasting types`);
+  const defaultStudyModes = await syncBuiltIns('study modes', prisma.studyMode, [
+    { name: 'With a teacher', renamedFrom: ['One on One with Teacher'] },
+    { name: 'Class' },
+    { name: 'Book', renamedFrom: ['Reading Book'] },
+    { name: 'Online lecture', renamedFrom: ['Lecture Video'] },
+    { name: 'Podcast' },
+  ]);
 
-  // Default Charity Types
-  const defaultCharityTypeData = [
-    { name: 'Zakah', isDefault: true, isActive: true },
-    { name: 'Sadaqah', isDefault: true, isActive: true },
-    { name: 'Sadaqah Jariyah', isDefault: true, isActive: true },
-  ];
+  const defaultFitnessActivities = await syncBuiltIns(
+    'fitness activities',
+    prisma.fitnessActivity,
+    [
+      { name: 'Walking' },
+      { name: 'Running' },
+      { name: 'Gym' },
+      { name: 'Swimming' },
+      { name: 'Cycling' },
+      { name: 'Football' },
+    ]
+  );
 
-  const defaultCharityTypes = [];
-  for (const charity of defaultCharityTypeData) {
-    const existing = await prisma.charityType.findFirst({
-      where: { userId: null, name: charity.name },
-    });
-    if (!existing) {
-      const created = await prisma.charityType.create({ data: charity });
-      defaultCharityTypes.push(created);
-    } else {
-      defaultCharityTypes.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultCharityTypes.length} default charity types`);
+  const defaultNutritionFoods = await syncBuiltIns('nutrition foods', prisma.nutritionFood, [
+    { name: 'Dates' },
+    { name: 'Honey' },
+    { name: 'Water' },
+    { name: 'Black seed' },
+    { name: 'Olive oil' },
+    { name: 'Milk' },
+  ]);
 
-  // Default Islamic Study Subjects
-  const defaultIslamicStudySubjectData = [
-    { name: 'Aqeedah', isDefault: true, isActive: true },
-    { name: 'Fiqh', isDefault: true, isActive: true },
-    { name: 'Hadith Studies', isDefault: true, isActive: true },
-    { name: 'Seerah', isDefault: true, isActive: true },
-    { name: 'Islamic History', isDefault: true, isActive: true },
-  ];
-
-  const defaultIslamicStudySubjects = [];
-  for (const subject of defaultIslamicStudySubjectData) {
-    const existing = await prisma.islamicStudySubject.findFirst({
-      where: { userId: null, name: subject.name },
-    });
-    if (!existing) {
-      const created = await prisma.islamicStudySubject.create({ data: subject });
-      defaultIslamicStudySubjects.push(created);
-    } else {
-      defaultIslamicStudySubjects.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultIslamicStudySubjects.length} default Islamic study subjects`);
-
-  // Default Study Modes
-  const defaultStudyModeData = [
-    { name: 'Reading Book', isDefault: true, isActive: true },
-    { name: 'Online Course', isDefault: true, isActive: true },
-    { name: 'Lecture Video', isDefault: true, isActive: true },
-    { name: 'One on One with Teacher', isDefault: true, isActive: true },
-    { name: 'Podcast', isDefault: true, isActive: true },
-  ];
-
-  const defaultStudyModes = [];
-  for (const mode of defaultStudyModeData) {
-    const existing = await prisma.studyMode.findFirst({
-      where: { userId: null, name: mode.name },
-    });
-    if (!existing) {
-      const created = await prisma.studyMode.create({ data: mode });
-      defaultStudyModes.push(created);
-    } else {
-      defaultStudyModes.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultStudyModes.length} default study modes`);
-
-  // Default Fitness Activities
-  const defaultFitnessActivityData = [
-    { name: 'Running', isDefault: true, isActive: true },
-    { name: 'Swimming', isDefault: true, isActive: true },
-    { name: 'Horse Riding', isDefault: true, isActive: true },
-  ];
-
-  const defaultFitnessActivities = [];
-  for (const activity of defaultFitnessActivityData) {
-    const existing = await prisma.fitnessActivity.findFirst({
-      where: { userId: null, name: activity.name },
-    });
-    if (!existing) {
-      const created = await prisma.fitnessActivity.create({ data: activity });
-      defaultFitnessActivities.push(created);
-    } else {
-      defaultFitnessActivities.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultFitnessActivities.length} default fitness activities`);
-
-  // Default Nutrition Foods
-  const defaultNutritionFoodData = [
-    { name: 'Dates', isDefault: true, isActive: true },
-    { name: 'Olive Oil', isDefault: true, isActive: true },
-    { name: 'Honey', isDefault: true, isActive: true },
-  ];
-
-  const defaultNutritionFoods = [];
-  for (const food of defaultNutritionFoodData) {
-    const existing = await prisma.nutritionFood.findFirst({
-      where: { userId: null, name: food.name },
-    });
-    if (!existing) {
-      const created = await prisma.nutritionFood.create({ data: food });
-      defaultNutritionFoods.push(created);
-    } else {
-      defaultNutritionFoods.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultNutritionFoods.length} default nutrition foods`);
-
-  // Default Fitrah Practices
-  const defaultFitrahPracticeData = [
-    { name: 'Miswak', isDefault: true, isActive: true },
-    { name: 'Trimming Nails', isDefault: true, isActive: true },
-    { name: 'Ghusl', isDefault: true, isActive: true },
-  ];
-
-  const defaultFitrahPractices = [];
-  for (const practice of defaultFitrahPracticeData) {
-    const existing = await prisma.fitrahPractice.findFirst({
-      where: { userId: null, name: practice.name },
-    });
-    if (!existing) {
-      const created = await prisma.fitrahPractice.create({ data: practice });
-      defaultFitrahPractices.push(created);
-    } else {
-      defaultFitrahPractices.push(existing);
-    }
-  }
-  console.log(`  ✓ Created ${defaultFitrahPractices.length} default fitrah practices`);
+  const defaultFitrahPractices = await syncBuiltIns('fitrah practices', prisma.fitrahPractice, [
+    { name: 'Miswak' },
+    { name: 'Clipping nails', renamedFrom: ['Trimming Nails'] },
+    { name: 'Trimming the moustache' },
+    { name: 'Removing underarm hair' },
+    { name: 'Removing pubic hair' },
+  ]);
 
   // ============================================================================
   // PHASE 3: USER ACCOUNTS
@@ -620,7 +554,7 @@ async function main() {
         userId: user1.id,
         prayerName: 'FAJR',
         prayerStatusId: prayerStatuses[0].id, // PRAYED_ON_TIME
-        prayerLocationId: defaultPrayerLocations[0].id, // Masjid
+        prayerLocationId: builtIn(defaultPrayerLocations, 'Masjid').id,
         khushuRating: 4,
         date: new Date('2026-02-04'),
         notes: 'Alhamdulillah, very peaceful prayer',
@@ -629,7 +563,7 @@ async function main() {
         userId: user1.id,
         prayerName: 'ZUHR',
         prayerStatusId: prayerStatuses[1].id, // PRAYED_LATE
-        prayerLocationId: defaultPrayerLocations[3].id, // Work
+        prayerLocationId: builtIn(defaultPrayerLocations, 'Work').id,
         khushuRating: 3,
         date: new Date('2026-02-04'),
         notes: 'Meeting ran late',
@@ -650,7 +584,7 @@ async function main() {
   await prisma.otherPrayerLog.create({
     data: {
       userId: user2.id,
-      otherPrayerTypeId: defaultOtherPrayerTypes[0].id, // Tahajjud
+      otherPrayerTypeId: builtIn(defaultOtherPrayerTypes, 'Tahajjud').id,
       rakahs: 8,
       date: new Date('2026-02-04'),
       notes: 'Last third of the night',
@@ -701,7 +635,7 @@ async function main() {
   await prisma.fastingLog.create({
     data: {
       userId: user1.id,
-      fastingTypeId: defaultFastingTypes[1].id, // Ayyam Al Bidh
+      fastingTypeId: builtIn(defaultFastingTypes, 'White days').id,
       date: new Date('2026-02-03'),
       notes: '13th of the month',
     },
@@ -712,7 +646,7 @@ async function main() {
   await prisma.charityLog.create({
     data: {
       userId: user2.id,
-      charityTypeId: defaultCharityTypes[1].id, // Sadaqah
+      charityTypeId: builtIn(defaultCharityTypes, 'Sadaqah').id,
       date: new Date('2026-02-04'),
       notes: 'Donated to local masjid',
     },
@@ -723,8 +657,8 @@ async function main() {
   await prisma.islamicStudyLog.create({
     data: {
       userId: user1.id,
-      subjectId: defaultIslamicStudySubjects[1].id, // Fiqh
-      studyModeId: defaultStudyModes[0].id, // Reading Book
+      subjectId: builtIn(defaultIslamicStudySubjects, 'Fiqh of prayer').id,
+      studyModeId: builtIn(defaultStudyModes, 'Book').id,
       durationMins: 45,
       date: new Date('2026-02-04'),
       notes: 'Studied purification chapter',
@@ -756,7 +690,7 @@ async function main() {
   await prisma.fitnessLog.create({
     data: {
       userId: user1.id,
-      fitnessActivityId: defaultFitnessActivities[0].id, // Running
+      fitnessActivityId: builtIn(defaultFitnessActivities, 'Running').id,
       fitnessIntensityId: fitnessIntensities[1].id, // MEDIUM
       quantity: 30,
       quantityUnit: 'minutes',
@@ -770,7 +704,7 @@ async function main() {
   await prisma.nutritionLog.create({
     data: {
       userId: user2.id,
-      nutritionFoodId: defaultNutritionFoods[0].id, // Dates
+      nutritionFoodId: builtIn(defaultNutritionFoods, 'Dates').id,
       quantity: '7 dates',
       date: new Date('2026-02-04'),
       notes: 'For iftar',
@@ -804,11 +738,11 @@ async function main() {
     data: [
       {
         logId: fitrahLog.id,
-        practiceId: defaultFitrahPractices[0].id, // Miswak
+        practiceId: builtIn(defaultFitrahPractices, 'Miswak').id,
       },
       {
         logId: fitrahLog.id,
-        practiceId: defaultFitrahPractices[1].id, // Trimming Nails
+        practiceId: builtIn(defaultFitrahPractices, 'Clipping nails').id,
       },
     ],
   });
