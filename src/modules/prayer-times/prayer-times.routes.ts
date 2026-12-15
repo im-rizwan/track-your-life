@@ -262,6 +262,26 @@ router.patch(
  *                     isha:
  *                       type: string
  *                       example: "19:55"
+ *                     sunrise:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Not a prayer. Null in manual mode and on times cached before it was stored.
+ *                       example: "06:58"
+ *                     tomorrowFajr:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Tomorrow's Fajr, for the next-prayer line after Isha. In manual mode it is the manual Fajr. Null if it couldn't be fetched.
+ *                       example: "05:33"
+ *                     jumuah:
+ *                       type: string
+ *                       nullable: true
+ *                       description: On Fridays, the Jumu'ah time, which is the Dhuhr time. Null on other days.
+ *                       example: null
+ *                     timezone:
+ *                       type: string
+ *                       nullable: true
+ *                       description: IANA time zone the times are in. Null when no location is set.
+ *                       example: "Asia/Kolkata"
  *                     source:
  *                       type: string
  *                       enum: [API, MANUAL]
@@ -320,6 +340,26 @@ router.get('/today', authenticate, controller.getTodaysPrayerTimes);
  *                     isha:
  *                       type: string
  *                       example: "19:55"
+ *                     sunrise:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Not a prayer. Null in manual mode and on times cached before it was stored.
+ *                       example: "06:58"
+ *                     tomorrowFajr:
+ *                       type: string
+ *                       nullable: true
+ *                       description: Tomorrow's Fajr, for the next-prayer line after Isha. In manual mode it is the manual Fajr. Null if it couldn't be fetched.
+ *                       example: "05:33"
+ *                     jumuah:
+ *                       type: string
+ *                       nullable: true
+ *                       description: On Fridays, the Jumu'ah time, which is the Dhuhr time. Null on other days.
+ *                       example: null
+ *                     timezone:
+ *                       type: string
+ *                       nullable: true
+ *                       description: IANA time zone the times are in. Null when no location is set.
+ *                       example: "Asia/Kolkata"
  *                     source:
  *                       type: string
  *                       example: "API"

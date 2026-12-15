@@ -219,6 +219,7 @@ model PrayerTime {
 
   // Prayer times stored as "HH:MM" in user's local timezone
   fajr    String
+  sunrise String? // Not a prayer; null on rows cached before it was stored
   zuhr    String
   asr     String
   maghrib String

@@ -7,6 +7,7 @@ import {
 } from '../../core/errors/app-error';
 import {
   DailyPrayerTimes,
+  TodayPrayerTimes,
   PrayerTimesConfigData,
   AladhanTimingsResponse,
   ALADHAN_METHOD_MAP,
@@ -154,7 +155,7 @@ export class PrayerTimesService {
   /**
    * Get today's prayer times for a user
    */
-  async getTodaysPrayerTimes(userId: string): Promise<DailyPrayerTimes> {
+  async getTodaysPrayerTimes(userId: string): Promise<TodayPrayerTimes> {
     // Get configuration
     const config = await this.repository.findConfigByUserId(userId);
 
@@ -174,32 +175,24 @@ export class PrayerTimesService {
 
     // Check if manual mode
     if (config.calculationMode === CalculationMode.MANUAL) {
-      return this.getManualPrayerTimes(config, today);
+      return this.withDayExtras(this.getManualPrayerTimes(config, today), userId, user, config);
     }
 
     // Automatic mode - check cache first
     const cachedTimes = await this.repository.findPrayerTimesByDate(userId, today);
 
-    if (cachedTimes && this.isCacheValid(config.lastFetchedAt)) {
-      return {
-        date: this.formatDate(cachedTimes.date),
-        fajr: cachedTimes.fajr,
-        zuhr: cachedTimes.zuhr,
-        asr: cachedTimes.asr,
-        maghrib: cachedTimes.maghrib,
-        isha: cachedTimes.isha,
-        source: cachedTimes.source,
-      };
-    }
+    const times =
+      cachedTimes && this.isCacheValid(config.lastFetchedAt)
+        ? this.fromCache(cachedTimes)
+        : await this.fetchAndCachePrayerTimes(userId, user, config, today);
 
-    // Fetch from API
-    return this.fetchAndCachePrayerTimes(userId, user, config, today);
+    return this.withDayExtras(times, userId, user, config);
   }
 
   /**
    * Manually refresh prayer times (force API call)
    */
-  async refreshPrayerTimes(userId: string): Promise<DailyPrayerTimes> {
+  async refreshPrayerTimes(userId: string): Promise<TodayPrayerTimes> {
     const config = await this.repository.findConfigByUserId(userId);
 
     if (!config) {
@@ -217,12 +210,84 @@ export class PrayerTimesService {
 
     const today = this.getTodayForUser(user.timezone);
 
-    return this.fetchAndCachePrayerTimes(userId, user, config, today);
+    const times = await this.fetchAndCachePrayerTimes(userId, user, config, today);
+    return this.withDayExtras(times, userId, user, config);
   }
 
   // ============================================================================
   // PRIVATE HELPER METHODS
   // ============================================================================
+
+  /**
+   * Add what the Today screen needs around today's times: tomorrow's Fajr,
+   * the Friday Jumu'ah time and the time zone the times are in.
+   */
+  private async withDayExtras(
+    times: DailyPrayerTimes,
+    userId: string,
+    user: { latitude: number | null; longitude: number | null; timezone: string | null },
+    config: PrayerTimesConfigData
+  ): Promise<TodayPrayerTimes> {
+    const today = new Date(times.date + 'T00:00:00.000Z');
+    const isFriday = today.getUTCDay() === 5;
+    return {
+      ...times,
+      tomorrowFajr: await this.getTomorrowFajr(userId, user, config, today),
+      jumuah: isFriday ? times.zuhr : null,
+      timezone: user.timezone,
+    };
+  }
+
+  /**
+   * Tomorrow's Fajr. Manual times are the same every day; calculated times come
+   * from tomorrow's cached row or one more call to the calculation service.
+   * Returns null rather than failing today's times when it can't be had.
+   */
+  private async getTomorrowFajr(
+    userId: string,
+    user: { latitude: number | null; longitude: number | null; timezone: string | null },
+    config: PrayerTimesConfigData,
+    today: Date
+  ): Promise<string | null> {
+    if (config.calculationMode === CalculationMode.MANUAL) return config.manualFajr;
+
+    const tomorrow = new Date(today);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+
+    const cached = await this.repository.findPrayerTimesByDate(userId, tomorrow);
+    if (cached && this.isCacheValid(cached.updatedAt)) return cached.fajr;
+
+    try {
+      return (await this.fetchAndCachePrayerTimes(userId, user, config, tomorrow)).fajr;
+    } catch {
+      return cached?.fajr ?? null;
+    }
+  }
+
+  /**
+   * Shape a cached row as today's times
+   */
+  private fromCache(cached: {
+    date: Date;
+    fajr: string;
+    sunrise: string | null;
+    zuhr: string;
+    asr: string;
+    maghrib: string;
+    isha: string;
+    source: PrayerTimeSource;
+  }): DailyPrayerTimes {
+    return {
+      date: this.formatDate(cached.date),
+      fajr: cached.fajr,
+      zuhr: cached.zuhr,
+      asr: cached.asr,
+      maghrib: cached.maghrib,
+      isha: cached.isha,
+      sunrise: cached.sunrise,
+      source: cached.source,
+    };
+  }
 
   /**
    * Get manual prayer times
@@ -247,6 +312,7 @@ export class PrayerTimesService {
       asr: config.manualAsr,
       maghrib: config.manualMaghrib,
       isha: config.manualIsha,
+      sunrise: null,
       source: PrayerTimeSource.MANUAL,
     };
   }
@@ -285,6 +351,7 @@ export class PrayerTimesService {
       asr: adjustedTimes.asr,
       maghrib: adjustedTimes.maghrib,
       isha: adjustedTimes.isha,
+      sunrise: prayerTimes.sunrise,
       source: PrayerTimeSource.API,
     });
 
@@ -294,6 +361,7 @@ export class PrayerTimesService {
     return {
       date: this.formatDate(date),
       ...adjustedTimes,
+      sunrise: prayerTimes.sunrise,
       source: PrayerTimeSource.API,
     };
   }
@@ -308,6 +376,7 @@ export class PrayerTimesService {
     date: Date
   ): Promise<{
     fajr: string;
+    sunrise: string;
     zuhr: string;
     asr: string;
     maghrib: string;
@@ -341,6 +410,7 @@ export class PrayerTimesService {
 
       return {
         fajr: this.extractTime(timings.Fajr),
+        sunrise: this.extractTime(timings.Sunrise),
         zuhr: this.extractTime(timings.Dhuhr),
         asr: this.extractTime(timings.Asr),
         maghrib: this.extractTime(timings.Maghrib),
