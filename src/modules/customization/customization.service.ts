@@ -1,5 +1,10 @@
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
-import { BuiltInListModel, CustomizationRepository, UsageModel } from './customization.repository';
+import {
+  ArchivableItem,
+  BuiltInListModel,
+  CustomizationRepository,
+  UsageModel,
+} from './customization.repository';
 import {
   AppError,
   ForbiddenError,
@@ -14,6 +19,20 @@ import { UpdateSkillTopicDto } from './dto/update-skill-topic.dto';
 
 const CONFLICT_MSG = 'Cannot delete: item is referenced in existing tracking logs';
 const DUPLICATE_MSG = 'An item with this name already exists';
+
+// How each built-in list names its items in errors and messages.
+export const LIST_ITEM_LABEL: Record<BuiltInListModel, string> = {
+  prayerLocation: 'Prayer location',
+  otherPrayerType: 'Other prayer type',
+  dhikrType: 'Dhikr type',
+  fastingType: 'Fasting type',
+  charityType: 'Charity type',
+  islamicStudySubject: 'Islamic study subject',
+  studyMode: 'Study mode',
+  fitnessActivity: 'Fitness activity',
+  nutritionFood: 'Nutrition food',
+  fitrahPractice: 'Fitrah practice',
+};
 
 function handleUniqueError(error: unknown): never {
   if (error instanceof PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -49,14 +68,18 @@ export class CustomizationService {
 
   /**
    * Refuses a delete while this person's logs still use the item, with the
-   * number of logs. The database also refuses such a delete, so a log saved
-   * between this check and the delete can't be erased or cleared; that case
-   * reaches throwIfInUse and gets the same 409.
+   * number of logs; canArchive tells the app it can offer Archive instead.
+   * The database also refuses such a delete, so a log saved between this
+   * check and the delete can't be erased or cleared; that case reaches
+   * throwIfInUse and gets the same 409.
    */
   private async assertNotInUse(model: UsageModel, id: string, userId: string): Promise<void> {
     const usageCount = (await this.repo.countUsage(model, userId, [id])).get(id) ?? 0;
     if (usageCount > 0) {
-      throw new AppError(409, CONFLICT_MSG, true, 'ITEM_IN_USE', { usageCount });
+      throw new AppError(409, CONFLICT_MSG, true, 'ITEM_IN_USE', {
+        usageCount,
+        canArchive: true,
+      });
     }
   }
 
@@ -71,6 +94,7 @@ export class CustomizationService {
       const counts = await this.repo.countUsage(model, userId, [id]);
       throw new AppError(409, CONFLICT_MSG, true, 'ITEM_IN_USE', {
         usageCount: counts.get(id) ?? 0,
+        canArchive: true,
       });
     }
     throw error;
@@ -98,10 +122,60 @@ export class CustomizationService {
     if (item.isDefault) throw new ForbiddenError('Cannot modify system defaults');
   }
 
+  // ─── Archiving ───────────────────────────────────────────────────────────────
+  // An archived item leaves the pickers but keeps its logs; new logs can't use
+  // it. Archiving an archived item (or unarchiving an active one) changes
+  // nothing and returns the item as it is.
+
+  private async applyArchived<T extends ArchivableItem>(
+    model: UsageModel,
+    item: T,
+    archived: boolean
+  ): Promise<ArchivableItem> {
+    if ((item.archivedAt !== null) === archived) return item;
+    return this.repo.setArchivedAt(model, item.id, archived ? new Date() : null);
+  }
+
+  /** Archives or unarchives one of the person's own items in a built-in list; built-ins get 403. */
+  async setListItemArchived(
+    model: BuiltInListModel,
+    id: string,
+    userId: string,
+    archived: boolean
+  ) {
+    const item = await this.repo.findListItemById(model, id, userId);
+    await this.checkOwnership(item, LIST_ITEM_LABEL[model]);
+    return this.applyArchived(model, item!, archived);
+  }
+
+  async setSkillArchived(id: string, userId: string, archived: boolean) {
+    const skill = await this.repo.findSkillById(id, userId);
+    if (!skill) throw new NotFoundError('Skill not found');
+    return this.applyArchived('skill', skill, archived);
+  }
+
+  async setTopicArchived(skillId: string, topicId: string, userId: string, archived: boolean) {
+    const skill = await this.repo.findSkillById(skillId, userId);
+    if (!skill) throw new NotFoundError('Skill not found');
+    const topic = await this.repo.findTopicById(topicId, skillId);
+    if (!topic) throw new NotFoundError('Skill topic not found');
+    return this.applyArchived('skillTopic', topic, archived);
+  }
+
+  async setIntentionArchived(id: string, userId: string, archived: boolean) {
+    const intention = await this.repo.findIntentionById(id, userId);
+    if (!intention) throw new NotFoundError('Intention not found');
+    return this.applyArchived('intention', intention, archived);
+  }
+
   // ─── Prayer Locations ────────────────────────────────────────────────────────
 
-  async listPrayerLocations(userId: string) {
-    return this.withUsage('prayerLocation', userId, await this.repo.findAllPrayerLocations(userId));
+  async listPrayerLocations(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'prayerLocation',
+      userId,
+      await this.repo.findAllPrayerLocations(userId, includeArchived)
+    );
   }
 
   async createPrayerLocation(userId: string, data: CreateSimpleItemDto) {
@@ -137,11 +211,11 @@ export class CustomizationService {
 
   // ─── Other Prayer Types ──────────────────────────────────────────────────────
 
-  async listOtherPrayerTypes(userId: string) {
+  async listOtherPrayerTypes(userId: string, includeArchived = false) {
     return this.withUsage(
       'otherPrayerType',
       userId,
-      await this.repo.findAllOtherPrayerTypes(userId)
+      await this.repo.findAllOtherPrayerTypes(userId, includeArchived)
     );
   }
 
@@ -178,8 +252,12 @@ export class CustomizationService {
 
   // ─── Dhikr Types ─────────────────────────────────────────────────────────────
 
-  async listDhikrTypes(userId: string) {
-    return this.withUsage('dhikrType', userId, await this.repo.findAllDhikrTypes(userId));
+  async listDhikrTypes(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'dhikrType',
+      userId,
+      await this.repo.findAllDhikrTypes(userId, includeArchived)
+    );
   }
 
   async createDhikrType(userId: string, data: CreateSimpleItemDto) {
@@ -215,8 +293,12 @@ export class CustomizationService {
 
   // ─── Fasting Types ───────────────────────────────────────────────────────────
 
-  async listFastingTypes(userId: string) {
-    return this.withUsage('fastingType', userId, await this.repo.findAllFastingTypes(userId));
+  async listFastingTypes(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'fastingType',
+      userId,
+      await this.repo.findAllFastingTypes(userId, includeArchived)
+    );
   }
 
   async createFastingType(userId: string, data: CreateSimpleItemDto) {
@@ -252,8 +334,12 @@ export class CustomizationService {
 
   // ─── Charity Types ───────────────────────────────────────────────────────────
 
-  async listCharityTypes(userId: string) {
-    return this.withUsage('charityType', userId, await this.repo.findAllCharityTypes(userId));
+  async listCharityTypes(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'charityType',
+      userId,
+      await this.repo.findAllCharityTypes(userId, includeArchived)
+    );
   }
 
   async createCharityType(userId: string, data: CreateSimpleItemDto) {
@@ -289,11 +375,11 @@ export class CustomizationService {
 
   // ─── Islamic Study Subjects ──────────────────────────────────────────────────
 
-  async listIslamicStudySubjects(userId: string) {
+  async listIslamicStudySubjects(userId: string, includeArchived = false) {
     return this.withUsage(
       'islamicStudySubject',
       userId,
-      await this.repo.findAllIslamicStudySubjects(userId)
+      await this.repo.findAllIslamicStudySubjects(userId, includeArchived)
     );
   }
 
@@ -330,8 +416,12 @@ export class CustomizationService {
 
   // ─── Study Modes ─────────────────────────────────────────────────────────────
 
-  async listStudyModes(userId: string) {
-    return this.withUsage('studyMode', userId, await this.repo.findAllStudyModes(userId));
+  async listStudyModes(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'studyMode',
+      userId,
+      await this.repo.findAllStudyModes(userId, includeArchived)
+    );
   }
 
   async createStudyMode(userId: string, data: CreateSimpleItemDto) {
@@ -367,11 +457,11 @@ export class CustomizationService {
 
   // ─── Fitness Activities ──────────────────────────────────────────────────────
 
-  async listFitnessActivities(userId: string) {
+  async listFitnessActivities(userId: string, includeArchived = false) {
     return this.withUsage(
       'fitnessActivity',
       userId,
-      await this.repo.findAllFitnessActivities(userId)
+      await this.repo.findAllFitnessActivities(userId, includeArchived)
     );
   }
 
@@ -408,8 +498,12 @@ export class CustomizationService {
 
   // ─── Nutrition Foods ─────────────────────────────────────────────────────────
 
-  async listNutritionFoods(userId: string) {
-    return this.withUsage('nutritionFood', userId, await this.repo.findAllNutritionFoods(userId));
+  async listNutritionFoods(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'nutritionFood',
+      userId,
+      await this.repo.findAllNutritionFoods(userId, includeArchived)
+    );
   }
 
   async createNutritionFood(userId: string, data: CreateSimpleItemDto) {
@@ -445,8 +539,12 @@ export class CustomizationService {
 
   // ─── Fitrah Practices ────────────────────────────────────────────────────────
 
-  async listFitrahPractices(userId: string) {
-    return this.withUsage('fitrahPractice', userId, await this.repo.findAllFitrahPractices(userId));
+  async listFitrahPractices(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'fitrahPractice',
+      userId,
+      await this.repo.findAllFitrahPractices(userId, includeArchived)
+    );
   }
 
   async createFitrahPractice(userId: string, data: CreateSimpleItemDto) {
@@ -482,8 +580,8 @@ export class CustomizationService {
 
   // ─── Skills ──────────────────────────────────────────────────────────────────
 
-  async listSkills(userId: string) {
-    return this.withUsage('skill', userId, await this.repo.findAllSkills(userId));
+  async listSkills(userId: string, includeArchived = false) {
+    return this.withUsage('skill', userId, await this.repo.findAllSkills(userId, includeArchived));
   }
 
   async createSkill(userId: string, data: { name: string }) {
@@ -522,10 +620,14 @@ export class CustomizationService {
 
   // ─── Skill Topics ────────────────────────────────────────────────────────────
 
-  async listTopics(skillId: string, userId: string) {
+  async listTopics(skillId: string, userId: string, includeArchived = false) {
     const skill = await this.repo.findSkillById(skillId, userId);
     if (!skill) throw new NotFoundError('Skill not found');
-    return this.withUsage('skillTopic', userId, await this.repo.findTopicsBySkill(skillId));
+    return this.withUsage(
+      'skillTopic',
+      userId,
+      await this.repo.findTopicsBySkill(skillId, includeArchived)
+    );
   }
 
   async createTopic(skillId: string, userId: string, data: CreateSkillTopicDto) {
@@ -573,8 +675,12 @@ export class CustomizationService {
 
   // ─── Intentions ──────────────────────────────────────────────────────────────
 
-  async listIntentions(userId: string) {
-    return this.withUsage('intention', userId, await this.repo.findAllIntentions(userId));
+  async listIntentions(userId: string, includeArchived = false) {
+    return this.withUsage(
+      'intention',
+      userId,
+      await this.repo.findAllIntentions(userId, includeArchived)
+    );
   }
 
   async createIntention(userId: string, data: { name: string }) {

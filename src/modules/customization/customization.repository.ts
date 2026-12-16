@@ -1,9 +1,13 @@
 import { prisma } from '../../core/database/prisma.client';
 
+// Archived items are left out of a list unless it asks for them.
+const notArchived = (includeArchived: boolean) => (includeArchived ? {} : { archivedAt: null });
+
 // Helper: WHERE clause for user-accessible customization items (system defaults + user's own)
-const accessibleWhere = (userId: string) => ({
+const accessibleWhere = (userId: string, includeArchived = false) => ({
   isActive: true,
   OR: [{ userId: null }, { userId }],
+  ...notArchived(includeArchived),
 });
 
 const accessibleOrderBy = [{ isDefault: 'desc' as const }, { name: 'asc' as const }];
@@ -58,6 +62,19 @@ const USAGE: Record<UsageModel, UsageSource[]> = {
 
 export type UsageModel = BuiltInListModel | 'skill' | 'skillTopic' | 'intention';
 
+/** The fields archiving reads; every list item, skill, topic and intention has them. */
+export type ArchivableItem = { id: string; archivedAt: Date | null };
+
+type ArchiveDelegate = {
+  findFirst(args: {
+    where: Record<string, unknown>;
+  }): Promise<(ArchivableItem & { isDefault: boolean }) | null>;
+  update(args: {
+    where: { id: string };
+    data: { archivedAt: Date | null };
+  }): Promise<ArchivableItem>;
+};
+
 type GroupByDelegate = {
   groupBy(args: {
     by: string[];
@@ -90,6 +107,21 @@ export class CustomizationRepository {
     }
     return counts;
   }
+
+  // ─── Archiving ─────────────────────────────────────────────────────────────
+
+  /** One of the person's own list items, or a built-in one (so archiving a built-in gets 403). */
+  findListItemById(model: BuiltInListModel, id: string, userId: string) {
+    const delegate = prisma[model] as unknown as ArchiveDelegate;
+    return delegate.findFirst({ where: { id, OR: [{ userId }, { isDefault: true }] } });
+  }
+
+  /** Sets or clears archivedAt and returns the whole item. */
+  setArchivedAt(model: UsageModel, id: string, archivedAt: Date | null) {
+    const delegate = prisma[model] as unknown as ArchiveDelegate;
+    return delegate.update({ where: { id }, data: { archivedAt } });
+  }
+
   // ─── Name clashes (case-insensitive) ───────────────────────────────────────
 
   /** Finds one of the person's own items, or an active built-in, with the same name ignoring case. */
@@ -128,9 +160,9 @@ export class CustomizationRepository {
 
   // ─── Prayer Locations ───────────────────────────────────────────────────────
 
-  findAllPrayerLocations(userId: string) {
+  findAllPrayerLocations(userId: string, includeArchived = false) {
     return prisma.prayerLocation.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -159,9 +191,9 @@ export class CustomizationRepository {
 
   // ─── Other Prayer Types ──────────────────────────────────────────────────────
 
-  findAllOtherPrayerTypes(userId: string) {
+  findAllOtherPrayerTypes(userId: string, includeArchived = false) {
     return prisma.otherPrayerType.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -194,9 +226,9 @@ export class CustomizationRepository {
 
   // ─── Dhikr Types ────────────────────────────────────────────────────────────
 
-  findAllDhikrTypes(userId: string) {
+  findAllDhikrTypes(userId: string, includeArchived = false) {
     return prisma.dhikrType.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -221,9 +253,9 @@ export class CustomizationRepository {
 
   // ─── Fasting Types ──────────────────────────────────────────────────────────
 
-  findAllFastingTypes(userId: string) {
+  findAllFastingTypes(userId: string, includeArchived = false) {
     return prisma.fastingType.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -248,9 +280,9 @@ export class CustomizationRepository {
 
   // ─── Charity Types ──────────────────────────────────────────────────────────
 
-  findAllCharityTypes(userId: string) {
+  findAllCharityTypes(userId: string, includeArchived = false) {
     return prisma.charityType.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -275,9 +307,9 @@ export class CustomizationRepository {
 
   // ─── Islamic Study Subjects ──────────────────────────────────────────────────
 
-  findAllIslamicStudySubjects(userId: string) {
+  findAllIslamicStudySubjects(userId: string, includeArchived = false) {
     return prisma.islamicStudySubject.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -304,9 +336,9 @@ export class CustomizationRepository {
 
   // ─── Study Modes ─────────────────────────────────────────────────────────────
 
-  findAllStudyModes(userId: string) {
+  findAllStudyModes(userId: string, includeArchived = false) {
     return prisma.studyMode.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -331,9 +363,9 @@ export class CustomizationRepository {
 
   // ─── Fitness Activities ──────────────────────────────────────────────────────
 
-  findAllFitnessActivities(userId: string) {
+  findAllFitnessActivities(userId: string, includeArchived = false) {
     return prisma.fitnessActivity.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -360,9 +392,9 @@ export class CustomizationRepository {
 
   // ─── Nutrition Foods ─────────────────────────────────────────────────────────
 
-  findAllNutritionFoods(userId: string) {
+  findAllNutritionFoods(userId: string, includeArchived = false) {
     return prisma.nutritionFood.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -387,9 +419,9 @@ export class CustomizationRepository {
 
   // ─── Fitrah Practices ────────────────────────────────────────────────────────
 
-  findAllFitrahPractices(userId: string) {
+  findAllFitrahPractices(userId: string, includeArchived = false) {
     return prisma.fitrahPractice.findMany({
-      where: accessibleWhere(userId),
+      where: accessibleWhere(userId, includeArchived),
       orderBy: accessibleOrderBy,
     });
   }
@@ -416,9 +448,9 @@ export class CustomizationRepository {
 
   // ─── Skills ──────────────────────────────────────────────────────────────────
 
-  findAllSkills(userId: string) {
+  findAllSkills(userId: string, includeArchived = false) {
     return prisma.skill.findMany({
-      where: { userId, isActive: true },
+      where: { userId, isActive: true, ...notArchived(includeArchived) },
       orderBy: { name: 'asc' },
     });
   }
@@ -443,9 +475,9 @@ export class CustomizationRepository {
 
   // ─── Skill Topics ────────────────────────────────────────────────────────────
 
-  findTopicsBySkill(skillId: string) {
+  findTopicsBySkill(skillId: string, includeArchived = false) {
     return prisma.skillTopic.findMany({
-      where: { skillId },
+      where: { skillId, ...notArchived(includeArchived) },
       orderBy: { name: 'asc' },
     });
   }
@@ -470,9 +502,9 @@ export class CustomizationRepository {
 
   // ─── Intentions ──────────────────────────────────────────────────────────────
 
-  findAllIntentions(userId: string) {
+  findAllIntentions(userId: string, includeArchived = false) {
     return prisma.intention.findMany({
-      where: { userId, isActive: true },
+      where: { userId, isActive: true, ...notArchived(includeArchived) },
       orderBy: { name: 'asc' },
     });
   }

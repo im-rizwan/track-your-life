@@ -337,9 +337,10 @@ model PrayerLocation {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false) // System defaults (userId = null)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false) // System defaults (userId = null)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -358,9 +359,10 @@ model OtherPrayerType {
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   name               String
-  isDefault          Boolean @default(false)
-  requiresRakahCount Boolean @default(false)
-  isActive           Boolean @default(true)
+  isDefault          Boolean   @default(false)
+  requiresRakahCount Boolean   @default(false)
+  isActive           Boolean   @default(true)
+  archivedAt         DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -381,8 +383,9 @@ model DhikrType {
   name       String
   /// Arabic text shown on the counter. Set for built-ins; null for items people add.
   arabicText String?
-  isDefault  Boolean @default(false)
-  isActive   Boolean @default(true)
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -400,9 +403,10 @@ model FastingType {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -420,9 +424,10 @@ model CharityType {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -440,9 +445,10 @@ model IslamicStudySubject {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -460,9 +466,10 @@ model StudyMode {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -480,9 +487,10 @@ model FitnessActivity {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -500,9 +508,10 @@ model NutritionFood {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -520,9 +529,10 @@ model FitrahPractice {
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name      String
-  isDefault Boolean @default(false)
-  isActive  Boolean @default(true)
+  name       String
+  isDefault  Boolean   @default(false)
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -540,8 +550,9 @@ model Skill {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name     String
-  isActive Boolean @default(true)
+  name       String
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -558,8 +569,9 @@ model SkillTopic {
   skillId String
   skill   Skill  @relation(fields: [skillId], references: [id], onDelete: Cascade)
 
-  name      String
-  isPending Boolean @default(true)
+  name       String
+  isPending  Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the topic: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -576,8 +588,9 @@ model Intention {
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name     String
-  isActive Boolean @default(true)
+  name       String
+  isActive   Boolean   @default(true)
+  archivedAt DateTime? /// Set when the owner archives the item: hidden from pickers, its logs kept
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

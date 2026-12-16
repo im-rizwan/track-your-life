@@ -2,6 +2,12 @@ import { Request, Response, NextFunction } from 'express';
 import { CustomizationService } from './customization.service';
 import { asyncHandler } from '../../core/utils/async-handler';
 import { sendSuccess, sendCreated, sendNoContent } from '../../core/utils/response';
+import { BuiltInListModel } from './customization.repository';
+import { LIST_ITEM_LABEL } from './customization.service';
+
+/** Lists leave archived items out unless the query says includeArchived=true. */
+const includeArchived = (req: Request) => req.query.includeArchived === 'true';
+const archivedWord = (archived: boolean) => (archived ? 'archived' : 'unarchived');
 
 export class CustomizationController {
   private service: CustomizationService;
@@ -10,10 +16,55 @@ export class CustomizationController {
     this.service = new CustomizationService();
   }
 
+  // ─── Archiving ───────────────────────────────────────────────────────────────
+
+  /** POST .../{id}/archive or .../{id}/unarchive on a built-in list (prayer locations, dhikr types, ...). */
+  setListItemArchived = (model: BuiltInListModel, archived: boolean) =>
+    asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+      const data = await this.service.setListItemArchived(
+        model,
+        req.params.id as string,
+        req.user!.id,
+        archived
+      );
+      sendSuccess(res, data, `${LIST_ITEM_LABEL[model]} ${archivedWord(archived)} successfully`);
+    });
+
+  setSkillArchived = (archived: boolean) =>
+    asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+      const data = await this.service.setSkillArchived(
+        req.params.id as string,
+        req.user!.id,
+        archived
+      );
+      sendSuccess(res, data, `Skill ${archivedWord(archived)} successfully`);
+    });
+
+  setTopicArchived = (archived: boolean) =>
+    asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+      const data = await this.service.setTopicArchived(
+        req.params.skillId as string,
+        req.params.topicId as string,
+        req.user!.id,
+        archived
+      );
+      sendSuccess(res, data, `Skill topic ${archivedWord(archived)} successfully`);
+    });
+
+  setIntentionArchived = (archived: boolean) =>
+    asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+      const data = await this.service.setIntentionArchived(
+        req.params.id as string,
+        req.user!.id,
+        archived
+      );
+      sendSuccess(res, data, `Intention ${archivedWord(archived)} successfully`);
+    });
+
   // ─── Prayer Locations ────────────────────────────────────────────────────────
 
   listPrayerLocations = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listPrayerLocations(req.user!.id);
+    const data = await this.service.listPrayerLocations(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Prayer locations retrieved successfully');
   });
 
@@ -39,7 +90,7 @@ export class CustomizationController {
   // ─── Other Prayer Types ──────────────────────────────────────────────────────
 
   listOtherPrayerTypes = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listOtherPrayerTypes(req.user!.id);
+    const data = await this.service.listOtherPrayerTypes(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Other prayer types retrieved successfully');
   });
 
@@ -65,7 +116,7 @@ export class CustomizationController {
   // ─── Dhikr Types ─────────────────────────────────────────────────────────────
 
   listDhikrTypes = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listDhikrTypes(req.user!.id);
+    const data = await this.service.listDhikrTypes(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Dhikr types retrieved successfully');
   });
 
@@ -91,7 +142,7 @@ export class CustomizationController {
   // ─── Fasting Types ───────────────────────────────────────────────────────────
 
   listFastingTypes = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listFastingTypes(req.user!.id);
+    const data = await this.service.listFastingTypes(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Fasting types retrieved successfully');
   });
 
@@ -117,7 +168,7 @@ export class CustomizationController {
   // ─── Charity Types ───────────────────────────────────────────────────────────
 
   listCharityTypes = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listCharityTypes(req.user!.id);
+    const data = await this.service.listCharityTypes(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Charity types retrieved successfully');
   });
 
@@ -144,7 +195,7 @@ export class CustomizationController {
 
   listIslamicStudySubjects = asyncHandler(
     async (req: Request, res: Response, _next: NextFunction) => {
-      const data = await this.service.listIslamicStudySubjects(req.user!.id);
+      const data = await this.service.listIslamicStudySubjects(req.user!.id, includeArchived(req));
       sendSuccess(res, data, 'Islamic study subjects retrieved successfully');
     }
   );
@@ -177,7 +228,7 @@ export class CustomizationController {
   // ─── Study Modes ─────────────────────────────────────────────────────────────
 
   listStudyModes = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listStudyModes(req.user!.id);
+    const data = await this.service.listStudyModes(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Study modes retrieved successfully');
   });
 
@@ -203,7 +254,7 @@ export class CustomizationController {
   // ─── Fitness Activities ──────────────────────────────────────────────────────
 
   listFitnessActivities = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listFitnessActivities(req.user!.id);
+    const data = await this.service.listFitnessActivities(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Fitness activities retrieved successfully');
   });
 
@@ -229,7 +280,7 @@ export class CustomizationController {
   // ─── Nutrition Foods ─────────────────────────────────────────────────────────
 
   listNutritionFoods = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listNutritionFoods(req.user!.id);
+    const data = await this.service.listNutritionFoods(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Nutrition foods retrieved successfully');
   });
 
@@ -255,7 +306,7 @@ export class CustomizationController {
   // ─── Fitrah Practices ────────────────────────────────────────────────────────
 
   listFitrahPractices = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listFitrahPractices(req.user!.id);
+    const data = await this.service.listFitrahPractices(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Fitrah practices retrieved successfully');
   });
 
@@ -281,7 +332,7 @@ export class CustomizationController {
   // ─── Skills ──────────────────────────────────────────────────────────────────
 
   listSkills = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listSkills(req.user!.id);
+    const data = await this.service.listSkills(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Skills retrieved successfully');
   });
 
@@ -303,7 +354,11 @@ export class CustomizationController {
   // ─── Skill Topics ────────────────────────────────────────────────────────────
 
   listTopics = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listTopics(req.params.skillId as string, req.user!.id);
+    const data = await this.service.listTopics(
+      req.params.skillId as string,
+      req.user!.id,
+      includeArchived(req)
+    );
     sendSuccess(res, data, 'Skill topics retrieved successfully');
   });
 
@@ -338,7 +393,7 @@ export class CustomizationController {
   // ─── Intentions ──────────────────────────────────────────────────────────────
 
   listIntentions = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
-    const data = await this.service.listIntentions(req.user!.id);
+    const data = await this.service.listIntentions(req.user!.id, includeArchived(req));
     sendSuccess(res, data, 'Intentions retrieved successfully');
   });
 
