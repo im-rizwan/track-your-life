@@ -10,7 +10,7 @@ foreign key error. Deleting the whole account must still remove everything.
 import psycopg2
 import pytest
 
-from utils.assertions import assert_created, assert_success
+from utils.assertions import assert_created, assert_error, assert_success
 from utils.db import get_latest_otp, user_exists
 from utils.factories import (
     daily_prayer_payload,
@@ -54,6 +54,33 @@ def test_skill_topic_with_logs_cannot_be_deleted_in_the_database(
     _post(api_client, f"{TRACK}/skills", payload, auth_headers)
     db_connection.commit()
     _db_delete_is_refused(db_connection, "SkillTopic", skill_topic_id)
+
+
+def test_skill_whose_topic_another_skills_log_uses_reports_that_log(
+    api_client, auth_headers, db_connection, skill_id, skill_topic_id
+):
+    """Older data can hold a log whose topic belongs to another skill.
+
+    The API refuses such a log now, so the test points an existing log at the
+    other skill's topic in the database. Deleting the topic's skill would
+    delete the topic, which the database refuses, so the 409 must count that
+    log rather than report 0.
+    """
+    other = _post(api_client, f"{CUSTOM}/skills", {"name": "Other Skill"}, auth_headers)
+    log = _post(api_client, f"{TRACK}/skills", skill_progress_log_payload(other["id"]), auth_headers)
+    cur = db_connection.cursor()
+    cur.execute(
+        'UPDATE "SkillProgressLog" SET "skillTopicId" = %s WHERE id = %s',
+        (skill_topic_id, log["id"]),
+    )
+    assert cur.rowcount == 1
+    db_connection.commit()
+
+    resp = api_client.delete(f"{CUSTOM}/skills/{skill_id}", headers=auth_headers)
+    body = assert_error(resp, 409, "ITEM_IN_USE")
+    assert body["error"]["details"] == {"usageCount": 1, "canArchive": True}
+    cur.execute('SELECT COUNT(*) FROM "SkillTopic" WHERE id = %s', (skill_topic_id,))
+    assert cur.fetchone()[0] == 1
 
 
 def test_intention_with_logs_cannot_be_deleted_in_the_database(

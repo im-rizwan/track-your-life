@@ -146,7 +146,7 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/prayer-locations/:id',
@@ -345,7 +345,7 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/other-prayer-types/:id',
@@ -540,7 +540,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/dhikr-types/:id',
@@ -712,7 +712,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/fasting-types/:id',
@@ -884,7 +884,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/charity-types/:id',
@@ -1061,7 +1061,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/islamic-study-subjects/:id',
@@ -1233,7 +1233,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/study-modes/:id',
@@ -1410,7 +1410,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/fitness-activities/:id',
@@ -1587,7 +1587,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/nutrition-foods/:id',
@@ -1764,7 +1764,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/fitrah-practices/:id',
@@ -1926,7 +1926,7 @@ router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: "Skill is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Skill is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.deleteSkill);
 
@@ -2141,7 +2141,7 @@ router.patch(
  *       204: { description: Topic deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
- *       409: { description: "Topic is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Topic is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/skills/:skillId/topics/:topicId',
@@ -2329,7 +2329,7 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
- *       409: { description: "Intention is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true, so archive it instead" }
+ *       409: { description: "Intention is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete('/intentions/:id', authenticate, validate(idParamSchema), controller.deleteIntention);
 

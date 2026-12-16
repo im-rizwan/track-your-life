@@ -222,9 +222,10 @@ def test_delete_in_use_offers_archive(api_client, auth_headers, prayer_status_id
     assert body["error"]["details"] == {"usageCount": 1, "canArchive": True}
 
     assert_success(api_client.post(f"{item_url}/archive", headers=auth_headers))
-    # Archiving keeps the logs, so the item is still in use and still can't be deleted.
+    # Archiving keeps the logs, so the item is still in use and still can't be
+    # deleted; it is already archived, so Archive is no longer offered.
     body = assert_error(api_client.delete(item_url, headers=auth_headers), 409, "ITEM_IN_USE")
-    assert body["error"]["details"]["canArchive"] is True
+    assert body["error"]["details"] == {"usageCount": 1, "canArchive": False}
     listed = assert_success(
         api_client.get(
             f"{CUSTOM}/prayer-locations", headers=auth_headers, params={"includeArchived": "true"}

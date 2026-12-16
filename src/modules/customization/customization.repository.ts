@@ -108,6 +108,16 @@ export class CustomizationRepository {
     return counts;
   }
 
+  /**
+   * This person's logs that stop a skill being deleted: logs of the skill and
+   * logs that point at one of its topics, whichever skill they name.
+   */
+  countSkillLogsBlockingDelete(skillId: string, userId: string): Promise<number> {
+    return prisma.skillProgressLog.count({
+      where: { userId, OR: [{ skillId }, { skillTopic: { skillId } }] },
+    });
+  }
+
   // ─── Archiving ─────────────────────────────────────────────────────────────
 
   /** One of the person's own list items, or a built-in one (so archiving a built-in gets 403). */
