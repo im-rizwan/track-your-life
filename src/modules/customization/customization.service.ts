@@ -48,10 +48,10 @@ export class CustomizationService {
   }
 
   /**
-   * Refuses a delete while this person's logs still use the item. Some links
-   * don't block a delete in the database: logs of a skill or an intention are
-   * deleted with it, and a log's prayer location or skill topic is cleared.
-   * So the check runs before the delete instead of relying on a database error.
+   * Refuses a delete while this person's logs still use the item, with the
+   * number of logs. The database also refuses such a delete, so a log saved
+   * between this check and the delete can't be erased or cleared; that case
+   * reaches throwIfInUse and gets the same 409.
    */
   private async assertNotInUse(model: UsageModel, id: string, userId: string): Promise<void> {
     const usageCount = (await this.repo.countUsage(model, userId, [id])).get(id) ?? 0;

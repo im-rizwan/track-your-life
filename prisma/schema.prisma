@@ -607,7 +607,7 @@ model DailyPrayerLog {
 
   // Foreign key to PrayerLocation
   prayerLocationId String?
-  prayerLocation   PrayerLocation? @relation(fields: [prayerLocationId], references: [id], onDelete: SetNull)
+  prayerLocation   PrayerLocation? @relation(fields: [prayerLocationId], references: [id], onDelete: NoAction)
 
   khushuRating Int? // 1-5 scale
 
@@ -784,11 +784,11 @@ model SkillProgressLog {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   skillId String
-  skill   Skill  @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  skill   Skill  @relation(fields: [skillId], references: [id], onDelete: NoAction)
 
   // FIXED: Foreign key to SkillTopic (not string!)
   skillTopicId String?
-  skillTopic   SkillTopic? @relation(fields: [skillTopicId], references: [id], onDelete: SetNull)
+  skillTopic   SkillTopic? @relation(fields: [skillTopicId], references: [id], onDelete: NoAction)
 
   progress Int // 0-100 percentage
 
@@ -917,7 +917,7 @@ model Task {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   intentionId String?
-  intention   Intention? @relation(fields: [intentionId], references: [id], onDelete: SetNull)
+  intention   Intention? @relation(fields: [intentionId], references: [id], onDelete: NoAction)
 
   title String
 
@@ -947,7 +947,7 @@ model IntentionLog {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   intentionId String
-  intention   Intention @relation(fields: [intentionId], references: [id], onDelete: Cascade)
+  intention   Intention @relation(fields: [intentionId], references: [id], onDelete: NoAction)
 
   startDate DateTime?
   endDate   DateTime?

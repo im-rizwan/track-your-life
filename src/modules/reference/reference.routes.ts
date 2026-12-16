@@ -137,6 +137,10 @@ router.get('/juzz', authenticate, controller.getJuzz);
  *   get:
  *     tags: [Reference]
  *     summary: Get list of countries
+ *     description: >
+ *       Every country and territory in ISO 3166-1 (250 entries including
+ *       Kosovo, XK), as { name, code }, sorted by name. Onboarding and profile
+ *       updates still accept any country text.
  *     security: [{ BearerAuth: [] }]
  *     responses:
  *       200:

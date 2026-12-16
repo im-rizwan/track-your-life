@@ -4,6 +4,8 @@ All reference endpoints require authentication and return {success: true, data: 
 Data is seeded at startup and read-only.
 """
 
+import unicodedata
+
 import pytest
 
 from utils.assertions import assert_success, assert_unauthorized
@@ -484,7 +486,34 @@ class TestCountries:
         body = assert_success(resp)
 
         names = [item["name"] for item in body["data"]]
-        assert names == sorted(names), "Countries are not sorted alphabetically"
+        # Accents don't move a name: Åland Islands sits with the other A's.
+        def plain(name):
+            return unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().casefold()
+
+        assert names == sorted(names, key=plain), "Countries are not sorted alphabetically"
+
+    def test_lists_every_iso_country_plus_kosovo(self, api_client, auth_headers):
+        """The list covers all 249 ISO 3166-1 codes plus Kosovo (XK), each once."""
+        resp = api_client.get(self.ENDPOINT, headers=auth_headers)
+        body = assert_success(resp)
+
+        codes = [item["code"] for item in body["data"]]
+        assert len(codes) == 250
+        assert len(set(codes)) == 250
+        assert all(len(code) == 2 and code.isupper() for code in codes)
+        for code in ["IN", "PK", "BD", "ID", "MY", "SA", "NG", "EG", "TR", "XK", "RE", "YT"]:
+            assert code in codes
+
+    def test_names_saved_from_the_old_list_still_appear(self, api_client, auth_headers):
+        """Names from the earlier 79-country list keep their wording."""
+        resp = api_client.get(self.ENDPOINT, headers=auth_headers)
+        body = assert_success(resp)
+
+        by_code = {item["code"]: item["name"] for item in body["data"]}
+        assert by_code["CI"] == "Ivory Coast"
+        assert by_code["TR"] == "Turkey"
+        assert by_code["PS"] == "Palestine"
+        assert by_code["GB"] == "United Kingdom"
 
     def test_contains_well_known_countries(self, api_client, auth_headers):
         """Common countries like United States and Saudi Arabia are present."""
