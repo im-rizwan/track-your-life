@@ -64,6 +64,27 @@ function checkJuzFits(surahNumber: number, juzzNumber: number | null | undefined
 
 const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * A new log can't use an archived list item. A log that already uses it keeps
+ * it, so an edit that sends the same item again (keptId) still saves.
+ */
+function assertNotArchived(
+  item: { id: string; archivedAt: Date | null },
+  field: string,
+  label: string,
+  keptId?: string | null
+): void {
+  if (item.archivedAt && item.id !== keptId) {
+    throw new AppError(
+      422,
+      `This ${label} is archived; unarchive it to log with it`,
+      true,
+      'ITEM_ARCHIVED',
+      { field, id: item.id }
+    );
+  }
+}
+
 type PrayerName = 'FAJR' | 'ZUHR' | 'ASR' | 'MAGHRIB' | 'ISHA' | 'JUMMAH';
 interface PrayerSlot {
   key: string;
@@ -101,6 +122,7 @@ export class TrackingService {
     if (data.prayerLocationId) {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
+      assertNotArchived(loc, 'prayerLocationId', 'prayer location');
     }
     this.assertJummahOnFriday(data.prayerName, data.date);
     const slot = prayerSlot(data.prayerName);
@@ -120,6 +142,7 @@ export class TrackingService {
     if (data.prayerLocationId) {
       const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
+      assertNotArchived(loc, 'prayerLocationId', 'prayer location', log.prayerLocationId);
     }
     const savedDate = log.date.toISOString().split('T')[0];
     const prayerName = data.prayerName ?? log.prayerName;
@@ -193,6 +216,7 @@ export class TrackingService {
   async createOtherPrayer(userId: string, data: CreateOtherPrayerDto) {
     const type = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
     if (!type) throw new BadRequestError('Invalid other prayer type ID');
+    assertNotArchived(type, 'otherPrayerTypeId', 'prayer type');
     this.assertRakahsGiven(type, data.rakahs);
     return this.repo.createOtherPrayerLog(userId, data);
   }
@@ -204,6 +228,7 @@ export class TrackingService {
     if (data.otherPrayerTypeId) {
       const newType = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
       if (!newType) throw new BadRequestError('Invalid other prayer type ID');
+      assertNotArchived(newType, 'otherPrayerTypeId', 'prayer type', log.otherPrayerTypeId);
       type = newType;
     }
     this.assertRakahsGiven(type, data.rakahs !== undefined ? data.rakahs : log.rakahs);
@@ -292,6 +317,7 @@ export class TrackingService {
   async createDhikrLog(userId: string, data: CreateDhikrLogDto) {
     const type = await this.repo.findAccessibleDhikrType(data.dhikrTypeId, userId);
     if (!type) throw new BadRequestError('Invalid dhikr type ID');
+    assertNotArchived(type, 'dhikrTypeId', 'dhikr type');
     return this.repo.createDhikrLog(userId, data);
   }
 
@@ -301,6 +327,7 @@ export class TrackingService {
     if (data.dhikrTypeId) {
       const type = await this.repo.findAccessibleDhikrType(data.dhikrTypeId, userId);
       if (!type) throw new BadRequestError('Invalid dhikr type ID');
+      assertNotArchived(type, 'dhikrTypeId', 'dhikr type', log.dhikrTypeId);
     }
     return this.repo.updateDhikrLog(id, data);
   }
@@ -326,6 +353,7 @@ export class TrackingService {
   async createFastingLog(userId: string, data: CreateFastingLogDto) {
     const type = await this.repo.findAccessibleFastingType(data.fastingTypeId, userId);
     if (!type) throw new BadRequestError('Invalid fasting type ID');
+    assertNotArchived(type, 'fastingTypeId', 'fasting type');
     return this.repo.createFastingLog(userId, data);
   }
 
@@ -335,6 +363,7 @@ export class TrackingService {
     if (data.fastingTypeId) {
       const type = await this.repo.findAccessibleFastingType(data.fastingTypeId, userId);
       if (!type) throw new BadRequestError('Invalid fasting type ID');
+      assertNotArchived(type, 'fastingTypeId', 'fasting type', log.fastingTypeId);
     }
     return this.repo.updateFastingLog(id, data);
   }
@@ -360,6 +389,7 @@ export class TrackingService {
   async createCharityLog(userId: string, data: CreateCharityLogDto) {
     const type = await this.repo.findAccessibleCharityType(data.charityTypeId, userId);
     if (!type) throw new BadRequestError('Invalid charity type ID');
+    assertNotArchived(type, 'charityTypeId', 'charity type');
     return this.repo.createCharityLog(userId, data);
   }
 
@@ -369,6 +399,7 @@ export class TrackingService {
     if (data.charityTypeId) {
       const type = await this.repo.findAccessibleCharityType(data.charityTypeId, userId);
       if (!type) throw new BadRequestError('Invalid charity type ID');
+      assertNotArchived(type, 'charityTypeId', 'charity type', log.charityTypeId);
     }
     return this.repo.updateCharityLog(id, data);
   }
@@ -394,8 +425,10 @@ export class TrackingService {
   async createIslamicStudyLog(userId: string, data: CreateIslamicStudyLogDto) {
     const subject = await this.repo.findAccessibleIslamicStudySubject(data.subjectId, userId);
     if (!subject) throw new BadRequestError('Invalid Islamic study subject ID');
+    assertNotArchived(subject, 'subjectId', 'study subject');
     const mode = await this.repo.findAccessibleStudyMode(data.studyModeId, userId);
     if (!mode) throw new BadRequestError('Invalid study mode ID');
+    assertNotArchived(mode, 'studyModeId', 'study mode');
     return this.repo.createIslamicStudyLog(userId, data);
   }
 
@@ -405,10 +438,12 @@ export class TrackingService {
     if (data.subjectId) {
       const subject = await this.repo.findAccessibleIslamicStudySubject(data.subjectId, userId);
       if (!subject) throw new BadRequestError('Invalid Islamic study subject ID');
+      assertNotArchived(subject, 'subjectId', 'study subject', log.subjectId);
     }
     if (data.studyModeId) {
       const mode = await this.repo.findAccessibleStudyMode(data.studyModeId, userId);
       if (!mode) throw new BadRequestError('Invalid study mode ID');
+      assertNotArchived(mode, 'studyModeId', 'study mode', log.studyModeId);
     }
     return this.repo.updateIslamicStudyLog(id, data);
   }
@@ -434,9 +469,11 @@ export class TrackingService {
   async createSkillProgressLog(userId: string, data: CreateSkillProgressLogDto) {
     const skill = await this.repo.findUserSkill(data.skillId, userId);
     if (!skill) throw new BadRequestError('Skill not found or not owned by user');
+    assertNotArchived(skill, 'skillId', 'skill');
     if (data.skillTopicId) {
       const topic = await this.repo.findSkillTopic(data.skillTopicId, data.skillId);
       if (!topic) throw new BadRequestError('Skill topic does not belong to the specified skill');
+      assertNotArchived(topic, 'skillTopicId', 'skill topic');
     }
     return this.repo.createSkillProgressLog(userId, data);
   }
@@ -448,6 +485,7 @@ export class TrackingService {
     if (data.skillId) {
       const skill = await this.repo.findUserSkill(data.skillId, userId);
       if (!skill) throw new BadRequestError('Skill not found or not owned by user');
+      assertNotArchived(skill, 'skillId', 'skill', log.skillId);
     }
     // Check the topic the log ends up with, the stored one too when only the
     // skill changes, so a log can't point at another skill's topic.
@@ -455,6 +493,7 @@ export class TrackingService {
     if (skillTopicId) {
       const topic = await this.repo.findSkillTopic(skillTopicId, skillId);
       if (!topic) throw new BadRequestError('Skill topic does not belong to the specified skill');
+      assertNotArchived(topic, 'skillTopicId', 'skill topic', log.skillTopicId);
     }
     return this.repo.updateSkillProgressLog(id, data);
   }
@@ -480,6 +519,7 @@ export class TrackingService {
   async createFitnessLog(userId: string, data: CreateFitnessLogDto) {
     const activity = await this.repo.findAccessibleFitnessActivity(data.fitnessActivityId, userId);
     if (!activity) throw new BadRequestError('Invalid fitness activity ID');
+    assertNotArchived(activity, 'fitnessActivityId', 'fitness activity');
     if (data.fitnessIntensityId) {
       const intensity = await this.repo.findAccessibleFitnessIntensity(data.fitnessIntensityId);
       if (!intensity) throw new BadRequestError('Invalid fitness intensity ID');
@@ -496,6 +536,7 @@ export class TrackingService {
         userId
       );
       if (!activity) throw new BadRequestError('Invalid fitness activity ID');
+      assertNotArchived(activity, 'fitnessActivityId', 'fitness activity', log.fitnessActivityId);
     }
     if (data.fitnessIntensityId) {
       const intensity = await this.repo.findAccessibleFitnessIntensity(data.fitnessIntensityId);
@@ -525,6 +566,7 @@ export class TrackingService {
   async createNutritionLog(userId: string, data: CreateNutritionLogDto) {
     const food = await this.repo.findAccessibleNutritionFood(data.nutritionFoodId, userId);
     if (!food) throw new BadRequestError('Invalid nutrition food ID');
+    assertNotArchived(food, 'nutritionFoodId', 'food');
     return this.repo.createNutritionLog(userId, data);
   }
 
@@ -534,6 +576,7 @@ export class TrackingService {
     if (data.nutritionFoodId) {
       const food = await this.repo.findAccessibleNutritionFood(data.nutritionFoodId, userId);
       if (!food) throw new BadRequestError('Invalid nutrition food ID');
+      assertNotArchived(food, 'nutritionFoodId', 'food', log.nutritionFoodId);
     }
     return this.repo.updateNutritionLog(id, data);
   }
@@ -641,6 +684,7 @@ export class TrackingService {
     for (const practiceId of data.practices) {
       const practice = await this.repo.findAccessibleFitrahPractice(practiceId, userId);
       if (!practice) throw new BadRequestError(`Invalid fitrah practice ID: ${practiceId}`);
+      assertNotArchived(practice, 'practices', 'fitrah practice');
     }
     return this.repo.createFitrahPracticeLog(userId, data);
   }
@@ -649,9 +693,12 @@ export class TrackingService {
     const log = await this.repo.findFitrahPracticeLogById(id, userId);
     if (!log) throw new NotFoundError('Fitrah practice log not found');
     if (data.practices) {
+      // Practices the log already has may stay on it even if archived since.
+      const kept = new Set(log.practices.map((p) => p.practiceId));
       for (const practiceId of data.practices) {
         const practice = await this.repo.findAccessibleFitrahPractice(practiceId, userId);
         if (!practice) throw new BadRequestError(`Invalid fitrah practice ID: ${practiceId}`);
+        if (!kept.has(practiceId)) assertNotArchived(practice, 'practices', 'fitrah practice');
       }
     }
     return this.repo.updateFitrahPracticeLog(id, data);
@@ -679,6 +726,7 @@ export class TrackingService {
     if (data.intentionId) {
       const intention = await this.repo.findUserIntention(data.intentionId, userId);
       if (!intention) throw new BadRequestError('Intention not found or not owned by user');
+      assertNotArchived(intention, 'intentionId', 'intention');
     }
     if (data.taskPriorityId) {
       const priority = await this.repo.findUserTaskPriority(data.taskPriorityId);
@@ -697,6 +745,7 @@ export class TrackingService {
     if (data.intentionId) {
       const intention = await this.repo.findUserIntention(data.intentionId, userId);
       if (!intention) throw new BadRequestError('Intention not found or not owned by user');
+      assertNotArchived(intention, 'intentionId', 'intention', task.intentionId);
     }
     if (data.taskPriorityId) {
       const priority = await this.repo.findUserTaskPriority(data.taskPriorityId);
@@ -730,6 +779,7 @@ export class TrackingService {
   async createIntentionLog(userId: string, data: CreateIntentionLogDto) {
     const intention = await this.repo.findUserIntention(data.intentionId, userId);
     if (!intention) throw new BadRequestError('Intention not found or not owned by user');
+    assertNotArchived(intention, 'intentionId', 'intention');
     if (data.startDate && data.endDate && data.endDate < data.startDate) {
       throw new BadRequestError('endDate must be on or after startDate');
     }
@@ -742,6 +792,7 @@ export class TrackingService {
     if (data.intentionId) {
       const intention = await this.repo.findUserIntention(data.intentionId, userId);
       if (!intention) throw new BadRequestError('Intention not found or not owned by user');
+      assertNotArchived(intention, 'intentionId', 'intention', log.intentionId);
     }
     // null clears a date, so only fall back to the stored value when the field is absent
     const startDate =

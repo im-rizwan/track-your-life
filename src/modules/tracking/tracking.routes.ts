@@ -245,7 +245,7 @@ router.get(
  *       400: { description: "Invalid FK IDs, or Jumu'ah on a day that isn't a Friday (code JUMMAH_NOT_FRIDAY)" }
  *       401: { description: Unauthorized }
  *       409: { description: "This prayer is already logged for this date (code PRAYER_ALREADY_LOGGED); update the existing log instead. Zuhr and Jumu'ah count as one prayer on a Friday" }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/prayers/daily',
@@ -309,7 +309,7 @@ router.get('/prayers/daily/:id', authenticate, validate(idParamSchema), controll
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
  *       409: { description: "Another log already has this prayer on this date (code PRAYER_ALREADY_LOGGED). Zuhr and Jumu'ah count as one prayer on a Friday" }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/prayers/daily/:id',
@@ -401,7 +401,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: "Invalid FK IDs, or the prayer type requires a rakah count and none was sent (code RAKAHS_REQUIRED)" }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/prayers/other',
@@ -460,7 +460,7 @@ router.get('/prayers/other/:id', authenticate, validate(idParamSchema), controll
  *       400: { description: "Invalid FK IDs, or the result would have no rakah count for a type that requires one (code RAKAHS_REQUIRED)" }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/prayers/other/:id',
@@ -690,7 +690,7 @@ router.get('/dhikr', authenticate, validate(listDhikrLogSchema), controller.list
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post('/dhikr', authenticate, validate(createDhikrLogSchema), controller.createDhikrLog);
 
@@ -744,7 +744,7 @@ router.get('/dhikr/:id', authenticate, validate(idParamSchema), controller.getDh
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put('/dhikr/:id', authenticate, validate(updateDhikrLogSchema), controller.updateDhikrLog);
 
@@ -820,7 +820,7 @@ router.get('/fasting', authenticate, validate(listFastingLogSchema), controller.
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/fasting',
@@ -878,7 +878,7 @@ router.get('/fasting/:id', authenticate, validate(idParamSchema), controller.get
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/fasting/:id',
@@ -959,7 +959,7 @@ router.get('/charity', authenticate, validate(listCharityLogSchema), controller.
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/charity',
@@ -1017,7 +1017,7 @@ router.get('/charity/:id', authenticate, validate(idParamSchema), controller.get
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/charity/:id',
@@ -1105,7 +1105,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/islamic-study',
@@ -1170,7 +1170,7 @@ router.get(
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/islamic-study/:id',
@@ -1263,7 +1263,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/skills',
@@ -1323,7 +1323,7 @@ router.get('/skills/:id', authenticate, validate(idParamSchema), controller.getS
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/skills/:id',
@@ -1412,7 +1412,7 @@ router.get('/fitness', authenticate, validate(listFitnessLogSchema), controller.
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/fitness',
@@ -1473,7 +1473,7 @@ router.get('/fitness/:id', authenticate, validate(idParamSchema), controller.get
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/fitness/:id',
@@ -1560,7 +1560,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/nutrition',
@@ -1619,7 +1619,7 @@ router.get('/nutrition/:id', authenticate, validate(idParamSchema), controller.g
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/nutrition/:id',
@@ -1848,7 +1848,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/fitrah-practices',
@@ -1914,7 +1914,7 @@ router.get(
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/fitrah-practices/:id',
@@ -2003,7 +2003,7 @@ router.get('/tasks', authenticate, validate(listTaskSchema), controller.listTask
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the task uses an intention you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post('/tasks', authenticate, validate(createTaskSchema), controller.createTask);
 
@@ -2059,7 +2059,7 @@ router.get('/tasks/:id', authenticate, validate(idParamSchema), controller.getTa
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the task is switched to an intention you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping the intention the task already has still saves after it is archived" }
  */
 router.put('/tasks/:id', authenticate, validate(updateTaskSchema), controller.updateTask);
 
@@ -2147,7 +2147,7 @@ router.get(
  *       201: { description: Created }
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log uses an item you archived (code ITEM_ARCHIVED, details.field and details.id); unarchive it first" }
  */
 router.post(
   '/intentions',
@@ -2207,7 +2207,7 @@ router.get('/intentions/:id', authenticate, validate(idParamSchema), controller.
  *       400: { description: Invalid FK IDs }
  *       401: { description: Unauthorized }
  *       404: { description: Not found }
- *       422: { description: Validation error }
+ *       422: { description: "Validation error, or the log is switched to an item you archived (code ITEM_ARCHIVED, details.field and details.id). Keeping an item the log already has still saves after it is archived" }
  */
 router.put(
   '/intentions/:id',
