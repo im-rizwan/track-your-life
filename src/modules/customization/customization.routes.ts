@@ -20,6 +20,15 @@ const controller = new CustomizationController();
 
 const idParamSchema = z.object({ params: z.object({ id: cuidSchema }) });
 const skillIdParamSchema = z.object({ params: z.object({ skillId: cuidSchema }) });
+const topicIdParamSchema = z.object({
+  params: z.object({ skillId: cuidSchema, topicId: cuidSchema }),
+});
+// Lists leave archived items out unless includeArchived=true.
+const includeArchivedQuery = z.object({
+  includeArchived: z.enum(['true', 'false']).optional(),
+});
+const listQuerySchema = z.object({ query: includeArchivedQuery });
+const topicListSchema = skillIdParamSchema.extend({ query: includeArchivedQuery });
 
 // ─── Prayer Locations ──────────────────────────────────────────────────────────
 
@@ -29,8 +38,10 @@ const skillIdParamSchema = z.object({ params: z.object({ skillId: cuidSchema }) 
  *   get:
  *     tags: [Customization - Prayer Locations]
  *     summary: List prayer locations
- *     description: Returns system defaults (isDefault=true) merged with user's custom items. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults (isDefault=true) merged with user's custom items. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200:
  *         description: Prayer locations retrieved successfully
@@ -45,7 +56,12 @@ const skillIdParamSchema = z.object({ params: z.object({ skillId: cuidSchema }) 
  *                   items: { $ref: '#/components/schemas/CustomizationItem' }
  *       401: { description: Unauthorized }
  */
-router.get('/prayer-locations', authenticate, controller.listPrayerLocations);
+router.get(
+  '/prayer-locations',
+  authenticate,
+  validate(listQuerySchema),
+  controller.listPrayerLocations
+);
 
 /**
  * @openapi
@@ -66,7 +82,7 @@ router.get('/prayer-locations', authenticate, controller.listPrayerLocations);
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -103,7 +119,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -130,13 +146,81 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/prayer-locations/:id',
   authenticate,
   validate(idParamSchema),
   controller.deletePrayerLocation
+);
+
+/**
+ * @openapi
+ * /v1/customization/prayer-locations/{id}/archive:
+ *   post:
+ *     tags: [Customization - Prayer Locations]
+ *     summary: Archive a custom prayer location
+ *     description: Hides the prayer location from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived prayer location changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/prayer-locations/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('prayerLocation', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/prayer-locations/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Prayer Locations]
+ *     summary: Unarchive a custom prayer location
+ *     description: Puts an archived prayer location back in lists and pickers so new logs can use it again. Unarchiving a prayer location that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/prayer-locations/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('prayerLocation', false)
 );
 
 // ─── Other Prayer Types ────────────────────────────────────────────────────────
@@ -147,8 +231,10 @@ router.delete(
  *   get:
  *     tags: [Customization - Other Prayer Types]
  *     summary: List other prayer types
- *     description: Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's custom types. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's custom types. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200:
  *         description: Other prayer types retrieved
@@ -170,7 +256,12 @@ router.delete(
  *                       isActive: { type: boolean }
  *       401: { description: Unauthorized }
  */
-router.get('/other-prayer-types', authenticate, controller.listOtherPrayerTypes);
+router.get(
+  '/other-prayer-types',
+  authenticate,
+  validate(listQuerySchema),
+  controller.listOtherPrayerTypes
+);
 
 /**
  * @openapi
@@ -192,7 +283,7 @@ router.get('/other-prayer-types', authenticate, controller.listOtherPrayerTypes)
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -228,7 +319,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -254,13 +345,81 @@ router.put(
  *       204: { description: Deleted successfully }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/other-prayer-types/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteOtherPrayerType
+);
+
+/**
+ * @openapi
+ * /v1/customization/other-prayer-types/{id}/archive:
+ *   post:
+ *     tags: [Customization - Other Prayer Types]
+ *     summary: Archive a custom other prayer type
+ *     description: Hides the other prayer type from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived other prayer type changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/other-prayer-types/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('otherPrayerType', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/other-prayer-types/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Other Prayer Types]
+ *     summary: Unarchive a custom other prayer type
+ *     description: Puts an archived other prayer type back in lists and pickers so new logs can use it again. Unarchiving a other prayer type that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/other-prayer-types/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('otherPrayerType', false)
 );
 
 // ─── Dhikr Types ───────────────────────────────────────────────────────────────
@@ -274,8 +433,11 @@ router.delete(
  *       Returns system defaults merged with user's custom dhikr types. Built-in
  *       dhikr types carry arabicText, the Arabic shown on the counter; items
  *       people add have arabicText null. Each item has usageCount, the number
- *       of your logs that use it.
+ *       of your logs that use it. Archived items are left out unless
+ *       includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200:
  *         description: Dhikr types retrieved
@@ -298,7 +460,7 @@ router.delete(
  *                             example: سُبْحَانَ اللَّهِ
  *       401: { description: Unauthorized }
  */
-router.get('/dhikr-types', authenticate, controller.listDhikrTypes);
+router.get('/dhikr-types', authenticate, validate(listQuerySchema), controller.listDhikrTypes);
 
 /** @openapi
  * /v1/customization/dhikr-types:
@@ -318,7 +480,7 @@ router.get('/dhikr-types', authenticate, controller.listDhikrTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -353,7 +515,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -378,13 +540,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/dhikr-types/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteDhikrType
+);
+
+/**
+ * @openapi
+ * /v1/customization/dhikr-types/{id}/archive:
+ *   post:
+ *     tags: [Customization - Dhikr Types]
+ *     summary: Archive a custom dhikr type
+ *     description: Hides the dhikr type from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived dhikr type changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/dhikr-types/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('dhikrType', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/dhikr-types/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Dhikr Types]
+ *     summary: Unarchive a custom dhikr type
+ *     description: Puts an archived dhikr type back in lists and pickers so new logs can use it again. Unarchiving a dhikr type that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/dhikr-types/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('dhikrType', false)
 );
 
 // ─── Fasting Types ─────────────────────────────────────────────────────────────
@@ -394,13 +624,15 @@ router.delete(
  *   get:
  *     tags: [Customization - Fasting Types]
  *     summary: List fasting types
- *     description: Returns system defaults merged with user's custom fasting types. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults merged with user's custom fasting types. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Fasting types retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/fasting-types', authenticate, controller.listFastingTypes);
+router.get('/fasting-types', authenticate, validate(listQuerySchema), controller.listFastingTypes);
 
 /** @openapi
  * /v1/customization/fasting-types:
@@ -420,7 +652,7 @@ router.get('/fasting-types', authenticate, controller.listFastingTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -455,7 +687,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -480,13 +712,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/fasting-types/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteFastingType
+);
+
+/**
+ * @openapi
+ * /v1/customization/fasting-types/{id}/archive:
+ *   post:
+ *     tags: [Customization - Fasting Types]
+ *     summary: Archive a custom fasting type
+ *     description: Hides the fasting type from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived fasting type changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/fasting-types/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('fastingType', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/fasting-types/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Fasting Types]
+ *     summary: Unarchive a custom fasting type
+ *     description: Puts an archived fasting type back in lists and pickers so new logs can use it again. Unarchiving a fasting type that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/fasting-types/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('fastingType', false)
 );
 
 // ─── Charity Types ─────────────────────────────────────────────────────────────
@@ -496,13 +796,15 @@ router.delete(
  *   get:
  *     tags: [Customization - Charity Types]
  *     summary: List charity types
- *     description: Returns system defaults merged with user's custom charity types. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults merged with user's custom charity types. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Charity types retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/charity-types', authenticate, controller.listCharityTypes);
+router.get('/charity-types', authenticate, validate(listQuerySchema), controller.listCharityTypes);
 
 /** @openapi
  * /v1/customization/charity-types:
@@ -522,7 +824,7 @@ router.get('/charity-types', authenticate, controller.listCharityTypes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -557,7 +859,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -582,13 +884,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/charity-types/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteCharityType
+);
+
+/**
+ * @openapi
+ * /v1/customization/charity-types/{id}/archive:
+ *   post:
+ *     tags: [Customization - Charity Types]
+ *     summary: Archive a custom charity type
+ *     description: Hides the charity type from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived charity type changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/charity-types/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('charityType', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/charity-types/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Charity Types]
+ *     summary: Unarchive a custom charity type
+ *     description: Puts an archived charity type back in lists and pickers so new logs can use it again. Unarchiving a charity type that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/charity-types/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('charityType', false)
 );
 
 // ─── Islamic Study Subjects ────────────────────────────────────────────────────
@@ -598,13 +968,20 @@ router.delete(
  *   get:
  *     tags: [Customization - Islamic Study Subjects]
  *     summary: List Islamic study subjects
- *     description: Returns system defaults merged with user's custom subjects. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults merged with user's custom subjects. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Islamic study subjects retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/islamic-study-subjects', authenticate, controller.listIslamicStudySubjects);
+router.get(
+  '/islamic-study-subjects',
+  authenticate,
+  validate(listQuerySchema),
+  controller.listIslamicStudySubjects
+);
 
 /** @openapi
  * /v1/customization/islamic-study-subjects:
@@ -624,7 +1001,7 @@ router.get('/islamic-study-subjects', authenticate, controller.listIslamicStudyS
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -659,7 +1036,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -684,13 +1061,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/islamic-study-subjects/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteIslamicStudySubject
+);
+
+/**
+ * @openapi
+ * /v1/customization/islamic-study-subjects/{id}/archive:
+ *   post:
+ *     tags: [Customization - Islamic Study Subjects]
+ *     summary: Archive a custom Islamic study subject
+ *     description: Hides the Islamic study subject from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived Islamic study subject changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/islamic-study-subjects/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('islamicStudySubject', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/islamic-study-subjects/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Islamic Study Subjects]
+ *     summary: Unarchive a custom Islamic study subject
+ *     description: Puts an archived Islamic study subject back in lists and pickers so new logs can use it again. Unarchiving a Islamic study subject that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/islamic-study-subjects/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('islamicStudySubject', false)
 );
 
 // ─── Study Modes ───────────────────────────────────────────────────────────────
@@ -700,13 +1145,15 @@ router.delete(
  *   get:
  *     tags: [Customization - Study Modes]
  *     summary: List study modes
- *     description: Returns system defaults merged with user's custom study modes. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults merged with user's custom study modes. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Study modes retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/study-modes', authenticate, controller.listStudyModes);
+router.get('/study-modes', authenticate, validate(listQuerySchema), controller.listStudyModes);
 
 /** @openapi
  * /v1/customization/study-modes:
@@ -726,7 +1173,7 @@ router.get('/study-modes', authenticate, controller.listStudyModes);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -761,7 +1208,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -786,13 +1233,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/study-modes/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteStudyMode
+);
+
+/**
+ * @openapi
+ * /v1/customization/study-modes/{id}/archive:
+ *   post:
+ *     tags: [Customization - Study Modes]
+ *     summary: Archive a custom study mode
+ *     description: Hides the study mode from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived study mode changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/study-modes/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('studyMode', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/study-modes/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Study Modes]
+ *     summary: Unarchive a custom study mode
+ *     description: Puts an archived study mode back in lists and pickers so new logs can use it again. Unarchiving a study mode that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/study-modes/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('studyMode', false)
 );
 
 // ─── Fitness Activities ────────────────────────────────────────────────────────
@@ -802,13 +1317,20 @@ router.delete(
  *   get:
  *     tags: [Customization - Fitness Activities]
  *     summary: List fitness activities
- *     description: Returns system defaults merged with user's custom fitness activities. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults merged with user's custom fitness activities. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Fitness activities retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/fitness-activities', authenticate, controller.listFitnessActivities);
+router.get(
+  '/fitness-activities',
+  authenticate,
+  validate(listQuerySchema),
+  controller.listFitnessActivities
+);
 
 /** @openapi
  * /v1/customization/fitness-activities:
@@ -828,7 +1350,7 @@ router.get('/fitness-activities', authenticate, controller.listFitnessActivities
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -863,7 +1385,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -888,13 +1410,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/fitness-activities/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteFitnessActivity
+);
+
+/**
+ * @openapi
+ * /v1/customization/fitness-activities/{id}/archive:
+ *   post:
+ *     tags: [Customization - Fitness Activities]
+ *     summary: Archive a custom fitness activity
+ *     description: Hides the fitness activity from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived fitness activity changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/fitness-activities/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('fitnessActivity', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/fitness-activities/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Fitness Activities]
+ *     summary: Unarchive a custom fitness activity
+ *     description: Puts an archived fitness activity back in lists and pickers so new logs can use it again. Unarchiving a fitness activity that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/fitness-activities/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('fitnessActivity', false)
 );
 
 // ─── Nutrition Foods ───────────────────────────────────────────────────────────
@@ -904,13 +1494,20 @@ router.delete(
  *   get:
  *     tags: [Customization - Nutrition Foods]
  *     summary: List nutrition foods
- *     description: Returns system defaults merged with user's custom nutrition foods. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults merged with user's custom nutrition foods. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Nutrition foods retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/nutrition-foods', authenticate, controller.listNutritionFoods);
+router.get(
+  '/nutrition-foods',
+  authenticate,
+  validate(listQuerySchema),
+  controller.listNutritionFoods
+);
 
 /** @openapi
  * /v1/customization/nutrition-foods:
@@ -930,7 +1527,7 @@ router.get('/nutrition-foods', authenticate, controller.listNutritionFoods);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -965,7 +1562,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -990,13 +1587,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/nutrition-foods/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteNutritionFood
+);
+
+/**
+ * @openapi
+ * /v1/customization/nutrition-foods/{id}/archive:
+ *   post:
+ *     tags: [Customization - Nutrition Foods]
+ *     summary: Archive a custom nutrition food
+ *     description: Hides the nutrition food from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived nutrition food changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/nutrition-foods/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('nutritionFood', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/nutrition-foods/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Nutrition Foods]
+ *     summary: Unarchive a custom nutrition food
+ *     description: Puts an archived nutrition food back in lists and pickers so new logs can use it again. Unarchiving a nutrition food that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/nutrition-foods/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('nutritionFood', false)
 );
 
 // ─── Fitrah Practices ──────────────────────────────────────────────────────────
@@ -1006,13 +1671,20 @@ router.delete(
  *   get:
  *     tags: [Customization - Fitrah Practices]
  *     summary: List fitrah practices
- *     description: Returns system defaults merged with user's custom fitrah practices. Each item has usageCount, the number of your logs that use it.
+ *     description: Returns system defaults merged with user's custom fitrah practices. Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Fitrah practices retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/fitrah-practices', authenticate, controller.listFitrahPractices);
+router.get(
+  '/fitrah-practices',
+  authenticate,
+  validate(listQuerySchema),
+  controller.listFitrahPractices
+);
 
 /** @openapi
  * /v1/customization/fitrah-practices:
@@ -1032,7 +1704,7 @@ router.get('/fitrah-practices', authenticate, controller.listFitrahPractices);
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1067,7 +1739,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1092,13 +1764,81 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       403: { description: Cannot delete system defaults }
- *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Item is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/fitrah-practices/:id',
   authenticate,
   validate(idParamSchema),
   controller.deleteFitrahPractice
+);
+
+/**
+ * @openapi
+ * /v1/customization/fitrah-practices/{id}/archive:
+ *   post:
+ *     tags: [Customization - Fitrah Practices]
+ *     summary: Archive a custom fitrah practice
+ *     description: Hides the fitrah practice from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived fitrah practice changes nothing. Only your own items can be archived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/fitrah-practices/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('fitrahPractice', true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/fitrah-practices/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Fitrah Practices]
+ *     summary: Unarchive a custom fitrah practice
+ *     description: Puts an archived fitrah practice back in lists and pickers so new logs can use it again. Unarchiving a fitrah practice that is not archived changes nothing. Only your own items can be unarchived; built-in items return 403.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data: { $ref: '#/components/schemas/CustomizationItem' }
+ *       401: { description: Unauthorized }
+ *       403: { description: Cannot modify system defaults }
+ *       404: { description: Not found }
+ */
+router.post(
+  '/fitrah-practices/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setListItemArchived('fitrahPractice', false)
 );
 
 // ─── Skills ────────────────────────────────────────────────────────────────────
@@ -1108,13 +1848,15 @@ router.delete(
  *   get:
  *     tags: [Customization - Skills]
  *     summary: List user's skills
- *     description: Returns all user-owned skills (no system defaults). Each item has usageCount, the number of your logs that use it.
+ *     description: Returns all user-owned skills (no system defaults). Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Skills retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/skills', authenticate, controller.listSkills);
+router.get('/skills', authenticate, validate(listQuerySchema), controller.listSkills);
 
 /** @openapi
  * /v1/customization/skills:
@@ -1134,7 +1876,7 @@ router.get('/skills', authenticate, controller.listSkills);
  *     responses:
  *       201: { description: Skill created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post('/skills', authenticate, validate(createSkillSchema), controller.createSkill);
@@ -1163,7 +1905,7 @@ router.post('/skills', authenticate, validate(createSkillSchema), controller.cre
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.updateSkill);
@@ -1184,9 +1926,85 @@ router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: "Skill is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Skill is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.deleteSkill);
+
+/**
+ * @openapi
+ * /v1/customization/skills/{id}/archive:
+ *   post:
+ *     tags: [Customization - Skills]
+ *     summary: Archive a skill
+ *     description: Hides the skill from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived skill changes nothing.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string }
+ *                     name: { type: string }
+ *                     archivedAt: { type: string, format: date-time, nullable: true }
+ *       401: { description: Unauthorized }
+ *       404: { description: Skill not found }
+ */
+router.post(
+  '/skills/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setSkillArchived(true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/skills/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Skills]
+ *     summary: Unarchive a skill
+ *     description: Puts an archived skill back in lists and pickers so new logs can use it again. Unarchiving a skill that is not archived changes nothing.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string }
+ *                     name: { type: string }
+ *                     archivedAt: { type: string, format: date-time, nullable: true }
+ *       401: { description: Unauthorized }
+ *       404: { description: Skill not found }
+ */
+router.post(
+  '/skills/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setSkillArchived(false)
+);
 
 // ─── Skill Topics (sub-resource) ───────────────────────────────────────────────
 
@@ -1195,7 +2013,7 @@ router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.d
  *   get:
  *     tags: [Customization - Skills]
  *     summary: List topics for a skill
- *     description: Each item has usageCount, the number of your logs that use it.
+ *     description: Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - in: path
@@ -1203,6 +2021,7 @@ router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.d
  *         required: true
  *         schema: { type: string }
  *         description: Parent skill ID
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200:
  *         description: Skill topics retrieved
@@ -1226,7 +2045,7 @@ router.delete('/skills/:id', authenticate, validate(idParamSchema), controller.d
 router.get(
   '/skills/:skillId/topics',
   authenticate,
-  validate(skillIdParamSchema),
+  validate(topicListSchema),
   controller.listTopics
 );
 
@@ -1254,7 +2073,7 @@ router.get(
  *       201: { description: Topic created }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: The name is already used, ignoring case, by another topic in this skill }
+ *       409: { description: "The name is already used, ignoring case, by another topic in this skill. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1292,7 +2111,7 @@ router.post(
  *       200: { description: Topic updated }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
- *       409: { description: The name is already used, ignoring case, by another topic in this skill }
+ *       409: { description: "The name is already used, ignoring case, by another topic in this skill. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error (name must be 2 to 100 characters) }
  */
 router.patch(
@@ -1322,13 +2141,97 @@ router.patch(
  *       204: { description: Topic deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
- *       409: { description: "Topic is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Topic is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete(
   '/skills/:skillId/topics/:topicId',
   authenticate,
-  validate(z.object({ params: z.object({ skillId: cuidSchema, topicId: cuidSchema }) })),
+  validate(topicIdParamSchema),
   controller.deleteTopic
+);
+
+/**
+ * @openapi
+ * /v1/customization/skills/{skillId}/topics/{topicId}/archive:
+ *   post:
+ *     tags: [Customization - Skills]
+ *     summary: Archive a skill topic
+ *     description: Hides the skill topic from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived skill topic changes nothing.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: skillId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: topicId
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string }
+ *                     name: { type: string }
+ *                     archivedAt: { type: string, format: date-time, nullable: true }
+ *       401: { description: Unauthorized }
+ *       404: { description: Skill or topic not found }
+ */
+router.post(
+  '/skills/:skillId/topics/:topicId/archive',
+  authenticate,
+  validate(topicIdParamSchema),
+  controller.setTopicArchived(true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/skills/{skillId}/topics/{topicId}/unarchive:
+ *   post:
+ *     tags: [Customization - Skills]
+ *     summary: Unarchive a skill topic
+ *     description: Puts an archived skill topic back in lists and pickers so new logs can use it again. Unarchiving a skill topic that is not archived changes nothing.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: skillId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: topicId
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string }
+ *                     name: { type: string }
+ *                     archivedAt: { type: string, format: date-time, nullable: true }
+ *       401: { description: Unauthorized }
+ *       404: { description: Skill or topic not found }
+ */
+router.post(
+  '/skills/:skillId/topics/:topicId/unarchive',
+  authenticate,
+  validate(topicIdParamSchema),
+  controller.setTopicArchived(false)
 );
 
 // ─── Intentions ────────────────────────────────────────────────────────────────
@@ -1338,13 +2241,15 @@ router.delete(
  *   get:
  *     tags: [Customization - Intentions]
  *     summary: List user's intentions
- *     description: Returns all user-owned intentions (no system defaults). Each item has usageCount, the number of your logs that use it.
+ *     description: Returns all user-owned intentions (no system defaults). Each item has usageCount, the number of your logs that use it. Archived items are left out unless includeArchived=true.
  *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - $ref: '#/components/parameters/IncludeArchived'
  *     responses:
  *       200: { description: Intentions retrieved }
  *       401: { description: Unauthorized }
  */
-router.get('/intentions', authenticate, controller.listIntentions);
+router.get('/intentions', authenticate, validate(listQuerySchema), controller.listIntentions);
 
 /** @openapi
  * /v1/customization/intentions:
@@ -1364,7 +2269,7 @@ router.get('/intentions', authenticate, controller.listIntentions);
  *     responses:
  *       201: { description: Intention created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1398,7 +2303,7 @@ router.post(
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1424,8 +2329,84 @@ router.put(
  *       204: { description: Deleted }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
- *       409: { description: "Intention is used in your logs: code ITEM_IN_USE, details.usageCount says how many" }
+ *       409: { description: "Intention is used in your logs: code ITEM_IN_USE, details.usageCount says how many and details.canArchive is true unless the item is already archived, so archive it instead" }
  */
 router.delete('/intentions/:id', authenticate, validate(idParamSchema), controller.deleteIntention);
+
+/**
+ * @openapi
+ * /v1/customization/intentions/{id}/archive:
+ *   post:
+ *     tags: [Customization - Intentions]
+ *     summary: Archive a intention
+ *     description: Hides the intention from lists and pickers but keeps it on your logs, which stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED). Archiving an archived intention changes nothing.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt set
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string }
+ *                     name: { type: string }
+ *                     archivedAt: { type: string, format: date-time, nullable: true }
+ *       401: { description: Unauthorized }
+ *       404: { description: Intention not found }
+ */
+router.post(
+  '/intentions/:id/archive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setIntentionArchived(true)
+);
+
+/**
+ * @openapi
+ * /v1/customization/intentions/{id}/unarchive:
+ *   post:
+ *     tags: [Customization - Intentions]
+ *     summary: Unarchive a intention
+ *     description: Puts an archived intention back in lists and pickers so new logs can use it again. Unarchiving a intention that is not archived changes nothing.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: The item with archivedAt null
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: string }
+ *                     name: { type: string }
+ *                     archivedAt: { type: string, format: date-time, nullable: true }
+ *       401: { description: Unauthorized }
+ *       404: { description: Intention not found }
+ */
+router.post(
+  '/intentions/:id/unarchive',
+  authenticate,
+  validate(idParamSchema),
+  controller.setIntentionArchived(false)
+);
 
 export default router;

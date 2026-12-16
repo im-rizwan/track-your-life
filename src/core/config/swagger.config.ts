@@ -49,6 +49,14 @@ const swaggerDefinition = {
         schema: { type: 'string', minLength: 1, maxLength: 255 },
         example: '3f1c9a52-6a8e-4c4e-9a0e-1d2b7f6c8e41',
       },
+      IncludeArchived: {
+        in: 'query',
+        name: 'includeArchived',
+        required: false,
+        description:
+          'Set to true to list your archived items too (archivedAt is set on them). Archived items are left out by default.',
+        schema: { type: 'string', enum: ['true', 'false'], default: 'false' },
+      },
     },
     securitySchemes: {
       BearerAuth: {
@@ -198,6 +206,13 @@ const swaggerDefinition = {
           isDefault: { type: 'boolean', example: true },
           isActive: { type: 'boolean', example: true },
           userId: { type: 'string', nullable: true },
+          archivedAt: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description:
+              'When you archived the item; null if it is not archived. Archived items keep their logs but new logs cannot use them',
+          },
           usageCount: {
             type: 'integer',
             example: 14,

@@ -67,6 +67,19 @@ components:
         minLength: 1
         maxLength: 255
       example: 3f1c9a52-6a8e-4c4e-9a0e-1d2b7f6c8e41
+    IncludeArchived:
+      in: query
+      name: includeArchived
+      required: false
+      description: >-
+        Set to true to list your archived items too (archivedAt is set on them).
+        Archived items are left out by default.
+      schema:
+        type: string
+        enum:
+          - 'true'
+          - 'false'
+        default: 'false'
   securitySchemes:
     BearerAuth:
       type: http
@@ -233,6 +246,13 @@ components:
         userId:
           type: string
           nullable: true
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            When you archived the item; null if it is not archived. Archived
+            items keep their logs but new logs cannot use them
         usageCount:
           type: integer
           example: 14
@@ -1147,8 +1167,11 @@ paths:
       description: >-
         Returns system defaults (isDefault=true) merged with user's custom
         items. Each item has usageCount, the number of your logs that use it.
+        Archived items are left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Prayer locations retrieved successfully
@@ -1192,9 +1215,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/prayer-locations/{id}:
@@ -1234,9 +1259,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1264,7 +1291,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/prayer-locations/{id}/archive:
+    post:
+      tags:
+        - Customization - Prayer Locations
+      summary: Archive a custom prayer location
+      description: >-
+        Hides the prayer location from lists and pickers but keeps it on your
+        logs, which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived prayer location changes nothing.
+        Only your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/prayer-locations/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Prayer Locations
+      summary: Unarchive a custom prayer location
+      description: >-
+        Puts an archived prayer location back in lists and pickers so new logs
+        can use it again. Unarchiving a prayer location that is not archived
+        changes nothing. Only your own items can be unarchived; built-in items
+        return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/other-prayer-types:
     get:
       tags:
@@ -1273,9 +1375,11 @@ paths:
       description: >-
         Returns system defaults (Tahajjud, Duha, Witr, etc.) merged with user's
         custom types. Each item has usageCount, the number of your logs that use
-        it.
+        it. Archived items are left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Other prayer types retrieved
@@ -1335,9 +1439,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/other-prayer-types/{id}:
@@ -1376,9 +1482,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1403,7 +1511,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/other-prayer-types/{id}/archive:
+    post:
+      tags:
+        - Customization - Other Prayer Types
+      summary: Archive a custom other prayer type
+      description: >-
+        Hides the other prayer type from lists and pickers but keeps it on your
+        logs, which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived other prayer type changes nothing.
+        Only your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/other-prayer-types/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Other Prayer Types
+      summary: Unarchive a custom other prayer type
+      description: >-
+        Puts an archived other prayer type back in lists and pickers so new logs
+        can use it again. Unarchiving a other prayer type that is not archived
+        changes nothing. Only your own items can be unarchived; built-in items
+        return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/dhikr-types:
     get:
       tags:
@@ -1413,9 +1596,12 @@ paths:
         Returns system defaults merged with user's custom dhikr types. Built-in
         dhikr types carry arabicText, the Arabic shown on the counter; items
         people add have arabicText null. Each item has usageCount, the number of
-        your logs that use it.
+        your logs that use it. Archived items are left out unless
+        includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Dhikr types retrieved
@@ -1466,9 +1652,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/dhikr-types/{id}:
@@ -1507,9 +1695,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1534,7 +1724,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/dhikr-types/{id}/archive:
+    post:
+      tags:
+        - Customization - Dhikr Types
+      summary: Archive a custom dhikr type
+      description: >-
+        Hides the dhikr type from lists and pickers but keeps it on your logs,
+        which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived dhikr type changes nothing. Only
+        your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/dhikr-types/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Dhikr Types
+      summary: Unarchive a custom dhikr type
+      description: >-
+        Puts an archived dhikr type back in lists and pickers so new logs can
+        use it again. Unarchiving a dhikr type that is not archived changes
+        nothing. Only your own items can be unarchived; built-in items return
+        403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/fasting-types:
     get:
       tags:
@@ -1542,9 +1807,12 @@ paths:
       summary: List fasting types
       description: >-
         Returns system defaults merged with user's custom fasting types. Each
-        item has usageCount, the number of your logs that use it.
+        item has usageCount, the number of your logs that use it. Archived items
+        are left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Fasting types retrieved
@@ -1576,9 +1844,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/fasting-types/{id}:
@@ -1617,9 +1887,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1644,7 +1916,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/fasting-types/{id}/archive:
+    post:
+      tags:
+        - Customization - Fasting Types
+      summary: Archive a custom fasting type
+      description: >-
+        Hides the fasting type from lists and pickers but keeps it on your logs,
+        which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived fasting type changes nothing. Only
+        your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/fasting-types/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Fasting Types
+      summary: Unarchive a custom fasting type
+      description: >-
+        Puts an archived fasting type back in lists and pickers so new logs can
+        use it again. Unarchiving a fasting type that is not archived changes
+        nothing. Only your own items can be unarchived; built-in items return
+        403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/charity-types:
     get:
       tags:
@@ -1652,9 +1999,12 @@ paths:
       summary: List charity types
       description: >-
         Returns system defaults merged with user's custom charity types. Each
-        item has usageCount, the number of your logs that use it.
+        item has usageCount, the number of your logs that use it. Archived items
+        are left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Charity types retrieved
@@ -1686,9 +2036,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/charity-types/{id}:
@@ -1727,9 +2079,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1754,7 +2108,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/charity-types/{id}/archive:
+    post:
+      tags:
+        - Customization - Charity Types
+      summary: Archive a custom charity type
+      description: >-
+        Hides the charity type from lists and pickers but keeps it on your logs,
+        which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived charity type changes nothing. Only
+        your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/charity-types/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Charity Types
+      summary: Unarchive a custom charity type
+      description: >-
+        Puts an archived charity type back in lists and pickers so new logs can
+        use it again. Unarchiving a charity type that is not archived changes
+        nothing. Only your own items can be unarchived; built-in items return
+        403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/islamic-study-subjects:
     get:
       tags:
@@ -1762,9 +2191,12 @@ paths:
       summary: List Islamic study subjects
       description: >-
         Returns system defaults merged with user's custom subjects. Each item
-        has usageCount, the number of your logs that use it.
+        has usageCount, the number of your logs that use it. Archived items are
+        left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Islamic study subjects retrieved
@@ -1796,9 +2228,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/islamic-study-subjects/{id}:
@@ -1837,9 +2271,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1864,7 +2300,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/islamic-study-subjects/{id}/archive:
+    post:
+      tags:
+        - Customization - Islamic Study Subjects
+      summary: Archive a custom Islamic study subject
+      description: >-
+        Hides the Islamic study subject from lists and pickers but keeps it on
+        your logs, which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived Islamic study subject changes
+        nothing. Only your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/islamic-study-subjects/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Islamic Study Subjects
+      summary: Unarchive a custom Islamic study subject
+      description: >-
+        Puts an archived Islamic study subject back in lists and pickers so new
+        logs can use it again. Unarchiving a Islamic study subject that is not
+        archived changes nothing. Only your own items can be unarchived;
+        built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/study-modes:
     get:
       tags:
@@ -1872,9 +2383,12 @@ paths:
       summary: List study modes
       description: >-
         Returns system defaults merged with user's custom study modes. Each item
-        has usageCount, the number of your logs that use it.
+        has usageCount, the number of your logs that use it. Archived items are
+        left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Study modes retrieved
@@ -1906,9 +2420,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/study-modes/{id}:
@@ -1947,9 +2463,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1974,7 +2492,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/study-modes/{id}/archive:
+    post:
+      tags:
+        - Customization - Study Modes
+      summary: Archive a custom study mode
+      description: >-
+        Hides the study mode from lists and pickers but keeps it on your logs,
+        which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived study mode changes nothing. Only
+        your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/study-modes/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Study Modes
+      summary: Unarchive a custom study mode
+      description: >-
+        Puts an archived study mode back in lists and pickers so new logs can
+        use it again. Unarchiving a study mode that is not archived changes
+        nothing. Only your own items can be unarchived; built-in items return
+        403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/fitness-activities:
     get:
       tags:
@@ -1982,9 +2575,12 @@ paths:
       summary: List fitness activities
       description: >-
         Returns system defaults merged with user's custom fitness activities.
-        Each item has usageCount, the number of your logs that use it.
+        Each item has usageCount, the number of your logs that use it. Archived
+        items are left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Fitness activities retrieved
@@ -2016,9 +2612,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/fitness-activities/{id}:
@@ -2057,9 +2655,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2084,7 +2684,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/fitness-activities/{id}/archive:
+    post:
+      tags:
+        - Customization - Fitness Activities
+      summary: Archive a custom fitness activity
+      description: >-
+        Hides the fitness activity from lists and pickers but keeps it on your
+        logs, which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived fitness activity changes nothing.
+        Only your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/fitness-activities/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Fitness Activities
+      summary: Unarchive a custom fitness activity
+      description: >-
+        Puts an archived fitness activity back in lists and pickers so new logs
+        can use it again. Unarchiving a fitness activity that is not archived
+        changes nothing. Only your own items can be unarchived; built-in items
+        return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/nutrition-foods:
     get:
       tags:
@@ -2092,9 +2767,12 @@ paths:
       summary: List nutrition foods
       description: >-
         Returns system defaults merged with user's custom nutrition foods. Each
-        item has usageCount, the number of your logs that use it.
+        item has usageCount, the number of your logs that use it. Archived items
+        are left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Nutrition foods retrieved
@@ -2126,9 +2804,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/nutrition-foods/{id}:
@@ -2167,9 +2847,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2194,7 +2876,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/nutrition-foods/{id}/archive:
+    post:
+      tags:
+        - Customization - Nutrition Foods
+      summary: Archive a custom nutrition food
+      description: >-
+        Hides the nutrition food from lists and pickers but keeps it on your
+        logs, which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived nutrition food changes nothing.
+        Only your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/nutrition-foods/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Nutrition Foods
+      summary: Unarchive a custom nutrition food
+      description: >-
+        Puts an archived nutrition food back in lists and pickers so new logs
+        can use it again. Unarchiving a nutrition food that is not archived
+        changes nothing. Only your own items can be unarchived; built-in items
+        return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/fitrah-practices:
     get:
       tags:
@@ -2202,9 +2959,12 @@ paths:
       summary: List fitrah practices
       description: >-
         Returns system defaults merged with user's custom fitrah practices. Each
-        item has usageCount, the number of your logs that use it.
+        item has usageCount, the number of your logs that use it. Archived items
+        are left out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Fitrah practices retrieved
@@ -2236,9 +2996,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/fitrah-practices/{id}:
@@ -2277,9 +3039,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2304,7 +3068,82 @@ paths:
         '409':
           description: >-
             Item is used in your logs: code ITEM_IN_USE, details.usageCount says
-            how many
+            how many and details.canArchive is true unless the item is already
+            archived, so archive it instead
+  /v1/customization/fitrah-practices/{id}/archive:
+    post:
+      tags:
+        - Customization - Fitrah Practices
+      summary: Archive a custom fitrah practice
+      description: >-
+        Hides the fitrah practice from lists and pickers but keeps it on your
+        logs, which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived fitrah practice changes nothing.
+        Only your own items can be archived; built-in items return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
+  /v1/customization/fitrah-practices/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Fitrah Practices
+      summary: Unarchive a custom fitrah practice
+      description: >-
+        Puts an archived fitrah practice back in lists and pickers so new logs
+        can use it again. Unarchiving a fitrah practice that is not archived
+        changes nothing. Only your own items can be unarchived; built-in items
+        return 403.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/CustomizationItem'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Cannot modify system defaults
+        '404':
+          description: Not found
   /v1/customization/skills:
     get:
       tags:
@@ -2312,9 +3151,12 @@ paths:
       summary: List user's skills
       description: >-
         Returns all user-owned skills (no system defaults). Each item has
-        usageCount, the number of your logs that use it.
+        usageCount, the number of your logs that use it. Archived items are left
+        out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Skills retrieved
@@ -2346,9 +3188,10 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
   /v1/customization/skills/{id}:
@@ -2385,9 +3228,10 @@ paths:
         '404':
           description: Skill not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
     delete:
@@ -2413,13 +3257,101 @@ paths:
         '409':
           description: >-
             Skill is used in your logs: code ITEM_IN_USE, details.usageCount
-            says how many
+            says how many and details.canArchive is true unless the item is
+            already archived, so archive it instead
+  /v1/customization/skills/{id}/archive:
+    post:
+      tags:
+        - Customization - Skills
+      summary: Archive a skill
+      description: >-
+        Hides the skill from lists and pickers but keeps it on your logs, which
+        stay readable and editable; new logs can't use it (422 ITEM_ARCHIVED).
+        Archiving an archived skill changes nothing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      archivedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+        '401':
+          description: Unauthorized
+        '404':
+          description: Skill not found
+  /v1/customization/skills/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Skills
+      summary: Unarchive a skill
+      description: >-
+        Puts an archived skill back in lists and pickers so new logs can use it
+        again. Unarchiving a skill that is not archived changes nothing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      archivedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+        '401':
+          description: Unauthorized
+        '404':
+          description: Skill not found
   /v1/customization/skills/{skillId}/topics:
     get:
       tags:
         - Customization - Skills
       summary: List topics for a skill
-      description: Each item has usageCount, the number of your logs that use it.
+      description: >-
+        Each item has usageCount, the number of your logs that use it. Archived
+        items are left out unless includeArchived=true.
       security:
         - BearerAuth: []
       parameters:
@@ -2429,6 +3361,7 @@ paths:
           schema:
             type: string
           description: Parent skill ID
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Skill topics retrieved
@@ -2491,9 +3424,11 @@ paths:
         '404':
           description: Skill not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another topic in this skill: null
+          description: >-
+            The name is already used, ignoring case, by another topic in this
+            skill. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/skills/{skillId}/topics/{topicId}:
@@ -2535,9 +3470,11 @@ paths:
         '404':
           description: Topic not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another topic in this skill: null
+          description: >-
+            The name is already used, ignoring case, by another topic in this
+            skill. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error (name must be 2 to 100 characters)
     delete:
@@ -2568,7 +3505,104 @@ paths:
         '409':
           description: >-
             Topic is used in your logs: code ITEM_IN_USE, details.usageCount
-            says how many
+            says how many and details.canArchive is true unless the item is
+            already archived, so archive it instead
+  /v1/customization/skills/{skillId}/topics/{topicId}/archive:
+    post:
+      tags:
+        - Customization - Skills
+      summary: Archive a skill topic
+      description: >-
+        Hides the skill topic from lists and pickers but keeps it on your logs,
+        which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived skill topic changes nothing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: skillId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: topicId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      archivedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+        '401':
+          description: Unauthorized
+        '404':
+          description: Skill or topic not found
+  /v1/customization/skills/{skillId}/topics/{topicId}/unarchive:
+    post:
+      tags:
+        - Customization - Skills
+      summary: Unarchive a skill topic
+      description: >-
+        Puts an archived skill topic back in lists and pickers so new logs can
+        use it again. Unarchiving a skill topic that is not archived changes
+        nothing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: skillId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: topicId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      archivedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+        '401':
+          description: Unauthorized
+        '404':
+          description: Skill or topic not found
   /v1/customization/intentions:
     get:
       tags:
@@ -2576,9 +3610,12 @@ paths:
       summary: List user's intentions
       description: >-
         Returns all user-owned intentions (no system defaults). Each item has
-        usageCount, the number of your logs that use it.
+        usageCount, the number of your logs that use it. Archived items are left
+        out unless includeArchived=true.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IncludeArchived'
       responses:
         '200':
           description: Intentions retrieved
@@ -2610,9 +3647,10 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
   /v1/customization/intentions/{id}:
@@ -2649,9 +3687,10 @@ paths:
         '404':
           description: Intention not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
     delete:
@@ -2677,7 +3716,93 @@ paths:
         '409':
           description: >-
             Intention is used in your logs: code ITEM_IN_USE, details.usageCount
-            says how many
+            says how many and details.canArchive is true unless the item is
+            already archived, so archive it instead
+  /v1/customization/intentions/{id}/archive:
+    post:
+      tags:
+        - Customization - Intentions
+      summary: Archive a intention
+      description: >-
+        Hides the intention from lists and pickers but keeps it on your logs,
+        which stay readable and editable; new logs can't use it (422
+        ITEM_ARCHIVED). Archiving an archived intention changes nothing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      archivedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+        '401':
+          description: Unauthorized
+        '404':
+          description: Intention not found
+  /v1/customization/intentions/{id}/unarchive:
+    post:
+      tags:
+        - Customization - Intentions
+      summary: Unarchive a intention
+      description: >-
+        Puts an archived intention back in lists and pickers so new logs can use
+        it again. Unarchiving a intention that is not archived changes nothing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item with archivedAt null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      archivedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+        '401':
+          description: Unauthorized
+        '404':
+          description: Intention not found
   /v1/health:
     get:
       tags:
@@ -3256,6 +4381,10 @@ paths:
       tags:
         - Reference
       summary: Get list of countries
+      description: >
+        Every country and territory in ISO 3166-1 (250 entries including Kosovo,
+        XK), as { name, code }, sorted by name. Onboarding and profile updates
+        still accept any country text.
       security:
         - BearerAuth: []
       responses:
@@ -3524,7 +4653,9 @@ paths:
             PRAYER_ALREADY_LOGGED); update the existing log instead. Zuhr and
             Jumu'ah count as one prayer on a Friday
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/prayers/daily/{id}:
     get:
       tags:
@@ -3610,7 +4741,10 @@ paths:
             PRAYER_ALREADY_LOGGED). Zuhr and Jumu'ah count as one prayer on a
             Friday
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Daily Prayers
@@ -3706,7 +4840,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/prayers/other/{id}:
     get:
       tags:
@@ -3776,7 +4912,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Other Prayers
@@ -4066,7 +5205,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/dhikr/{id}:
     get:
       tags:
@@ -4132,7 +5273,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Dhikr
@@ -4221,7 +5365,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/fasting/{id}:
     get:
       tags:
@@ -4283,7 +5429,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Fasting
@@ -4372,7 +5521,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/charity/{id}:
     get:
       tags:
@@ -4434,7 +5585,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Charity
@@ -4531,7 +5685,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/islamic-study/{id}:
     get:
       tags:
@@ -4599,7 +5755,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Islamic Study
@@ -4695,7 +5854,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/skills/{id}:
     get:
       tags:
@@ -4764,7 +5925,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Skill Progress
@@ -4867,7 +6031,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/fitness/{id}:
     get:
       tags:
@@ -4944,7 +6110,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Fitness
@@ -5036,7 +6205,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/nutrition/{id}:
     get:
       tags:
@@ -5102,7 +6273,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Nutrition
@@ -5373,7 +6547,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/fitrah-practices/{id}:
     get:
       tags:
@@ -5438,7 +6614,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Fitrah Practices
@@ -5535,7 +6714,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the task uses an intention you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/tasks/{id}:
     get:
       tags:
@@ -5608,7 +6789,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the task is switched to an intention you
+            archived (code ITEM_ARCHIVED, details.field and details.id). Keeping
+            the intention the task already has still saves after it is archived
     delete:
       tags:
         - Tracking - Tasks
@@ -5708,7 +6892,9 @@ paths:
         '401':
           description: Unauthorized
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log uses an item you archived (code
+            ITEM_ARCHIVED, details.field and details.id); unarchive it first
   /v1/tracking/intentions/{id}:
     get:
       tags:
@@ -5779,7 +6965,10 @@ paths:
         '404':
           description: Not found
         '422':
-          description: Validation error
+          description: >-
+            Validation error, or the log is switched to an item you archived
+            (code ITEM_ARCHIVED, details.field and details.id). Keeping an item
+            the log already has still saves after it is archived
     delete:
       tags:
         - Tracking - Intentions
