@@ -67,6 +67,12 @@ const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 /**
  * A new log can't use an archived list item. A log that already uses it keeps
  * it, so an edit that sends the same item again (keptId) still saves.
+ *
+ * This checks the item as it was read, and the log is saved by a later
+ * query, so an archive that lands between the two lets that one log use the
+ * item. That is accepted: the result is a log on an archived item, which
+ * older logs already are, and nothing is lost. (A delete in the same gap is
+ * refused by the database instead; see the customization service.)
  */
 function assertNotArchived(
   item: { id: string; archivedAt: Date | null },

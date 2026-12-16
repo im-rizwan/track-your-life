@@ -1,7 +1,9 @@
 -- Items that logs or tasks still use can no longer be deleted, even if a log
--- is saved between the app's usage check and the delete. NO ACTION (not
--- RESTRICT) is checked at the end of the statement, so deleting a whole
--- account, which removes the items and their logs together, still works.
+-- is saved between the app's usage check and the delete. Deleting a whole
+-- account still works, because the account's logs and items are removed by
+-- the same cascade from the User row and Postgres checks these keys only
+-- after that cascade has run. RESTRICT would behave the same here, as the
+-- other logs' keys to their items (DhikrLog and others) already show.
 
 -- DropForeignKey
 ALTER TABLE "DailyPrayerLog" DROP CONSTRAINT "DailyPrayerLog_prayerLocationId_fkey";
