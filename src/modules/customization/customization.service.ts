@@ -34,6 +34,16 @@ export const LIST_ITEM_LABEL: Record<BuiltInListModel, string> = {
   fitrahPractice: 'Fitrah practice',
 };
 
+/**
+ * 409 for a name that's taken. When an archived item of the person's holds
+ * the name, details say so and give its id, so the app can offer Unarchive.
+ * The code and message stay the same either way.
+ */
+function duplicateError(clash: ArchivableItem): AppError {
+  const details = clash.archivedAt ? { archived: true, id: clash.id } : undefined;
+  return new AppError(409, DUPLICATE_MSG, true, undefined, details);
+}
+
 function handleUniqueError(error: unknown): never {
   if (error instanceof PrismaClientKnownRequestError && error.code === 'P2002') {
     throw new ConflictError(DUPLICATE_MSG);
@@ -122,9 +132,8 @@ export class CustomizationService {
     excludeId?: string
   ): Promise<void> {
     if (name === undefined) return;
-    if (await this.repo.findListNameClash(model, userId, name, excludeId)) {
-      throw new ConflictError(DUPLICATE_MSG);
-    }
+    const clash = await this.repo.findListNameClash(model, userId, name, excludeId);
+    if (clash) throw duplicateError(clash);
   }
 
   // ─── Generic helpers for system-default entities ─────────────────────────────
@@ -600,8 +609,8 @@ export class CustomizationService {
   }
 
   async createSkill(userId: string, data: { name: string }) {
-    if (await this.repo.findSkillNameClash(userId, data.name))
-      throw new ConflictError(DUPLICATE_MSG);
+    const clash = await this.repo.findSkillNameClash(userId, data.name);
+    if (clash) throw duplicateError(clash);
     try {
       return await this.repo.createSkill(userId, data);
     } catch (error) {
@@ -612,9 +621,8 @@ export class CustomizationService {
   async updateSkill(id: string, userId: string, data: { name: string }) {
     const item = await this.repo.findSkillById(id, userId);
     if (!item) throw new NotFoundError('Skill not found');
-    if (await this.repo.findSkillNameClash(userId, data.name, id)) {
-      throw new ConflictError(DUPLICATE_MSG);
-    }
+    const clash = await this.repo.findSkillNameClash(userId, data.name, id);
+    if (clash) throw duplicateError(clash);
     try {
       return await this.repo.updateSkill(id, data);
     } catch (error) {
@@ -648,8 +656,8 @@ export class CustomizationService {
   async createTopic(skillId: string, userId: string, data: CreateSkillTopicDto) {
     const skill = await this.repo.findSkillById(skillId, userId);
     if (!skill) throw new NotFoundError('Skill not found');
-    if (await this.repo.findTopicNameClash(skillId, data.name))
-      throw new ConflictError(DUPLICATE_MSG);
+    const clash = await this.repo.findTopicNameClash(skillId, data.name);
+    if (clash) throw duplicateError(clash);
     try {
       return await this.repo.createTopic(skillId, data);
     } catch (error) {
@@ -662,11 +670,9 @@ export class CustomizationService {
     if (!skill) throw new NotFoundError('Skill not found');
     const topic = await this.repo.findTopicById(topicId, skillId);
     if (!topic) throw new NotFoundError('Skill topic not found');
-    if (
-      data.name !== undefined &&
-      (await this.repo.findTopicNameClash(skillId, data.name, topicId))
-    ) {
-      throw new ConflictError(DUPLICATE_MSG);
+    if (data.name !== undefined) {
+      const clash = await this.repo.findTopicNameClash(skillId, data.name, topicId);
+      if (clash) throw duplicateError(clash);
     }
     try {
       return await this.repo.updateTopic(topicId, data);
@@ -699,9 +705,8 @@ export class CustomizationService {
   }
 
   async createIntention(userId: string, data: { name: string }) {
-    if (await this.repo.findIntentionNameClash(userId, data.name)) {
-      throw new ConflictError(DUPLICATE_MSG);
-    }
+    const clash = await this.repo.findIntentionNameClash(userId, data.name);
+    if (clash) throw duplicateError(clash);
     try {
       return await this.repo.createIntention(userId, data);
     } catch (error) {
@@ -712,9 +717,8 @@ export class CustomizationService {
   async updateIntention(id: string, userId: string, data: { name: string }) {
     const item = await this.repo.findIntentionById(id, userId);
     if (!item) throw new NotFoundError('Intention not found');
-    if (await this.repo.findIntentionNameClash(userId, data.name, id)) {
-      throw new ConflictError(DUPLICATE_MSG);
-    }
+    const clash = await this.repo.findIntentionNameClash(userId, data.name, id);
+    if (clash) throw duplicateError(clash);
     try {
       return await this.repo.updateIntention(id, data);
     } catch (error) {

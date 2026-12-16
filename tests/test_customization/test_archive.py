@@ -154,12 +154,45 @@ def test_archived_topics_are_left_out_of_the_topic_list(api_client, auth_headers
     assert topic["id"] in _ids(api_client, auth_headers, list_url, includeArchived="true")
 
 
-def test_archived_name_stays_taken(api_client, auth_headers):
-    """An archived item keeps its name, so a new item can't take it; unarchive it instead."""
-    item, list_url, item_url = _create(api_client, auth_headers, "dhikr-types")
+@pytest.mark.parametrize("kind", ["dhikr-types", "skills", "skill-topics", "intentions"])
+def test_archived_name_stays_taken(api_client, auth_headers, kind):
+    """An archived item keeps its name, so a new item can't take it; unarchive it instead.
+
+    The 409 keeps its code and message and adds details naming the archived
+    item, so the app can offer Unarchive. Renaming another item to that name
+    gets the same answer.
+    """
+    item, list_url, item_url = _create(api_client, auth_headers, kind)
     assert_success(api_client.post(f"{item_url}/archive", headers=auth_headers))
+    expected = {"archived": True, "id": item["id"]}
+
+    created = api_client.post(list_url, json={"name": item["name"].upper()}, headers=auth_headers)
+    body = assert_error(created, 409, "OPERATIONAL_ERROR")
+    assert body["error"]["message"] == "An item with this name already exists"
+    assert body["error"]["details"] == expected
+
+    other = assert_created(
+        api_client.post(list_url, json={"name": "Some Other Name"}, headers=auth_headers)
+    )["data"]
+    update = api_client.patch if kind == "skill-topics" else api_client.put
+    renamed = update(f"{list_url}/{other['id']}", json={"name": item["name"]}, headers=auth_headers)
+    assert assert_error(renamed, 409)["error"]["details"] == expected
+
+
+@pytest.mark.parametrize("kind", ["dhikr-types", "skills", "skill-topics", "intentions"])
+def test_active_name_clash_has_no_details(api_client, auth_headers, kind):
+    item, list_url, _ = _create(api_client, auth_headers, kind)
     resp = api_client.post(list_url, json={"name": item["name"]}, headers=auth_headers)
-    assert_error(resp, 409)
+    assert "details" not in assert_error(resp, 409)["error"]
+
+
+def test_built_in_name_clash_has_no_details(api_client, auth_headers):
+    data = assert_success(api_client.get(f"{CUSTOM}/dhikr-types", headers=auth_headers))["data"]
+    built_in = next(item for item in data if item["isDefault"])
+    resp = api_client.post(
+        f"{CUSTOM}/dhikr-types", json={"name": built_in["name"]}, headers=auth_headers
+    )
+    assert "details" not in assert_error(resp, 409)["error"]
 
 
 @pytest.mark.parametrize("kind", ["skills", "skill-topics", "intentions", "dhikr-types"])

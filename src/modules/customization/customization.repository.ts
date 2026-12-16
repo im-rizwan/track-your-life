@@ -28,8 +28,8 @@ export type BuiltInListModel =
 type NameLookup = {
   findFirst(args: {
     where: Record<string, unknown>;
-    select: { id: true };
-  }): Promise<{ id: string } | null>;
+    select: typeof clashSelect;
+  }): Promise<ArchivableItem | null>;
 };
 
 // Where each list's items are used: the log model, its link field and how to keep it to one person.
@@ -83,6 +83,8 @@ type GroupByDelegate = {
   }): Promise<Array<Record<string, unknown> & { _count: { _all: number } }>>;
 };
 
+// A clash returns archivedAt too, so the 409 can say the name is held by an archived item.
+const clashSelect = { id: true, archivedAt: true } as const;
 const sameName = (name: string) => ({ equals: name, mode: 'insensitive' as const });
 const notSelf = (excludeId?: string) => (excludeId ? { NOT: { id: excludeId } } : {});
 
@@ -134,7 +136,10 @@ export class CustomizationRepository {
 
   // ─── Name clashes (case-insensitive) ───────────────────────────────────────
 
-  /** Finds one of the person's own items, or an active built-in, with the same name ignoring case. */
+  /**
+   * Finds one of the person's own items (archived ones too), or an active
+   * built-in, with the same name ignoring case.
+   */
   findListNameClash(model: BuiltInListModel, userId: string, name: string, excludeId?: string) {
     const delegate = prisma[model] as unknown as NameLookup;
     return delegate.findFirst({
@@ -143,28 +148,28 @@ export class CustomizationRepository {
         OR: [{ userId }, { userId: null, isActive: true }],
         ...notSelf(excludeId),
       },
-      select: { id: true },
+      select: clashSelect,
     });
   }
 
   findSkillNameClash(userId: string, name: string, excludeId?: string) {
     return prisma.skill.findFirst({
       where: { userId, name: sameName(name), ...notSelf(excludeId) },
-      select: { id: true },
+      select: clashSelect,
     });
   }
 
   findTopicNameClash(skillId: string, name: string, excludeId?: string) {
     return prisma.skillTopic.findFirst({
       where: { skillId, name: sameName(name), ...notSelf(excludeId) },
-      select: { id: true },
+      select: clashSelect,
     });
   }
 
   findIntentionNameClash(userId: string, name: string, excludeId?: string) {
     return prisma.intention.findFirst({
       where: { userId, name: sameName(name), ...notSelf(excludeId) },
-      select: { id: true },
+      select: clashSelect,
     });
   }
 

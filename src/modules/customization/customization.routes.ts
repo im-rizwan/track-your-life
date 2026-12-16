@@ -82,7 +82,7 @@ router.get(
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -119,7 +119,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -283,7 +283,7 @@ router.get(
  *     responses:
  *       201: { description: Created successfully }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -319,7 +319,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -480,7 +480,7 @@ router.get('/dhikr-types', authenticate, validate(listQuerySchema), controller.l
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -515,7 +515,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -652,7 +652,7 @@ router.get('/fasting-types', authenticate, validate(listQuerySchema), controller
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -687,7 +687,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -824,7 +824,7 @@ router.get('/charity-types', authenticate, validate(listQuerySchema), controller
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -859,7 +859,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1001,7 +1001,7 @@ router.get(
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1036,7 +1036,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1173,7 +1173,7 @@ router.get('/study-modes', authenticate, validate(listQuerySchema), controller.l
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1208,7 +1208,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1350,7 +1350,7 @@ router.get(
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1385,7 +1385,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1527,7 +1527,7 @@ router.get(
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1562,7 +1562,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1704,7 +1704,7 @@ router.get(
  *     responses:
  *       201: { description: Created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -1739,7 +1739,7 @@ router.post(
  *       401: { description: Unauthorized }
  *       403: { description: Cannot modify system defaults }
  *       404: { description: Not found }
- *       409: { description: The name is already used, ignoring case, by one of your items or a built-in item }
+ *       409: { description: "The name is already used, ignoring case, by one of your items or a built-in item. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(
@@ -1876,7 +1876,7 @@ router.get('/skills', authenticate, validate(listQuerySchema), controller.listSk
  *     responses:
  *       201: { description: Skill created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post('/skills', authenticate, validate(createSkillSchema), controller.createSkill);
@@ -1905,7 +1905,7 @@ router.post('/skills', authenticate, validate(createSkillSchema), controller.cre
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put('/skills/:id', authenticate, validate(updateSkillSchema), controller.updateSkill);
@@ -2073,7 +2073,7 @@ router.get(
  *       201: { description: Topic created }
  *       401: { description: Unauthorized }
  *       404: { description: Skill not found }
- *       409: { description: The name is already used, ignoring case, by another topic in this skill }
+ *       409: { description: "The name is already used, ignoring case, by another topic in this skill. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -2111,7 +2111,7 @@ router.post(
  *       200: { description: Topic updated }
  *       401: { description: Unauthorized }
  *       404: { description: Topic not found }
- *       409: { description: The name is already used, ignoring case, by another topic in this skill }
+ *       409: { description: "The name is already used, ignoring case, by another topic in this skill. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error (name must be 2 to 100 characters) }
  */
 router.patch(
@@ -2269,7 +2269,7 @@ router.get('/intentions', authenticate, validate(listQuerySchema), controller.li
  *     responses:
  *       201: { description: Intention created }
  *       401: { description: Unauthorized }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.post(
@@ -2303,7 +2303,7 @@ router.post(
  *       200: { description: Updated }
  *       401: { description: Unauthorized }
  *       404: { description: Intention not found }
- *       409: { description: The name is already used, ignoring case, by another of your items }
+ *       409: { description: "The name is already used, ignoring case, by another of your items. If one of your archived items holds the name, details.archived is true and details.id is that item, so unarchive it instead" }
  *       422: { description: Validation error }
  */
 router.put(

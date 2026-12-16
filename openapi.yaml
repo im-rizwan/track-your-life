@@ -1215,9 +1215,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/prayer-locations/{id}:
@@ -1257,9 +1259,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1435,9 +1439,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/other-prayer-types/{id}:
@@ -1476,9 +1482,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1644,9 +1652,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/dhikr-types/{id}:
@@ -1685,9 +1695,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -1832,9 +1844,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/fasting-types/{id}:
@@ -1873,9 +1887,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2020,9 +2036,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/charity-types/{id}:
@@ -2061,9 +2079,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2208,9 +2228,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/islamic-study-subjects/{id}:
@@ -2249,9 +2271,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2396,9 +2420,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/study-modes/{id}:
@@ -2437,9 +2463,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2584,9 +2612,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/fitness-activities/{id}:
@@ -2625,9 +2655,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2772,9 +2804,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/nutrition-foods/{id}:
@@ -2813,9 +2847,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -2960,9 +2996,11 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/fitrah-practices/{id}:
@@ -3001,9 +3039,11 @@ paths:
         '404':
           description: Not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by one of your items or a built-in item: null
+          description: >-
+            The name is already used, ignoring case, by one of your items or a
+            built-in item. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
     delete:
@@ -3148,9 +3188,10 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
   /v1/customization/skills/{id}:
@@ -3187,9 +3228,10 @@ paths:
         '404':
           description: Skill not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
     delete:
@@ -3382,9 +3424,11 @@ paths:
         '404':
           description: Skill not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another topic in this skill: null
+          description: >-
+            The name is already used, ignoring case, by another topic in this
+            skill. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error
   /v1/customization/skills/{skillId}/topics/{topicId}:
@@ -3426,9 +3470,11 @@ paths:
         '404':
           description: Topic not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another topic in this skill: null
+          description: >-
+            The name is already used, ignoring case, by another topic in this
+            skill. If one of your archived items holds the name,
+            details.archived is true and details.id is that item, so unarchive
+            it instead
         '422':
           description: Validation error (name must be 2 to 100 characters)
     delete:
@@ -3601,9 +3647,10 @@ paths:
         '401':
           description: Unauthorized
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
   /v1/customization/intentions/{id}:
@@ -3640,9 +3687,10 @@ paths:
         '404':
           description: Intention not found
         '409':
-          description: The name is already used
-          ignoring case: null
-          by another of your items: null
+          description: >-
+            The name is already used, ignoring case, by another of your items.
+            If one of your archived items holds the name, details.archived is
+            true and details.id is that item, so unarchive it instead
         '422':
           description: Validation error
     delete:
