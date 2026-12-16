@@ -58,4 +58,4 @@ def test_remove_in_use_returns_count(api_client, auth_headers):
     assert resp.status_code == 409, resp.text
     error = resp.json()["error"]
     assert error["code"] == "ITEM_IN_USE"
-    assert error["details"] == {"usageCount": 1}
+    assert error["details"] == {"usageCount": 1, "canArchive": True}
