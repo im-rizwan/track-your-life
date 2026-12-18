@@ -1982,6 +1982,7 @@ router.get('/tasks', authenticate, validate(listTaskSchema), controller.listTask
  *   post:
  *     tags: [Tracking - Tasks]
  *     summary: Create a task
+ *     description: A task is planned for one day, which can be in the past year or up to a year ahead.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1997,7 +1998,7 @@ router.get('/tasks', authenticate, validate(listTaskSchema), controller.listTask
  *               intentionId: { type: string }
  *               taskPriorityId: { type: string }
  *               taskStatusId: { type: string }
- *               date: { type: string, format: date }
+ *               date: { type: string, format: date, description: "The day the task is planned for, from 1 year ago up to 1 year ahead (tasks can be planned for days to come)" }
  *               notes: { type: string, maxLength: 500 }
  *     responses:
  *       201: { description: Created }
@@ -2052,7 +2053,7 @@ router.get('/tasks/:id', authenticate, validate(idParamSchema), controller.getTa
  *               intentionId: { type: string, nullable: true }
  *               taskPriorityId: { type: string, nullable: true }
  *               taskStatusId: { type: string, nullable: true }
- *               date: { type: string, format: date }
+ *               date: { type: string, format: date, description: "The day the task is planned for, from 1 year ago up to 1 year ahead (tasks can be planned for days to come)" }
  *               notes: { type: string, maxLength: 500, nullable: true }
  *     responses:
  *       200: { description: Updated }
