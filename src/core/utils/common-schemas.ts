@@ -83,6 +83,25 @@ export const trackingDateSchema = calendarDateSchema().refine((date) => {
   return date <= maxDate && date >= oneYearAgoStr;
 }, 'Date must be between 1 year ago and today');
 
+// Date string for a task: YYYY-MM-DD, from 1 year ago up to 1 year ahead.
+//
+// A task is planned for a day, so unlike a log it can be in the future (the
+// app's "Coming up" list and its day picker). The lower bound matches logs;
+// the upper bound allows one extra day for time zones ahead of UTC, as
+// trackingDateSchema does.
+export const taskDateSchema = calendarDateSchema().refine((date) => {
+  const yearAheadUtc = new Date();
+  yearAheadUtc.setUTCFullYear(yearAheadUtc.getUTCFullYear() + 1);
+  yearAheadUtc.setUTCDate(yearAheadUtc.getUTCDate() + 1);
+  const maxDate = yearAheadUtc.toISOString().split('T')[0];
+
+  const oneYearAgo = new Date();
+  oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+  const oneYearAgoStr = oneYearAgo.toISOString().split('T')[0];
+
+  return date <= maxDate && date >= oneYearAgoStr;
+}, 'Date must be between 1 year ago and 1 year ahead');
+
 // Pagination + date filter for tracking list endpoints
 export const trackingPaginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

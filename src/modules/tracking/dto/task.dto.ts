@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   cuidSchema,
-  trackingDateSchema,
+  taskDateSchema,
   trackingPaginationSchema,
 } from '../../../core/utils/common-schemas';
 
@@ -11,7 +11,7 @@ export const createTaskSchema = z.object({
     intentionId: cuidSchema.optional(),
     taskPriorityId: cuidSchema.optional(),
     taskStatusId: cuidSchema.optional(),
-    date: trackingDateSchema,
+    date: taskDateSchema,
     notes: z.string().max(500).optional(),
   }),
 });
@@ -23,7 +23,7 @@ export const updateTaskSchema = z.object({
     intentionId: cuidSchema.nullable().optional(),
     taskPriorityId: cuidSchema.nullable().optional(),
     taskStatusId: cuidSchema.nullable().optional(),
-    date: trackingDateSchema.optional(),
+    date: taskDateSchema.optional(),
     notes: z.string().max(500).nullable().optional(),
   }),
 });
