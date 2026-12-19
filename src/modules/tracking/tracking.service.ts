@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { TrackingRepository } from './tracking.repository';
+import { findRangeInsights } from './insights';
 import {
   AppError,
   NotFoundError,
@@ -825,5 +826,10 @@ export class TrackingService {
 
   getDaysSummary(userId: string, startDate: string, endDate: string) {
     return this.repo.findDaysSummary(userId, startDate, endDate);
+  }
+
+  /** Calendars and report totals for the Rhythm views (see insights.ts for what counts). */
+  getRangeInsights(userId: string, startDate: string, endDate: string) {
+    return findRangeInsights(userId, startDate, endDate);
   }
 }
