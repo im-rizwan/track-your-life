@@ -70,7 +70,7 @@ import {
   updateIntentionLogSchema,
   listIntentionLogSchema,
 } from './dto/intention-log.dto';
-import { daySummarySchema, daysSummarySchema } from './dto/day-summary.dto';
+import { daySummarySchema, daysSummarySchema, rangeInsightsSchema } from './dto/day-summary.dto';
 
 const router = Router();
 const controller = new TrackingController();
@@ -181,6 +181,226 @@ router.get('/summary', authenticate, validate(daySummarySchema), controller.getD
  *       422: { description: Missing or invalid dates, endDate before startDate, or more than 366 days }
  */
 router.get('/summary/days', authenticate, validate(daysSummarySchema), controller.getDaysSummary);
+
+/**
+ * @openapi
+ * /v1/tracking/summary/insights:
+ *   get:
+ *     tags: [Tracking - Summary]
+ *     summary: Calendars and report totals over a range
+ *     description: >-
+ *       Everything the Rhythm calendars and reports show for a range, in one
+ *       call. Only what was logged is counted. A daily prayer logged as MISSED
+ *       is never counted, and Jumu'ah fills the Zuhr slot. A task counts only
+ *       once it is done (COMPLETED), on its own date. Health is sleep,
+ *       movement (fitness logged in minutes), food and fitrah. days lists only
+ *       days with something counted, oldest first; lists are largest first.
+ *       skills holds every skill not archived, and any archived one with
+ *       entries in the range. intentions holds every hold whose range overlaps
+ *       it, as the intentions list filter does. The range can be at most 366 days.
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: startDate
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-01' }
+ *       - in: query
+ *         name: endDate
+ *         required: true
+ *         schema: { type: string, format: date, example: '2026-12-31' }
+ *     responses:
+ *       200:
+ *         description: Range insights retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   required: [startDate, endDate, days, prayers, quran, dhikr, fasting, charity, study, skills, health, tasks, intentions]
+ *                   properties:
+ *                     startDate: { type: string, format: date }
+ *                     endDate: { type: string, format: date }
+ *                     days:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         required: [date, areas, prayers, quranVerses, tasksDone]
+ *                         properties:
+ *                           date: { type: string, format: date }
+ *                           areas:
+ *                             type: array
+ *                             description: The areas with something counted that day.
+ *                             items: { type: string, enum: [prayer, quran, dhikr, fasting, charity, study, skills, health, tasks] }
+ *                           prayers: { type: integer, description: 'How many of the five daily prayers were logged (0 to 5)' }
+ *                           quranVerses: { type: integer }
+ *                           tasksDone: { type: integer }
+ *                     prayers:
+ *                       type: object
+ *                       required: [logged, days, byPrayer, byStatus, byLocation, byRating, other]
+ *                       properties:
+ *                         logged: { type: integer, description: Daily prayers logged (not MISSED) }
+ *                         days: { type: integer, description: Days with a daily prayer logged }
+ *                         byPrayer:
+ *                           type: array
+ *                           description: Days each of the five was logged, Fajr to Isha.
+ *                           items:
+ *                             type: object
+ *                             required: [name, days]
+ *                             properties:
+ *                               name: { type: string, enum: [FAJR, ZUHR, ASR, MAGHRIB, ISHA] }
+ *                               days: { type: integer }
+ *                         byStatus:
+ *                           type: array
+ *                           items:
+ *                             type: object
+ *                             required: [name, label, count]
+ *                             properties:
+ *                               name: { type: string, example: PRAYED_ON_TIME }
+ *                               label: { type: string }
+ *                               count: { type: integer }
+ *                         byLocation:
+ *                           type: array
+ *                           items:
+ *                             type: object
+ *                             required: [id, name, isDefault, count]
+ *                             properties:
+ *                               id: { type: string }
+ *                               name: { type: string }
+ *                               isDefault: { type: boolean }
+ *                               count: { type: integer }
+ *                         byRating:
+ *                           type: array
+ *                           description: Prayers by focus rating, 5 first; ratings with none are left out.
+ *                           items:
+ *                             type: object
+ *                             required: [rating, count]
+ *                             properties:
+ *                               rating: { type: integer, minimum: 1, maximum: 5 }
+ *                               count: { type: integer }
+ *                         other: { type: array, items: { type: object, required: [id, name, isDefault, count, days], properties: { id: { type: string }, name: { type: string }, isDefault: { type: boolean }, count: { type: integer }, days: { type: integer } } } }
+ *                     quran:
+ *                       type: object
+ *                       required: [verses, days, byActivity, bySurah]
+ *                       properties:
+ *                         verses: { type: integer }
+ *                         days: { type: integer }
+ *                         byActivity:
+ *                           type: array
+ *                           items:
+ *                             type: object
+ *                             required: [name, label, verses]
+ *                             properties:
+ *                               name: { type: string, example: RECITATION }
+ *                               label: { type: string }
+ *                               verses: { type: integer }
+ *                         bySurah:
+ *                           type: array
+ *                           items:
+ *                             type: object
+ *                             required: [surahNumber, surahName, verses]
+ *                             properties:
+ *                               surahNumber: { type: integer }
+ *                               surahName: { type: string }
+ *                               verses: { type: integer }
+ *                     dhikr:
+ *                       type: object
+ *                       required: [count, days, byType]
+ *                       properties:
+ *                         count: { type: integer }
+ *                         days: { type: integer }
+ *                         byType: { type: array, items: { type: object, required: [id, name, count], properties: { id: { type: string }, name: { type: string }, count: { type: integer } } } }
+ *                     fasting:
+ *                       type: object
+ *                       required: [count, byType]
+ *                       properties:
+ *                         count: { type: integer }
+ *                         byType: { type: array, items: { type: object, required: [id, name, count], properties: { id: { type: string }, name: { type: string }, count: { type: integer } } } }
+ *                     charity:
+ *                       type: object
+ *                       required: [count, byType]
+ *                       properties:
+ *                         count: { type: integer }
+ *                         byType: { type: array, items: { type: object, required: [id, name, count], properties: { id: { type: string }, name: { type: string }, count: { type: integer } } } }
+ *                     study:
+ *                       type: object
+ *                       required: [minutes, sessions, days, bySubject]
+ *                       properties:
+ *                         minutes: { type: integer }
+ *                         sessions: { type: integer }
+ *                         days: { type: integer }
+ *                         bySubject: { type: array, items: { type: object, required: [id, name, minutes], properties: { id: { type: string }, name: { type: string }, minutes: { type: integer } } } }
+ *                     skills:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         required: [id, name, progressBefore, firstProgress, lastProgress, entries, topicsCovered, topicsTotal]
+ *                         properties:
+ *                           id: { type: string }
+ *                           name: { type: string }
+ *                           progressBefore: { type: integer, nullable: true, description: The last entry before the range }
+ *                           firstProgress: { type: integer, nullable: true }
+ *                           lastProgress: { type: integer, nullable: true }
+ *                           entries: { type: integer }
+ *                           topicsCovered: { type: integer }
+ *                           topicsTotal: { type: integer }
+ *                     health:
+ *                       type: object
+ *                       required: [days, sleep, movement, foods, fitrah]
+ *                       properties:
+ *                         days: { type: integer }
+ *                         sleep:
+ *                           type: object
+ *                           required: [nights, typicalMinutes, byQuality]
+ *                           properties:
+ *                             nights: { type: integer }
+ *                             typicalMinutes: { type: integer, nullable: true, description: The median night }
+ *                             byQuality:
+ *                               type: array
+ *                               items:
+ *                                 type: object
+ *                                 required: [quality, nights]
+ *                                 properties:
+ *                                   quality: { type: integer, minimum: 1, maximum: 5 }
+ *                                   nights: { type: integer }
+ *                         movement:
+ *                           type: object
+ *                           required: [minutes, days, byActivity]
+ *                           properties:
+ *                             minutes: { type: integer }
+ *                             days: { type: integer }
+ *                             byActivity: { type: array, items: { type: object, required: [id, name, minutes], properties: { id: { type: string }, name: { type: string }, minutes: { type: integer } } } }
+ *                         foods: { type: array, items: { type: object, required: [id, name, isDefault, days], properties: { id: { type: string }, name: { type: string }, isDefault: { type: boolean }, days: { type: integer } } } }
+ *                         fitrah: { type: array, items: { type: object, required: [id, name, isDefault, days], properties: { id: { type: string }, name: { type: string }, isDefault: { type: boolean }, days: { type: integer } } } }
+ *                     tasks:
+ *                       type: object
+ *                       required: [done]
+ *                       properties:
+ *                         done: { type: integer }
+ *                     intentions:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         required: [id, intentionId, name, startDate, endDate, date, tasksDone]
+ *                         properties:
+ *                           id: { type: string }
+ *                           intentionId: { type: string }
+ *                           name: { type: string }
+ *                           startDate: { type: string, format: date, nullable: true }
+ *                           endDate: { type: string, format: date, nullable: true }
+ *                           date: { type: string, format: date }
+ *                           tasksDone: { type: integer, description: Tasks done in the range for this intention }
+ *       401: { description: Unauthorized }
+ *       422: { description: Missing or invalid dates, endDate before startDate, or more than 366 days }
+ */
+router.get(
+  '/summary/insights',
+  authenticate,
+  validate(rangeInsightsSchema),
+  controller.getRangeInsights
+);
 
 // ─── Daily Prayers ─────────────────────────────────────────────────────────────
 
