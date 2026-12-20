@@ -1,8 +1,19 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 /**
  * The system's own reference rows and built-in list items, and the sync that
  * brings a database up to them.
+ *
+ * GOVERNANCE: production runs this sync on every start (the Dockerfile's CMD
+ * and `npm start`), so this file is the source of truth for production's
+ * built-in lists. Any change to REFERENCE_LOOKUPS or BUILT_IN_LISTS (adding,
+ * renaming or removing an item, or changing its Arabic text or flags) reaches
+ * production on the next deploy: renamed items are renamed in place, new ones
+ * are added and removed ones are set inactive, and any manual fix made to
+ * built-ins in the database is undone. Such a change needs the owner's
+ * approval before it is merged. The owner approved the one-time update of
+ * the first release's items to these lists; that approval does not cover
+ * later changes.
  *
  * Used by the dev seed (prisma/seed.ts) and, on every start in production,
  * by src/scripts/sync-builtins.ts. It never creates users and never deletes a
@@ -13,11 +24,20 @@ import type { Prisma, PrismaClient } from '@prisma/client';
  * - Built-in list items (userId = null) are synced: an item already there
  *   under the same name, ignoring case, or under an older name in
  *   `renamedFrom` is updated in place, so its id and every log that points to
- *   it stay the same and the logs show the new name. Missing items are added.
- *   Older built-ins no longer on a list are set inactive, never deleted: they
- *   drop out of the pickers and their logs keep pointing to them.
- * - Items people add (userId set) are never read or written.
+ *   it stay the same and the logs show the new name. An active row is
+ *   preferred over an inactive one across all those names, so a retired row
+ *   never comes back in place of the active row that holds the logs. Missing
+ *   items are added. Older built-ins no longer on a list are set inactive,
+ *   never deleted: they drop out of the pickers, their logs keep pointing to
+ *   them, and those logs can still be edited (see the tracking repository's
+ *   findAccessible* lookups).
+ * - Items people add (userId set) are never written. They are only counted
+ *   when one has the same name as a built-in, for the log.
  * - Only fields that differ are written, so a second run changes nothing.
+ * - It runs in one transaction that first takes an advisory lock, so two
+ *   starts at once run one after the other, and with lock and statement
+ *   timeouts, so a blocked query can't hold up a start or stay behind in
+ *   Postgres for long.
  */
 
 export type BuiltInSeed = {
@@ -302,22 +322,29 @@ async function syncList(
   });
 
   const claimed = new Set<string>();
-  // Several rows can match when a list has duplicates: prefer an active one,
-  // then the oldest, so the same row is picked on every run.
-  const pick = (matches: (row: BuiltInRow) => boolean): BuiltInRow | undefined =>
-    existing
-      .filter((row) => !claimed.has(row.id) && matches(row))
-      .sort((a, b) => Number(b.isActive) - Number(a.isActive))[0];
+  // Several rows can match an item (its name and older names, or duplicates):
+  // prefer an active row across all of them, so a retired row never comes
+  // back in place of the active one that holds the logs; then the item's own
+  // name before older names, then the oldest row, so the same row is picked
+  // on every run.
+  const pick = (names: string[]): BuiltInRow | undefined => {
+    for (const active of [true, false]) {
+      for (const name of names) {
+        const row = existing.find(
+          (r) => !claimed.has(r.id) && r.isActive === active && sameName(r.name, name)
+        );
+        if (row) return row;
+      }
+    }
+    return undefined;
+  };
 
   const rows: BuiltInRow[] = [];
   const notes: string[] = [];
   let changes = 0;
 
   for (const { renamedFrom = [], ...item } of items) {
-    let match = pick((row) => sameName(row.name, item.name));
-    for (const older of renamedFrom) {
-      match ??= pick((row) => sameName(row.name, older));
-    }
+    const match = pick([item.name, ...renamedFrom]);
 
     const wanted: Record<string, unknown> = { ...item, isDefault: true, isActive: true };
     if (!match) {
@@ -362,18 +389,67 @@ async function syncList(
   return { rows, changes };
 }
 
+// Two starts at once (overlapping deploys, more than one instance) take turns
+// on this lock, so they can't both add the same missing item.
+const SYNC_LOCK_KEY = 'muhasabah:sync-builtins';
+
+/**
+ * Read only: how many items people added share a name (ignoring case) with a
+ * built-in on the same list, so they see two items of that name. One query;
+ * nothing is changed.
+ */
+async function logOwnItemsNamedLikeBuiltIns(db: Db, log: SyncLog): Promise<void> {
+  const models = Object.keys(BUILT_IN_LISTS) as BuiltInListModel[];
+  const arms = models.map((model) => {
+    const table = Prisma.raw(`"${model[0].toUpperCase()}${model.slice(1)}"`);
+    const names = BUILT_IN_LISTS[model].items.map((item) => item.name.toLowerCase());
+    return Prisma.sql`SELECT ${model} AS model, count(*)::int AS count FROM ${table}
+      WHERE "userId" IS NOT NULL AND lower(name) = ANY(${names}::text[])`;
+  });
+  const rows = await db.$queryRaw<{ model: BuiltInListModel; count: number }[]>`${Prisma.join(
+    arms,
+    ' UNION ALL '
+  )}`;
+  const found = rows.filter((row) => row.count > 0);
+  log(
+    found.length
+      ? `check (read only): items people added with a built-in's name: ${found
+          .map((row) => `${BUILT_IN_LISTS[row.model].label} ${row.count}`)
+          .join(', ')}`
+      : "check (read only): no items people added have a built-in's name"
+  );
+}
+
+export type SyncOptions = {
+  log?: SyncLog;
+  /** Prisma's limit on the whole transaction. */
+  timeoutMs?: number;
+  /** Postgres lock_timeout inside the transaction (also bounds the wait for another start). */
+  lockTimeoutMs?: number;
+  /** Postgres statement_timeout inside the transaction. */
+  statementTimeoutMs?: number;
+};
+
 /**
  * Brings the reference lookups and built-in lists up to the definitions
  * above, in one transaction: either all of it is applied or none of it.
+ * The promise resolves only once the transaction has committed.
  */
 export async function syncBuiltIns(
   prisma: PrismaClient,
-  options: { log?: SyncLog; timeoutMs?: number } = {}
+  options: SyncOptions = {}
 ): Promise<SyncResult> {
   const log = options.log ?? ((): void => undefined);
   const timeout = options.timeoutMs ?? 20000;
+  const lockTimeout = Math.max(1, Math.floor(options.lockTimeoutMs ?? 5000));
+  const statementTimeout = Math.max(1, Math.floor(options.statementTimeoutMs ?? 10000));
   return prisma.$transaction(
     async (tx) => {
+      // SET takes no parameters; both values are whole numbers checked above.
+      await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = ${lockTimeout}`);
+      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${statementTimeout}`);
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${SYNC_LOCK_KEY}))`;
+
       const { lookups, changes: lookupChanges } = await ensureLookups(tx, log);
       const lists = {} as SyncResult['lists'];
       let changes = lookupChanges;
@@ -382,6 +458,7 @@ export async function syncBuiltIns(
         lists[model] = synced.rows;
         changes += synced.changes;
       }
+      await logOwnItemsNamedLikeBuiltIns(tx, log);
       return { lookups, lists, changes };
     },
     { timeout, maxWait: Math.min(timeout, 10000) }

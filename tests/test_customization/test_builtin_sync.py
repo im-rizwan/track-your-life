@@ -13,6 +13,7 @@ list endpoints is checked through the running app.
 import os
 import re
 import subprocess
+import time
 import uuid
 from datetime import datetime, timedelta
 
@@ -102,12 +103,24 @@ def dhikr_arabic_from_source() -> dict:
     return dict(pairs)
 
 
-def run_sync(database_url: str, test_env: dict) -> subprocess.CompletedProcess:
+COMPILED_SCRIPT = os.path.join("dist", "scripts", "sync-builtins.js")
+
+
+def sync_command(compiled: bool = False) -> list:
+    """The sync from source (tsx), or the compiled script the Docker CMD runs."""
+    return ["node", COMPILED_SCRIPT] if compiled else ["npx", "tsx", "src/scripts/sync-builtins.ts"]
+
+
+def sync_env(database_url: str, test_env: dict) -> dict:
     env = {k: v for k, v in os.environ.items() if k != "SKIP_BUILTINS_SYNC"}
     env.update({**test_env, "DATABASE_URL": database_url})
+    return env
+
+
+def run_sync(database_url: str, test_env: dict, compiled: bool = False) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["npx", "tsx", "src/scripts/sync-builtins.ts"],
-        env=env, cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=120,
+        sync_command(compiled), env=sync_env(database_url, test_env),
+        cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=120,
     )
 
 
@@ -233,6 +246,19 @@ def test_sync_succeeds(production_like):
     first = production_like["first"]
     assert first.returncode == 0, first.stdout + first.stderr
     assert "renamed Home (Individual) to Home" in first.stdout
+
+
+def test_sync_reports_items_people_added_with_a_built_in_name(production_like):
+    """Read only: the person's own "Sunnah" now sits next to the new built-in
+    Sunnah. The sync counts it in its log and leaves it as it is (their own
+    "Zakah" and "Home (Jamaah)" match no current built-in name)."""
+    for run in ("first", "second"):
+        out = production_like[run].stdout
+        assert "items people added with a built-in's name: other prayer types 1" in out, out
+    own = production_like["ids"][("own", "OtherPrayerType", "Sunnah")]
+    rows = fetch(production_like["conn"], 'SELECT name, "isActive" FROM "OtherPrayerType" WHERE id = %s',
+                 (own,))
+    assert rows == [("Sunnah", True)]
 
 
 @pytest.mark.parametrize("table", list(PRODUCTION_BUILT_INS))
@@ -377,3 +403,157 @@ def test_retired_built_in_hidden_from_list_but_log_keeps_and_edits_it(api_client
         # Leave the shared database as the other tests expect it.
         fetch_none(db_connection, 'DELETE FROM "FitnessLog" WHERE "fitnessActivityId" = %s', (old_id,))
         fetch_none(db_connection, 'DELETE FROM "FitnessActivity" WHERE id = %s', (old_id,))
+
+
+# ── Edge cases, on an empty migrated schema, with the compiled script ─────
+
+
+@pytest.fixture(scope="module")
+def compiled():
+    """Build dist/ the way the Docker image does, so these tests run the same
+    compiled script as the container's CMD."""
+    subprocess.run(["npm", "run", "build"], cwd=PROJECT_ROOT, check=True, capture_output=True,
+                   timeout=300)
+    assert os.path.exists(os.path.join(PROJECT_ROOT, COMPILED_SCRIPT))
+
+
+@pytest.fixture(scope="module")
+def empty_schema(test_env, db_connection, compiled):
+    schema = "builtin_edge_" + uuid.uuid4().hex[:8]
+    base_url = test_env["DATABASE_URL"].split("?")[0]
+    url = f"{base_url}?schema={schema}"
+    env = {**os.environ, **test_env, "DATABASE_URL": url}
+    subprocess.run(["npx", "prisma", "migrate", "deploy"], env=env, cwd=PROJECT_ROOT,
+                   check=True, capture_output=True)
+    conn = psycopg2.connect(base_url, options=f"-c search_path={schema}")
+    conn.autocommit = True
+    yield {"conn": conn, "url": url, "base_url": base_url, "schema": schema}
+    conn.close()
+    fetch_none(db_connection, f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+@pytest.fixture
+def edge(empty_schema):
+    """The empty schema, emptied again before each test."""
+    tables = ", ".join(f'"{t}"' for t in [*TABLES.values(), *LOOKUP_TABLES, "User"])
+    fetch_none(empty_schema["conn"], f"TRUNCATE {tables} CASCADE")
+    return empty_schema
+
+
+def built_in_names(conn, table, active=True):
+    return sorted(r[0] for r in fetch(
+        conn, f'SELECT name FROM "{table}" WHERE "userId" IS NULL AND "isActive" = %s', (active,)))
+
+
+def test_compiled_script_syncs_an_empty_database_then_changes_nothing(edge, test_env):
+    first = run_sync(edge["url"], test_env, compiled=True)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert re.search(r"done: \d+ rows created or updated", first.stdout), first.stdout
+    for slug, expected in DESIGN_LISTS.items():
+        assert built_in_names(edge["conn"], TABLES[slug]) == sorted(expected), slug
+    before = snapshot(edge["conn"])
+    second = run_sync(edge["url"], test_env, compiled=True)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "already in step, no changes" in second.stdout
+    assert snapshot(edge["conn"]) == before
+
+
+def test_active_renamed_row_wins_over_an_inactive_exact_match(edge, test_env):
+    """An inactive "Zakat" and an active "Zakah" that holds the logs: the
+    active row is renamed and stays on, the inactive one is not revived."""
+    conn = edge["conn"]
+    t0 = datetime(2026, 1, 15, 12, 0, 0)
+    inactive_exact, active_old = new_id(), new_id()
+    fetch_none(conn, 'INSERT INTO "CharityType" (id, "userId", name, "isDefault", "isActive", '
+                     '"createdAt", "updatedAt") VALUES (%s,NULL,%s,true,false,%s,%s)',
+               (inactive_exact, "Zakat", t0, t0))
+    fetch_none(conn, 'INSERT INTO "CharityType" (id, "userId", name, "isDefault", "isActive", '
+                     '"createdAt", "updatedAt") VALUES (%s,NULL,%s,true,true,%s,%s)',
+               (active_old, "Zakah", t0 + timedelta(seconds=1), t0 + timedelta(seconds=1)))
+    owner = new_id()
+    fetch_none(conn, 'INSERT INTO "User" (id, email, password, "isEmailVerified", "updatedAt") '
+                     "VALUES (%s,%s,%s,true,%s)", (owner, "edge@example.test", "x", t0))
+    log_id = new_id()
+    fetch_none(conn, 'INSERT INTO "CharityLog" (id, "userId", "charityTypeId", date, "createdAt", '
+                     '"updatedAt") VALUES (%s,%s,%s,%s,%s,%s)', (log_id, owner, active_old, t0, t0, t0))
+
+    result = run_sync(edge["url"], test_env, compiled=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = dict((r[0], (r[1], r[2])) for r in fetch(
+        conn, 'SELECT id, name, "isActive" FROM "CharityType" WHERE id IN (%s, %s)',
+        (inactive_exact, active_old)))
+    assert rows[active_old] == ("Zakat", True)
+    assert rows[inactive_exact] == ("Zakat", False)
+    assert fetch(conn, 'SELECT "charityTypeId" FROM "CharityLog" WHERE id = %s', (log_id,)) == [(active_old,)]
+    assert built_in_names(conn, "CharityType") == sorted(DESIGN_LISTS["charity-types"])
+
+    again = run_sync(edge["url"], test_env, compiled=True)
+    assert "already in step, no changes" in again.stdout, again.stdout + again.stderr
+
+
+def test_two_starts_at_once_add_each_item_once(edge, test_env):
+    env = sync_env(edge["url"], test_env)
+    procs = [subprocess.Popen(sync_command(compiled=True), env=env, cwd=PROJECT_ROOT,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+             for _ in range(2)]
+    outs = [p.communicate(timeout=120) for p in procs]
+    for proc, (out, err) in zip(procs, outs):
+        assert proc.returncode == 0, out + err
+    # One start added the items; the other waited for it and found them there.
+    assert sorted("no changes" in out for out, _ in outs) == [False, True], outs
+    for slug, expected in DESIGN_LISTS.items():
+        names = built_in_names(edge["conn"], TABLES[slug])
+        assert names == sorted(expected), slug
+        assert built_in_names(edge["conn"], TABLES[slug], active=False) == [], slug
+
+
+def test_start_waits_on_the_sync_lock_then_gives_up_without_changes(edge, test_env):
+    """Another start holding the sync's lock: this one waits only for the
+    lock timeout, then exits 1 with nothing written."""
+    holder = psycopg2.connect(edge["base_url"])
+    holder.autocommit = True
+    try:
+        fetch(holder, "SELECT pg_advisory_lock(hashtext('muhasabah:sync-builtins'))::text")
+        started = time.monotonic()
+        result = run_sync(edge["url"], test_env, compiled=True)
+        elapsed = time.monotonic() - started
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert 4 < elapsed < 20, elapsed
+        assert "the transaction did not commit, nothing was changed" in result.stderr, result.stderr
+        assert "saved" not in result.stderr
+        for table in TABLES.values():
+            assert built_in_names(edge["conn"], table) == [], table
+    finally:
+        holder.close()
+    after = run_sync(edge["url"], test_env, compiled=True)
+    assert after.returncode == 0, after.stdout + after.stderr
+
+
+def test_blocked_table_times_out_and_rolls_back(edge, test_env):
+    """A table held by another session: the lock timeout ends the blocked
+    query within seconds (not the script's 30 s deadline), and the changes
+    made before it are rolled back."""
+    conn = edge["conn"]
+    assert run_sync(edge["url"], test_env, compiled=True).returncode == 0
+    stray = new_id()
+    fetch_none(conn, 'INSERT INTO "PrayerLocation" (id, "userId", name, "isDefault", "isActive", '
+                     '"updatedAt") VALUES (%s, NULL, %s, true, true, now())', (stray, "Stray"))
+    blocker = psycopg2.connect(edge["base_url"], options=f"-c search_path={edge['schema']}")
+    try:
+        fetch_none(blocker, 'LOCK TABLE "FitnessActivity" IN ACCESS EXCLUSIVE MODE')
+        started = time.monotonic()
+        result = run_sync(edge["url"], {**test_env, "BUILTINS_SYNC_TIMEOUT_MS": "60000"}, compiled=True)
+        elapsed = time.monotonic() - started
+    finally:
+        blocker.rollback()
+        blocker.close()
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert elapsed < 20, elapsed
+    assert "lock timeout" in result.stderr, result.stderr
+    assert "the transaction did not commit, nothing was changed" in result.stderr
+    # The stray built-in would have been set inactive first; that was rolled back.
+    assert fetch(conn, 'SELECT "isActive" FROM "PrayerLocation" WHERE id = %s', (stray,)) == [(True,)]
+    # Nothing of the sync is left running in Postgres.
+    left = fetch(conn, "SELECT count(*) FROM pg_stat_activity WHERE state <> 'idle' "
+                       "AND query ILIKE '%%FitnessActivity%%' AND pid <> pg_backend_pid()")
+    assert left == [(0,)]
