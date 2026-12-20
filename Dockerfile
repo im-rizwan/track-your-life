@@ -74,5 +74,7 @@ EXPOSE 3000
 # Use dumb-init to handle signals properly
 ENTRYPOINT ["dumb-init", "--"]
 
-# Apply pending migrations, then start application
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/server.js"]
+# Apply pending migrations, bring the built-in list items up to date, then
+# start the application. The built-in sync never blocks the start: if it fails
+# or runs out of time it rolls back and the server starts anyway.
+CMD ["sh", "-c", "npx prisma migrate deploy && (node dist/scripts/sync-builtins.js || echo 'Built-in sync did not finish; starting the server anyway') && node dist/server.js"]
