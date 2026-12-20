@@ -67,7 +67,9 @@ const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 
 /**
  * A new log can't use an archived list item. A log that already uses it keeps
- * it, so an edit that sends the same item again (keptId) still saves.
+ * it, so an edit that sends the same item again (keptId) still saves. Built-ins
+ * the sync set inactive get the same exemption in the repository's
+ * findAccessible* lookups (their keptId argument).
  *
  * This checks the item as it was read, and the log is saved by a later
  * query, so an archive that lands between the two lets that one log use the
@@ -147,7 +149,11 @@ export class TrackingService {
       if (!status) throw new BadRequestError('Invalid prayer status ID');
     }
     if (data.prayerLocationId) {
-      const loc = await this.repo.findAccessiblePrayerLocation(data.prayerLocationId, userId);
+      const loc = await this.repo.findAccessiblePrayerLocation(
+        data.prayerLocationId,
+        userId,
+        log.prayerLocationId
+      );
       if (!loc) throw new BadRequestError('Invalid prayer location ID');
       assertNotArchived(loc, 'prayerLocationId', 'prayer location', log.prayerLocationId);
     }
@@ -233,7 +239,11 @@ export class TrackingService {
     if (!log) throw new NotFoundError('Other prayer log not found');
     let type = log.otherPrayerType;
     if (data.otherPrayerTypeId) {
-      const newType = await this.repo.findAccessibleOtherPrayerType(data.otherPrayerTypeId, userId);
+      const newType = await this.repo.findAccessibleOtherPrayerType(
+        data.otherPrayerTypeId,
+        userId,
+        log.otherPrayerTypeId
+      );
       if (!newType) throw new BadRequestError('Invalid other prayer type ID');
       assertNotArchived(newType, 'otherPrayerTypeId', 'prayer type', log.otherPrayerTypeId);
       type = newType;
@@ -332,7 +342,11 @@ export class TrackingService {
     const log = await this.repo.findDhikrLogById(id, userId);
     if (!log) throw new NotFoundError('Dhikr log not found');
     if (data.dhikrTypeId) {
-      const type = await this.repo.findAccessibleDhikrType(data.dhikrTypeId, userId);
+      const type = await this.repo.findAccessibleDhikrType(
+        data.dhikrTypeId,
+        userId,
+        log.dhikrTypeId
+      );
       if (!type) throw new BadRequestError('Invalid dhikr type ID');
       assertNotArchived(type, 'dhikrTypeId', 'dhikr type', log.dhikrTypeId);
     }
@@ -368,7 +382,11 @@ export class TrackingService {
     const log = await this.repo.findFastingLogById(id, userId);
     if (!log) throw new NotFoundError('Fasting log not found');
     if (data.fastingTypeId) {
-      const type = await this.repo.findAccessibleFastingType(data.fastingTypeId, userId);
+      const type = await this.repo.findAccessibleFastingType(
+        data.fastingTypeId,
+        userId,
+        log.fastingTypeId
+      );
       if (!type) throw new BadRequestError('Invalid fasting type ID');
       assertNotArchived(type, 'fastingTypeId', 'fasting type', log.fastingTypeId);
     }
@@ -404,7 +422,11 @@ export class TrackingService {
     const log = await this.repo.findCharityLogById(id, userId);
     if (!log) throw new NotFoundError('Charity log not found');
     if (data.charityTypeId) {
-      const type = await this.repo.findAccessibleCharityType(data.charityTypeId, userId);
+      const type = await this.repo.findAccessibleCharityType(
+        data.charityTypeId,
+        userId,
+        log.charityTypeId
+      );
       if (!type) throw new BadRequestError('Invalid charity type ID');
       assertNotArchived(type, 'charityTypeId', 'charity type', log.charityTypeId);
     }
@@ -443,12 +465,20 @@ export class TrackingService {
     const log = await this.repo.findIslamicStudyLogById(id, userId);
     if (!log) throw new NotFoundError('Islamic study log not found');
     if (data.subjectId) {
-      const subject = await this.repo.findAccessibleIslamicStudySubject(data.subjectId, userId);
+      const subject = await this.repo.findAccessibleIslamicStudySubject(
+        data.subjectId,
+        userId,
+        log.subjectId
+      );
       if (!subject) throw new BadRequestError('Invalid Islamic study subject ID');
       assertNotArchived(subject, 'subjectId', 'study subject', log.subjectId);
     }
     if (data.studyModeId) {
-      const mode = await this.repo.findAccessibleStudyMode(data.studyModeId, userId);
+      const mode = await this.repo.findAccessibleStudyMode(
+        data.studyModeId,
+        userId,
+        log.studyModeId
+      );
       if (!mode) throw new BadRequestError('Invalid study mode ID');
       assertNotArchived(mode, 'studyModeId', 'study mode', log.studyModeId);
     }
@@ -540,7 +570,8 @@ export class TrackingService {
     if (data.fitnessActivityId) {
       const activity = await this.repo.findAccessibleFitnessActivity(
         data.fitnessActivityId,
-        userId
+        userId,
+        log.fitnessActivityId
       );
       if (!activity) throw new BadRequestError('Invalid fitness activity ID');
       assertNotArchived(activity, 'fitnessActivityId', 'fitness activity', log.fitnessActivityId);
@@ -581,7 +612,11 @@ export class TrackingService {
     const log = await this.repo.findNutritionLogById(id, userId);
     if (!log) throw new NotFoundError('Nutrition log not found');
     if (data.nutritionFoodId) {
-      const food = await this.repo.findAccessibleNutritionFood(data.nutritionFoodId, userId);
+      const food = await this.repo.findAccessibleNutritionFood(
+        data.nutritionFoodId,
+        userId,
+        log.nutritionFoodId
+      );
       if (!food) throw new BadRequestError('Invalid nutrition food ID');
       assertNotArchived(food, 'nutritionFoodId', 'food', log.nutritionFoodId);
     }
@@ -700,10 +735,15 @@ export class TrackingService {
     const log = await this.repo.findFitrahPracticeLogById(id, userId);
     if (!log) throw new NotFoundError('Fitrah practice log not found');
     if (data.practices) {
-      // Practices the log already has may stay on it even if archived since.
+      // Practices the log already has may stay on it even if archived or
+      // (a built-in) set inactive since.
       const kept = new Set(log.practices.map((p) => p.practiceId));
       for (const practiceId of data.practices) {
-        const practice = await this.repo.findAccessibleFitrahPractice(practiceId, userId);
+        const practice = await this.repo.findAccessibleFitrahPractice(
+          practiceId,
+          userId,
+          kept.has(practiceId) ? practiceId : null
+        );
         if (!practice) throw new BadRequestError(`Invalid fitrah practice ID: ${practiceId}`);
         if (!kept.has(practiceId)) assertNotArchived(practice, 'practices', 'fitrah practice');
       }

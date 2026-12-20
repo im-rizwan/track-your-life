@@ -47,6 +47,15 @@ async function paginate<T>(
   return { items, total, page, totalPages: Math.ceil(total / limit), limit };
 }
 
+/**
+ * A list item must be active to be logged with, except the item a log being
+ * edited already uses (keptId): a built-in the sync has since set inactive
+ * stays on its logs, and the app sends a log's own item again on every edit.
+ */
+function activeOrKept(id: string, keptId?: string | null): { isActive?: true } {
+  return keptId && id === keptId ? {} : { isActive: true };
+}
+
 export class TrackingRepository {
   // ─── Daily Prayer Logs ───────────────────────────────────────────────────────
 
@@ -1187,15 +1196,15 @@ export class TrackingRepository {
     return prisma.prayerStatus.findFirst({ where: { id, isActive: true } });
   }
 
-  findAccessiblePrayerLocation(id: string, userId: string) {
+  findAccessiblePrayerLocation(id: string, userId: string, keptId?: string | null) {
     return prisma.prayerLocation.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
-  findAccessibleOtherPrayerType(id: string, userId: string) {
+  findAccessibleOtherPrayerType(id: string, userId: string, keptId?: string | null) {
     return prisma.otherPrayerType.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
@@ -1203,33 +1212,33 @@ export class TrackingRepository {
     return prisma.quranActivityType.findFirst({ where: { id, isActive: true } });
   }
 
-  findAccessibleDhikrType(id: string, userId: string) {
+  findAccessibleDhikrType(id: string, userId: string, keptId?: string | null) {
     return prisma.dhikrType.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
-  findAccessibleFastingType(id: string, userId: string) {
+  findAccessibleFastingType(id: string, userId: string, keptId?: string | null) {
     return prisma.fastingType.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
-  findAccessibleCharityType(id: string, userId: string) {
+  findAccessibleCharityType(id: string, userId: string, keptId?: string | null) {
     return prisma.charityType.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
-  findAccessibleIslamicStudySubject(id: string, userId: string) {
+  findAccessibleIslamicStudySubject(id: string, userId: string, keptId?: string | null) {
     return prisma.islamicStudySubject.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
-  findAccessibleStudyMode(id: string, userId: string) {
+  findAccessibleStudyMode(id: string, userId: string, keptId?: string | null) {
     return prisma.studyMode.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
@@ -1241,9 +1250,9 @@ export class TrackingRepository {
     return prisma.skillTopic.findFirst({ where: { id: topicId, skillId } });
   }
 
-  findAccessibleFitnessActivity(id: string, userId: string) {
+  findAccessibleFitnessActivity(id: string, userId: string, keptId?: string | null) {
     return prisma.fitnessActivity.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
@@ -1251,15 +1260,15 @@ export class TrackingRepository {
     return prisma.fitnessIntensity.findFirst({ where: { id, isActive: true } });
   }
 
-  findAccessibleNutritionFood(id: string, userId: string) {
+  findAccessibleNutritionFood(id: string, userId: string, keptId?: string | null) {
     return prisma.nutritionFood.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 
-  findAccessibleFitrahPractice(id: string, userId: string) {
+  findAccessibleFitrahPractice(id: string, userId: string, keptId?: string | null) {
     return prisma.fitrahPractice.findFirst({
-      where: { id, isActive: true, OR: [{ userId: null }, { userId }] },
+      where: { id, ...activeOrKept(id, keptId), OR: [{ userId: null }, { userId }] },
     });
   }
 

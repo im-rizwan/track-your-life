@@ -338,7 +338,7 @@ def test_skip_switch(production_like, test_env):
 # ── Through the running app ────────────────────────────────────────────────
 
 
-def test_retired_built_in_hidden_from_list_but_log_keeps_it(api_client, auth_headers, db_connection, test_env):
+def test_retired_built_in_hidden_from_list_but_log_keeps_and_edits_it(api_client, auth_headers, db_connection, test_env):
     """A first-release built-in still active (as in production) disappears from
     the picker after the sync, while a log that uses it keeps it."""
     old_id = new_id()
@@ -362,6 +362,17 @@ def test_retired_built_in_hidden_from_list_but_log_keeps_it(api_client, auth_hea
         assert log.status_code == 200, log.text
         assert log.json()["data"]["fitnessActivityId"] == old_id
         assert log.json()["data"]["fitnessActivity"]["name"] == "Horse Riding"
+
+        # The app resends the log's own item on every edit: that still saves.
+        edit = api_client.put(f"/api/v1/tracking/fitness/{log_id}", headers=auth_headers,
+                              json={"fitnessActivityId": old_id, "quantity": 45})
+        assert edit.status_code == 200, edit.text
+        assert edit.json()["data"]["fitnessActivityId"] == old_id
+        assert edit.json()["data"]["quantity"] == 45
+        # A new log can't use the retired item.
+        again = api_client.post("/api/v1/tracking/fitness", headers=auth_headers,
+                                json=fitness_log_payload(old_id))
+        assert again.status_code == 400, again.text
     finally:
         # Leave the shared database as the other tests expect it.
         fetch_none(db_connection, 'DELETE FROM "FitnessLog" WHERE "fitnessActivityId" = %s', (old_id,))
