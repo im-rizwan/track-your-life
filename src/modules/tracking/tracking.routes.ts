@@ -198,8 +198,9 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *       last that isn't MISSED is counted. Health is sleep,
  *       movement (fitness logged in minutes), food and fitrah. days lists only
  *       days with something counted, oldest first; lists are largest first.
- *       skills holds every skill not archived, and any archived one with
- *       entries in the range. intentions holds every hold whose range overlaps
+ *       skills holds every skill not archived that existed by the end of the
+ *       range (made by then or with an entry dated by then), and any skill,
+ *       archived or not, with entries in the range. intentions holds every hold whose range overlaps
  *       it, as the intentions list filter does. The range can be at most 366 days.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
@@ -339,10 +340,11 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *                       type: array
  *                       items:
  *                         type: object
- *                         required: [id, name, progressBefore, firstProgress, lastProgress, entries, topicsCovered, topicsTotal]
+ *                         required: [id, name, archived, progressBefore, firstProgress, lastProgress, entries, topicsCovered, topicsTotal]
  *                         properties:
  *                           id: { type: string }
  *                           name: { type: string }
+ *                           archived: { type: boolean, description: The skill is archived (listed only for its entries in the range) }
  *                           progressBefore: { type: integer, nullable: true, description: The last entry before the range }
  *                           firstProgress: { type: integer, nullable: true }
  *                           lastProgress: { type: integer, nullable: true }
@@ -394,9 +396,19 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *                           startDate: { type: string, format: date, nullable: true }
  *                           endDate: { type: string, format: date, nullable: true }
  *                           date: { type: string, format: date }
- *                           tasksDone: { type: integer, description: Tasks done in the range for this intention }
- *       401: { description: Unauthorized }
- *       422: { description: Missing or invalid dates, endDate before startDate, or more than 366 days }
+ *                           tasksDone: { type: integer, description: "Tasks done for this intention within this hold's own dates, inside the range" }
+ *       401:
+ *         description: Unauthorized
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       422:
+ *         description: Missing or invalid dates, endDate before startDate, or more than 366 days (VALIDATION_ERROR with details)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
  */
 router.get(
   '/summary/insights',

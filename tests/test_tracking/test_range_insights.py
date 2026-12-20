@@ -219,6 +219,23 @@ def test_tasks_count_only_when_done(api_client, auth_headers, ref_task_statuses,
     assert later["intentions"] == []
 
 
+def test_each_hold_counts_tasks_done_in_its_own_dates(api_client, auth_headers, ref_task_statuses, intention_id):
+    done = status_id(ref_task_statuses, "COMPLETED")
+    post(api_client, auth_headers, "intentions", intention_log_payload(intention_id, date=ago(10), startDate=ago(10), endDate=ago(7)))
+    post(api_client, auth_headers, "intentions", intention_log_payload(intention_id, date=ago(4), startDate=ago(4), endDate=ago(1)))
+    for day in (ago(8), ago(8), ago(2), ago(5)):
+        post(api_client, auth_headers, "tasks", task_payload(date=day, taskStatusId=done, intentionId=intention_id))
+
+    data = insights(api_client, auth_headers, ago(12), ago(0))
+    assert data["tasks"] == {"done": 4}
+    # The task on day 5 falls between the two holds, so neither counts it
+    assert [(h["startDate"], h["tasksDone"]) for h in data["intentions"]] == [(ago(10), 2), (ago(4), 1)]
+
+    # A hold is counted only within the range too
+    clipped = insights(api_client, auth_headers, ago(7), ago(0))
+    assert [(h["startDate"], h["tasksDone"]) for h in clipped["intentions"]] == [(ago(10), 0), (ago(4), 1)]
+
+
 def test_skills_moved(api_client, auth_headers, skill_id):
     post(api_client, auth_headers, "skills", skill_progress_log_payload(skill_id, date=ago(20), progress=25))
     post(api_client, auth_headers, "skills", skill_progress_log_payload(skill_id, date=ago(3), progress=40))
@@ -231,6 +248,25 @@ def test_skills_moved(api_client, auth_headers, skill_id):
     quiet = insights(api_client, auth_headers, ago(15), ago(10))
     skill = next(s for s in quiet["skills"] if s["id"] == skill_id)
     assert (skill["progressBefore"], skill["firstProgress"], skill["entries"]) == (25, None, 0)
+    assert skill["archived"] is False
+
+
+def test_skills_listed_only_once_they_existed(api_client, auth_headers):
+    # Made today with no entries: not part of a range that ended before today
+    made = api_client.post("/api/v1/customization/skills", json={"name": "Made today"}, headers=auth_headers)
+    assert made.status_code == 201, made.text
+    skill_id = made.json()["data"]["id"]
+    assert all(s["id"] != skill_id for s in insights(api_client, auth_headers, ago(40), ago(10))["skills"])
+    assert any(s["id"] == skill_id for s in insights(api_client, auth_headers, ago(10), ago(0))["skills"])
+
+
+def test_archived_skills_listed_only_for_entries_in_range(api_client, auth_headers, skill_id):
+    post(api_client, auth_headers, "skills", skill_progress_log_payload(skill_id, date=ago(3), progress=30))
+    r = api_client.post(f"/api/v1/customization/skills/{skill_id}/archive", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    skill = next(s for s in insights(api_client, auth_headers, ago(7), ago(0))["skills"] if s["id"] == skill_id)
+    assert skill["archived"] is True and skill["entries"] == 1
+    assert all(s["id"] != skill_id for s in insights(api_client, auth_headers, ago(2), ago(0))["skills"])
 
 
 def test_other_peoples_logs_are_never_counted(api_client, auth_headers, second_auth_headers, dhikr_type_id):
@@ -247,6 +283,8 @@ def test_bad_ranges(api_client, auth_headers, start, end):
     params = {"endDate": end} if start is None else {"startDate": start, "endDate": end}
     resp = api_client.get(URL, params=params, headers=auth_headers)
     assert resp.status_code == 422, resp.text
+    body = resp.json()
+    assert body["success"] is False and body["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_leap_year_allowed(api_client, auth_headers):

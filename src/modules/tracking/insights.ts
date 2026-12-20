@@ -222,11 +222,24 @@ export async function findRangeInsights(userId: string, start: string, end: stri
       },
     }),
     prisma.skill.findMany({
-      where: { userId, OR: [{ archivedAt: null }, { progressLogs: { some: where } }] },
+      where: {
+        userId,
+        OR: [
+          // A skill not archived that existed by the range's end (made by then,
+          // or with an entry dated by then), so a later skill isn't listed
+          {
+            archivedAt: null,
+            OR: [{ createdAt: { lte: to } }, { progressLogs: { some: { date: { lte: to } } } }],
+          },
+          // Any skill, archived or not, with entries in the range
+          { progressLogs: { some: where } },
+        ],
+      },
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,
         name: true,
+        archivedAt: true,
         topics: { where: { archivedAt: null }, select: { isPending: true } },
         // The last entry before the range: where the skill stood as it began
         progressLogs: {
@@ -398,14 +411,30 @@ export async function findRangeInsights(userId: string, start: string, end: stri
   }
 
   // ── Intentions and tasks ──
-  const doneByIntention = new Map<string, number>();
+  const doneDaysByIntention = new Map<string, string[]>();
   for (const task of tasks) {
     const acc = dayAcc(task.date);
     acc.areas.add('tasks');
     acc.tasksDone += 1;
-    if (task.intentionId)
-      doneByIntention.set(task.intentionId, (doneByIntention.get(task.intentionId) ?? 0) + 1);
+    if (task.intentionId) {
+      const list = doneDaysByIntention.get(task.intentionId) ?? [];
+      list.push(dayOf(task.date));
+      doneDaysByIntention.set(task.intentionId, list);
+    }
   }
+  /**
+   * Tasks done for a hold's intention within that hold's own dates (inside the
+   * range), so two holds of one intention each show their own count. A hold
+   * runs from startDate (or its log date) to endDate; with a start and no end
+   * it is still going; with neither it is its log date alone.
+   */
+  const tasksDoneInHold = (h: (typeof holds)[number]): number => {
+    const holdStart = dayOf(h.startDate ?? h.date);
+    const holdEnd = h.endDate ? dayOf(h.endDate) : h.startDate ? end : dayOf(h.date);
+    const lo = holdStart > start ? holdStart : start;
+    const hi = holdEnd < end ? holdEnd : end;
+    return (doneDaysByIntention.get(h.intentionId) ?? []).filter((d) => d >= lo && d <= hi).length;
+  };
 
   const dayRows = [...days.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -473,6 +502,7 @@ export async function findRangeInsights(userId: string, start: string, end: stri
       return {
         id: skill.id,
         name: skill.name,
+        archived: skill.archivedAt !== null,
         progressBefore: skill.progressLogs[0]?.progress ?? null,
         firstProgress: entries[0]?.progress ?? null,
         lastProgress: entries[entries.length - 1]?.progress ?? null,
@@ -514,7 +544,7 @@ export async function findRangeInsights(userId: string, start: string, end: stri
       startDate: h.startDate ? dayOf(h.startDate) : null,
       endDate: h.endDate ? dayOf(h.endDate) : null,
       date: dayOf(h.date),
-      tasksDone: doneByIntention.get(h.intentionId) ?? 0,
+      tasksDone: tasksDoneInHold(h),
     })),
   };
 }
