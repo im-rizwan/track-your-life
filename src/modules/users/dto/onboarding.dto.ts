@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DISPLAY_NAME_PATTERN } from '../../../core/utils/common-schemas';
+import { DISPLAY_NAME_PATTERN, ageSchema } from '../../../core/utils/common-schemas';
 
 export const onboardingSchema = z.object({
   body: z
@@ -14,7 +14,7 @@ export const onboardingSchema = z.object({
           'Display name can only contain letters, spaces, hyphens, and apostrophes'
         )
         .transform((val) => val.replace(/\s+/g, ' ')),
-      age: z.number().int().min(6).max(120).optional(),
+      age: ageSchema.optional(),
       city: z
         .string()
         .trim()

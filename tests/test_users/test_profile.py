@@ -4,6 +4,7 @@ import pytest
 from concurrent.futures import ThreadPoolExecutor
 
 from utils.assertions import (
+    assert_error,
     assert_success,
     assert_unauthorized,
     assert_validation_error,
@@ -107,15 +108,61 @@ class TestUpdateProfile:
 
         assert_validation_error(resp)
 
-    def test_update_profile_age_below_6_returns_422(self, api_client, auth_headers):
-        """Age below the minimum of 6 is rejected with 422."""
+    @pytest.mark.parametrize("age", [12, 6, 0])
+    def test_update_profile_age_below_13_returns_422(self, api_client, auth_headers, age):
+        """Age below the minimum of 13 (owner decision, Dec 2026) is rejected
+        with 422 VALIDATION_ERROR on the age field. 6 was the old minimum."""
         resp = api_client.put(
             PROFILE_URL,
-            json={"age": 5},
+            json={"age": age},
             headers=auth_headers,
         )
 
-        assert_validation_error(resp)
+        body = assert_error(resp, 422, "VALIDATION_ERROR")
+        age_errors = [d for d in body["error"]["details"] if d["path"] == "age"]
+        assert age_errors, body
+        assert "13" in age_errors[0]["message"]
+
+    def test_update_profile_age_exactly_13_succeeds(self, api_client, auth_headers):
+        """Age at the lower boundary (13) is accepted and stored."""
+        resp = api_client.put(PROFILE_URL, json={"age": 13}, headers=auth_headers)
+
+        body = assert_success(resp)
+        assert body["data"]["age"] == 13
+
+    def test_stored_age_under_13_does_not_block_other_profile_saves(
+        self, api_client, auth_headers, registered_user, db_connection
+    ):
+        """An account saved under the old 6+ rule may hold an age under 13.
+        Saving other fields without sending age must still work, and must
+        leave the stored age alone (no migration, no re-check)."""
+        cur = db_connection.cursor()
+        cur.execute(
+            'UPDATE "User" SET age = 9 WHERE email = %s', (registered_user["email"],)
+        )
+        db_connection.commit()
+        cur.close()
+
+        resp = api_client.put(
+            PROFILE_URL,
+            json={"displayName": "Older Rule", "city": "Leeds", "country": "United Kingdom"},
+            headers=auth_headers,
+        )
+
+        body = assert_success(resp)
+        assert body["data"]["displayName"] == "Older Rule"
+        assert body["data"]["age"] == 9
+        # Reading the profile back is fine too
+        assert assert_success(api_client.get(PROFILE_URL, headers=auth_headers))["data"]["age"] == 9
+        # Sending the old value again is a new value and gets the new rule
+        assert_error(
+            api_client.put(PROFILE_URL, json={"age": 9}, headers=auth_headers),
+            422,
+            "VALIDATION_ERROR",
+        )
+        # Clearing it is allowed
+        cleared = api_client.put(PROFILE_URL, json={"age": None}, headers=auth_headers)
+        assert assert_success(cleared)["data"]["age"] is None
 
     def test_update_profile_age_above_120_returns_422(self, api_client, auth_headers):
         """Age above the maximum of 120 is rejected with 422."""
