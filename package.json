@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "nodemon --exec tsx src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js",
+    "start": "(node dist/scripts/sync-builtins.js || true) && exec node dist/server.js",
+    "sync:builtins": "node dist/scripts/sync-builtins.js",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint src --ext .ts --fix",
     "format": "prettier --write \"src/**/*.ts\"",

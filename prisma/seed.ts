@@ -1,56 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { syncBuiltIns, type BuiltInRow } from '../src/core/database/built-ins';
 
 const prisma = new PrismaClient();
-
-type BuiltInSeed = {
-  name: string;
-  /** Older built-in names for the same item, renamed in place. */
-  renamedFrom?: string[];
-  requiresRakahCount?: boolean;
-  /** Dhikr only: the Arabic text shown on the counter. */
-  arabicText?: string;
-};
-
-type BuiltInRow = { id: string; name: string };
-
-// The shape the ten built-in list models share, enough for syncing them.
-type BuiltInDelegate = {
-  findFirst(args: { where: object }): Promise<BuiltInRow | null>;
-  create(args: { data: object }): Promise<BuiltInRow>;
-  update(args: { where: { id: string }; data: object }): Promise<BuiltInRow>;
-  updateMany(args: { where: object; data: object }): Promise<{ count: number }>;
-};
-
-async function syncBuiltIns(
-  label: string,
-  model: unknown,
-  items: BuiltInSeed[]
-): Promise<BuiltInRow[]> {
-  const delegate = model as BuiltInDelegate;
-  const rows: BuiltInRow[] = [];
-  for (const { renamedFrom = [], ...item } of items) {
-    const data = { ...item, isDefault: true, isActive: true };
-    const existing =
-      (await delegate.findFirst({
-        where: { userId: null, name: { equals: item.name, mode: 'insensitive' } },
-      })) ??
-      (renamedFrom.length
-        ? await delegate.findFirst({ where: { userId: null, name: { in: renamedFrom } } })
-        : null);
-    rows.push(
-      existing
-        ? await delegate.update({ where: { id: existing.id }, data })
-        : await delegate.create({ data })
-    );
-  }
-  const retired = await delegate.updateMany({
-    where: { userId: null, isActive: true, id: { notIn: rows.map((row) => row.id) } },
-    data: { isActive: false },
-  });
-  console.log(`  ✓ ${rows.length} default ${label} (${retired.count} older ones set inactive)`);
-  return rows;
-}
 
 function builtIn(rows: BuiltInRow[], name: string): BuiltInRow {
   const row = rows.find((r) => r.name === name);
@@ -62,330 +14,18 @@ async function main() {
   console.log('🌱 Starting database seed...\n');
 
   // ============================================================================
-  // PHASE 1: REFERENCE TABLES (System-wide, no user dependencies)
+  // PHASES 1-2: REFERENCE LOOKUPS AND BUILT-IN LISTS (userId = null)
   // ============================================================================
+  // Defined in src/core/database/built-ins.ts, which production also runs on
+  // every start (src/scripts/sync-builtins.ts). Everything below this point is
+  // demo data for development only and must never run against production.
 
-  console.log('📋 Seeding reference tables...');
-
-  // Prayer Status Options
-  const prayerStatuses = await Promise.all([
-    prisma.prayerStatus.upsert({
-      where: { name: 'PRAYED_ON_TIME' },
-      update: {},
-      create: {
-        name: 'PRAYED_ON_TIME',
-        label: 'Prayed on Time',
-        sortOrder: 1,
-        isActive: true,
-      },
-    }),
-    prisma.prayerStatus.upsert({
-      where: { name: 'PRAYED_LATE' },
-      update: {},
-      create: {
-        name: 'PRAYED_LATE',
-        label: 'Prayed Late',
-        sortOrder: 2,
-        isActive: true,
-      },
-    }),
-    prisma.prayerStatus.upsert({
-      where: { name: 'QADA' },
-      update: {},
-      create: {
-        name: 'QADA',
-        label: 'Qada',
-        sortOrder: 3,
-        isActive: true,
-      },
-    }),
-    prisma.prayerStatus.upsert({
-      where: { name: 'MISSED' },
-      update: {},
-      create: {
-        name: 'MISSED',
-        label: 'Missed',
-        sortOrder: 4,
-        isActive: true,
-      },
-    }),
-  ]);
-  console.log(`  ✓ Created ${prayerStatuses.length} prayer statuses`);
-
-  // Quran Activity Types
-  const quranActivityTypes = await Promise.all([
-    prisma.quranActivityType.upsert({
-      where: { name: 'RECITATION' },
-      update: {},
-      create: {
-        name: 'RECITATION',
-        label: 'Recitation',
-        sortOrder: 1,
-        isActive: true,
-      },
-    }),
-    prisma.quranActivityType.upsert({
-      where: { name: 'MEMORIZATION' },
-      update: {},
-      create: {
-        name: 'MEMORIZATION',
-        label: 'Memorization',
-        sortOrder: 2,
-        isActive: true,
-      },
-    }),
-    prisma.quranActivityType.upsert({
-      where: { name: 'REVISION' },
-      update: {},
-      create: {
-        name: 'REVISION',
-        label: 'Revision',
-        sortOrder: 3,
-        isActive: true,
-      },
-    }),
-    prisma.quranActivityType.upsert({
-      where: { name: 'TAFSIR' },
-      update: {},
-      create: {
-        name: 'TAFSIR',
-        label: 'Tafsir',
-        sortOrder: 4,
-        isActive: true,
-      },
-    }),
-    prisma.quranActivityType.upsert({
-      where: { name: 'TRANSLATION' },
-      update: {},
-      create: {
-        name: 'TRANSLATION',
-        label: 'Translation',
-        sortOrder: 5,
-        isActive: true,
-      },
-    }),
-    prisma.quranActivityType.upsert({
-      where: { name: 'LISTENING' },
-      update: {},
-      create: {
-        name: 'LISTENING',
-        label: 'Listening',
-        sortOrder: 6,
-        isActive: true,
-      },
-    }),
-  ]);
-  console.log(`  ✓ Created ${quranActivityTypes.length} Quran activity types`);
-
-  // Task Priority Levels
-  const taskPriorities = await Promise.all([
-    prisma.taskPriority.upsert({
-      where: { name: 'HIGH' },
-      update: {},
-      create: {
-        name: 'HIGH',
-        label: 'High',
-        sortOrder: 1,
-        isActive: true,
-      },
-    }),
-    prisma.taskPriority.upsert({
-      where: { name: 'MEDIUM' },
-      update: {},
-      create: {
-        name: 'MEDIUM',
-        label: 'Medium',
-        sortOrder: 2,
-        isActive: true,
-      },
-    }),
-    prisma.taskPriority.upsert({
-      where: { name: 'LOW' },
-      update: {},
-      create: {
-        name: 'LOW',
-        label: 'Low',
-        sortOrder: 3,
-        isActive: true,
-      },
-    }),
-  ]);
-  console.log(`  ✓ Created ${taskPriorities.length} task priorities`);
-
-  // Task Status Options
-  const taskStatuses = await Promise.all([
-    prisma.taskStatus.upsert({
-      where: { name: 'NOT_STARTED' },
-      update: {},
-      create: {
-        name: 'NOT_STARTED',
-        label: 'Not Started',
-        sortOrder: 1,
-        isActive: true,
-      },
-    }),
-    prisma.taskStatus.upsert({
-      where: { name: 'IN_PROGRESS' },
-      update: {},
-      create: {
-        name: 'IN_PROGRESS',
-        label: 'In Progress',
-        sortOrder: 2,
-        isActive: true,
-      },
-    }),
-    prisma.taskStatus.upsert({
-      where: { name: 'COMPLETED' },
-      update: {},
-      create: {
-        name: 'COMPLETED',
-        label: 'Completed',
-        sortOrder: 3,
-        isActive: true,
-      },
-    }),
-  ]);
-  console.log(`  ✓ Created ${taskStatuses.length} task statuses`);
-
-  // Fitness Intensity Levels
-  const fitnessIntensities = await Promise.all([
-    prisma.fitnessIntensity.upsert({
-      where: { name: 'LOW' },
-      update: {},
-      create: {
-        name: 'LOW',
-        label: 'Low',
-        sortOrder: 1,
-        isActive: true,
-      },
-    }),
-    prisma.fitnessIntensity.upsert({
-      where: { name: 'MEDIUM' },
-      update: {},
-      create: {
-        name: 'MEDIUM',
-        label: 'Medium',
-        sortOrder: 2,
-        isActive: true,
-      },
-    }),
-    prisma.fitnessIntensity.upsert({
-      where: { name: 'HIGH' },
-      update: {},
-      create: {
-        name: 'HIGH',
-        label: 'High',
-        sortOrder: 3,
-        isActive: true,
-      },
-    }),
-  ]);
-  console.log(`  ✓ Created ${fitnessIntensities.length} fitness intensities`);
-
-  // ============================================================================
-  // PHASE 2: DEFAULT CUSTOMIZATION OPTIONS (userId = null, isDefault = true)
-  // ============================================================================
-
-  console.log('\n🎨 Seeding default customization options...');
-
-  // The built-in items match the lists on the app's screens (decided 15 Dec).
-  // Each list is synced, not only created: an item already there under the same
-  // name (ignoring case) or under an older name in `renamedFrom` is updated in
-  // place, so logs that point to it follow the new name. Older built-ins that
-  // are no longer on a list are set inactive rather than deleted, because
-  // existing logs still point to them.
-
-  const defaultPrayerLocations = await syncBuiltIns('prayer locations', prisma.prayerLocation, [
-    { name: 'Home' },
-    { name: 'Masjid' },
-    { name: 'Work' },
-  ]);
-
-  const defaultOtherPrayerTypes = await syncBuiltIns('other prayer types', prisma.otherPrayerType, [
-    { name: 'Sunnah', requiresRakahCount: true },
-    { name: 'Witr', requiresRakahCount: true },
-    { name: 'Duha', requiresRakahCount: true },
-    { name: 'Tahajjud', requiresRakahCount: true },
-    { name: 'Istikhara', requiresRakahCount: true },
-  ]);
-
-  await syncBuiltIns('dhikr types', prisma.dhikrType, [
-    { name: 'Subhanallah', arabicText: 'سُبْحَانَ اللَّهِ' },
-    { name: 'Alhamdulillah', arabicText: 'الْحَمْدُ لِلَّهِ' },
-    { name: 'Allahu akbar', arabicText: 'اللَّهُ أَكْبَرُ' },
-    { name: 'Istighfar', arabicText: 'أَسْتَغْفِرُ اللَّهَ' },
-    { name: 'Salawat', arabicText: 'اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ' },
-  ]);
-
-  const defaultFastingTypes = await syncBuiltIns('fasting types', prisma.fastingType, [
-    { name: 'Monday or Thursday' },
-    { name: 'White days', renamedFrom: ['Ayyam Al Bidh'] },
-    { name: 'Making up a Ramadan fast' },
-    { name: 'Ramadan' },
-    { name: 'Arafah' },
-    { name: 'Ashura' },
-    { name: 'Shawwal six' },
-  ]);
-
-  const defaultCharityTypes = await syncBuiltIns('charity types', prisma.charityType, [
-    { name: 'Sadaqah' },
-    { name: 'Zakat', renamedFrom: ['Zakah'] },
-    { name: 'Sadaqah jariyah' },
-    { name: 'Helping someone' },
-    { name: 'Time given' },
-    { name: 'A kind word' },
-  ]);
-
-  const defaultIslamicStudySubjects = await syncBuiltIns(
-    'Islamic study subjects',
-    prisma.islamicStudySubject,
-    [
-      { name: 'Tafsir' },
-      { name: 'Hadith', renamedFrom: ['Hadith Studies'] },
-      { name: 'Fiqh of prayer' },
-      { name: 'Seerah' },
-      { name: 'Aqeedah' },
-      { name: 'Arabic' },
-    ]
-  );
-
-  const defaultStudyModes = await syncBuiltIns('study modes', prisma.studyMode, [
-    { name: 'With a teacher', renamedFrom: ['One on One with Teacher'] },
-    { name: 'Class' },
-    { name: 'Book', renamedFrom: ['Reading Book'] },
-    { name: 'Online lecture', renamedFrom: ['Lecture Video'] },
-    { name: 'Podcast' },
-  ]);
-
-  const defaultFitnessActivities = await syncBuiltIns(
-    'fitness activities',
-    prisma.fitnessActivity,
-    [
-      { name: 'Walking' },
-      { name: 'Running' },
-      { name: 'Gym' },
-      { name: 'Swimming' },
-      { name: 'Cycling' },
-      { name: 'Football' },
-    ]
-  );
-
-  const defaultNutritionFoods = await syncBuiltIns('nutrition foods', prisma.nutritionFood, [
-    { name: 'Dates' },
-    { name: 'Honey' },
-    { name: 'Water' },
-    { name: 'Black seed' },
-    { name: 'Olive oil' },
-    { name: 'Milk' },
-  ]);
-
-  const defaultFitrahPractices = await syncBuiltIns('fitrah practices', prisma.fitrahPractice, [
-    { name: 'Miswak' },
-    { name: 'Clipping nails', renamedFrom: ['Trimming Nails'] },
-    { name: 'Trimming the moustache' },
-    { name: 'Removing underarm hair' },
-    { name: 'Removing pubic hair' },
-  ]);
+  console.log('📋 Syncing reference lookups and built-in lists...');
+  const { lookups, lists } = await syncBuiltIns(prisma, {
+    log: (message) => console.log(`  ✓ ${message}`),
+  });
+  const prayerStatus = lookups.prayerStatus;
+  const quranActivityType = lookups.quranActivityType;
 
   // ============================================================================
   // PHASE 3: USER ACCOUNTS
@@ -555,8 +195,8 @@ async function main() {
       {
         userId: user1.id,
         prayerName: 'FAJR',
-        prayerStatusId: prayerStatuses[0].id, // PRAYED_ON_TIME
-        prayerLocationId: builtIn(defaultPrayerLocations, 'Masjid').id,
+        prayerStatusId: prayerStatus.PRAYED_ON_TIME.id,
+        prayerLocationId: builtIn(lists.prayerLocation, 'Masjid').id,
         khushuRating: 4,
         date: new Date('2026-02-04'),
         notes: 'Alhamdulillah, very peaceful prayer',
@@ -564,8 +204,8 @@ async function main() {
       {
         userId: user1.id,
         prayerName: 'ZUHR',
-        prayerStatusId: prayerStatuses[1].id, // PRAYED_LATE
-        prayerLocationId: builtIn(defaultPrayerLocations, 'Work').id,
+        prayerStatusId: prayerStatus.PRAYED_LATE.id,
+        prayerLocationId: builtIn(lists.prayerLocation, 'Work').id,
         khushuRating: 3,
         date: new Date('2026-02-04'),
         notes: 'Meeting ran late',
@@ -573,7 +213,7 @@ async function main() {
       {
         userId: user1.id,
         prayerName: 'ASR',
-        prayerStatusId: prayerStatuses[0].id, // PRAYED_ON_TIME
+        prayerStatusId: prayerStatus.PRAYED_ON_TIME.id,
         prayerLocationId: customLocation.id, // Custom location
         khushuRating: 5,
         date: new Date('2026-02-04'),
@@ -586,7 +226,7 @@ async function main() {
   await prisma.otherPrayerLog.create({
     data: {
       userId: user2.id,
-      otherPrayerTypeId: builtIn(defaultOtherPrayerTypes, 'Tahajjud').id,
+      otherPrayerTypeId: builtIn(lists.otherPrayerType, 'Tahajjud').id,
       rakahs: 8,
       date: new Date('2026-02-04'),
       notes: 'Last third of the night',
@@ -601,7 +241,7 @@ async function main() {
         userId: user1.id,
         surahName: 'Al-Baqarah',
         surahNumber: 2,
-        quranActivityTypeId: quranActivityTypes[0].id, // RECITATION
+        quranActivityTypeId: quranActivityType.RECITATION.id,
         versesCount: 50,
         juzzNumber: 1,
         date: new Date('2026-02-04'),
@@ -611,7 +251,7 @@ async function main() {
         userId: user2.id,
         surahName: 'Al-Mulk',
         surahNumber: 67,
-        quranActivityTypeId: quranActivityTypes[1].id, // MEMORIZATION
+        quranActivityTypeId: quranActivityType.MEMORIZATION.id,
         versesCount: 10,
         juzzNumber: 29,
         date: new Date('2026-02-03'),
@@ -637,7 +277,7 @@ async function main() {
   await prisma.fastingLog.create({
     data: {
       userId: user1.id,
-      fastingTypeId: builtIn(defaultFastingTypes, 'White days').id,
+      fastingTypeId: builtIn(lists.fastingType, 'White days').id,
       date: new Date('2026-02-03'),
       notes: '13th of the month',
     },
@@ -648,7 +288,7 @@ async function main() {
   await prisma.charityLog.create({
     data: {
       userId: user2.id,
-      charityTypeId: builtIn(defaultCharityTypes, 'Sadaqah').id,
+      charityTypeId: builtIn(lists.charityType, 'Sadaqah').id,
       date: new Date('2026-02-04'),
       notes: 'Donated to local masjid',
     },
@@ -659,8 +299,8 @@ async function main() {
   await prisma.islamicStudyLog.create({
     data: {
       userId: user1.id,
-      subjectId: builtIn(defaultIslamicStudySubjects, 'Fiqh of prayer').id,
-      studyModeId: builtIn(defaultStudyModes, 'Book').id,
+      subjectId: builtIn(lists.islamicStudySubject, 'Fiqh of prayer').id,
+      studyModeId: builtIn(lists.studyMode, 'Book').id,
       durationMins: 45,
       date: new Date('2026-02-04'),
       notes: 'Studied purification chapter',
@@ -692,8 +332,8 @@ async function main() {
   await prisma.fitnessLog.create({
     data: {
       userId: user1.id,
-      fitnessActivityId: builtIn(defaultFitnessActivities, 'Running').id,
-      fitnessIntensityId: fitnessIntensities[1].id, // MEDIUM
+      fitnessActivityId: builtIn(lists.fitnessActivity, 'Running').id,
+      fitnessIntensityId: lookups.fitnessIntensity.MEDIUM.id,
       quantity: 30,
       quantityUnit: 'minutes',
       date: new Date('2026-02-04'),
@@ -706,7 +346,7 @@ async function main() {
   await prisma.nutritionLog.create({
     data: {
       userId: user2.id,
-      nutritionFoodId: builtIn(defaultNutritionFoods, 'Dates').id,
+      nutritionFoodId: builtIn(lists.nutritionFood, 'Dates').id,
       quantity: '7 dates',
       date: new Date('2026-02-04'),
       notes: 'For iftar',
@@ -740,11 +380,11 @@ async function main() {
     data: [
       {
         logId: fitrahLog.id,
-        practiceId: builtIn(defaultFitrahPractices, 'Miswak').id,
+        practiceId: builtIn(lists.fitrahPractice, 'Miswak').id,
       },
       {
         logId: fitrahLog.id,
-        practiceId: builtIn(defaultFitrahPractices, 'Clipping nails').id,
+        practiceId: builtIn(lists.fitrahPractice, 'Clipping nails').id,
       },
     ],
   });
@@ -756,8 +396,8 @@ async function main() {
       userId: user1.id,
       intentionId: intentionFitness.id,
       title: 'Complete 30-minute cardio workout',
-      taskPriorityId: taskPriorities[0].id, // HIGH
-      taskStatusId: taskStatuses[2].id, // COMPLETED
+      taskPriorityId: lookups.taskPriority.HIGH.id,
+      taskStatusId: lookups.taskStatus.COMPLETED.id,
       date: new Date('2026-02-04'),
       notes: 'Part of fitness journey',
     },

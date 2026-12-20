@@ -1,3 +1,4 @@
+import type { BuiltInListModel } from '../../core/database/built-ins';
 import { prisma } from '../../core/database/prisma.client';
 
 // Archived items are left out of a list unless it asks for them.
@@ -12,18 +13,9 @@ const accessibleWhere = (userId: string, includeArchived = false) => ({
 
 const accessibleOrderBy = [{ isDefault: 'desc' as const }, { name: 'asc' as const }];
 
-// Lists that hold built-in items (userId = null) next to each person's own items.
-export type BuiltInListModel =
-  | 'prayerLocation'
-  | 'otherPrayerType'
-  | 'dhikrType'
-  | 'fastingType'
-  | 'charityType'
-  | 'islamicStudySubject'
-  | 'studyMode'
-  | 'fitnessActivity'
-  | 'nutritionFood'
-  | 'fitrahPractice';
+// Lists that hold built-in items (userId = null) next to each person's own
+// items; defined once, with the built-in lists themselves.
+export type { BuiltInListModel };
 
 type NameLookup = {
   findFirst(args: {

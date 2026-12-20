@@ -240,6 +240,7 @@ console.log('User created: ' + email);
 - **Connection pooling:** Use Neon's pooled connection 
 - **Keep-alive:** 4-minute ping for serverless databases
 - **Migrations:** `npx prisma migrate dev` (local), `npx prisma migrate deploy` (production)
+- **Built-in list items:** `src/core/database/built-ins.ts` is the source of truth. Every production start runs `dist/scripts/sync-builtins.js` after the migrations (Dockerfile `CMD`, `npm start`), which renames, adds and sets inactive built-ins to match it (never deletes, never touches people's own items, a no-op once in step). So **any change to the built-in lists reaches production on the next deploy and needs the owner's approval first.**
 
 ***
 
@@ -437,6 +438,7 @@ Is it types only? → types/ folder
 **Lint:** `npm run lint`
 **Migrate:** `npx prisma migrate dev --name description`
 **Deploy migration:** `npx prisma migrate deploy`
+**Sync built-ins:** runs on every start; changing the lists in `src/core/database/built-ins.ts` needs the owner's approval (it reaches production on the next deploy)
 **Generate client:** `npx prisma generate`
 **Docker build:** `docker build -t app .`
 **Docker run:** `docker run -p 3000:3000 --env-file .env app`
