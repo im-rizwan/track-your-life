@@ -8,7 +8,8 @@ import { prisma } from '../../core/database/prisma.client';
  * What counts (flows/15 and the decisions of 15 December):
  * - Only what was logged is counted: days logged, never days out of a total.
  * - A daily prayer logged as MISSED ("Not prayed") is never counted, in any
- *   total or shade. Jumu'ah fills the Zuhr slot.
+ *   total or shade. Jumu'ah fills the Zuhr slot, and each slot counts once a
+ *   day (older data can hold two rows in one; see onePerSlot).
  * - A task counts only once it is done (status COMPLETED), on its own date.
  * - Health is sleep, movement, food and fitrah together.
  * - Dates are calendar days (the person's own day, stored at midnight UTC).
@@ -90,6 +91,36 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
 }
 
+/**
+ * One prayer per day and slot, leaving out MISSED. Before the one-log-per-prayer
+ * check (15 December 2026) a day could hold two rows in one slot, such as a
+ * Friday's Zuhr and Jumu'ah or two Fajr rows. Every prayer number counts slots,
+ * so the totals, the bars and the day's count agree: of the rows in a slot that
+ * aren't MISSED, the one changed last is kept.
+ */
+function onePerSlot<
+  T extends {
+    id: string;
+    date: Date;
+    updatedAt: Date;
+    prayerName: string;
+    prayerStatus: { name: string };
+  },
+>(logs: T[]): T[] {
+  const kept = new Map<string, T>();
+  for (const log of logs) {
+    if (log.prayerStatus.name === 'MISSED') continue;
+    const key = `${dayOf(log.date)}|${slotOf(log.prayerName)}`;
+    const held = kept.get(key);
+    const later =
+      !held ||
+      log.updatedAt.getTime() > held.updatedAt.getTime() ||
+      (log.updatedAt.getTime() === held.updatedAt.getTime() && log.id > held.id);
+    if (later) kept.set(key, log);
+  }
+  return [...kept.values()];
+}
+
 /** Everything the Rhythm views show for `start` to `end` (inclusive, at most 366 days). */
 export async function findRangeInsights(userId: string, start: string, end: string) {
   const from = new Date(start + 'T00:00:00.000Z');
@@ -117,7 +148,9 @@ export async function findRangeInsights(userId: string, start: string, end: stri
     prisma.dailyPrayerLog.findMany({
       where,
       select: {
+        id: true,
         date: true,
+        updatedAt: true,
         prayerName: true,
         khushuRating: true,
         prayerStatus: { select: { name: true, label: true, sortOrder: true } },
@@ -232,8 +265,7 @@ export async function findRangeInsights(userId: string, start: string, end: stri
   const locations = new Tally();
   const ratings = new Map<number, number>();
   let prayersLogged = 0;
-  for (const log of daily) {
-    if (log.prayerStatus.name === 'MISSED') continue;
+  for (const log of onePerSlot(daily)) {
     const day = dayOf(log.date);
     const slot = slotOf(log.prayerName);
     const acc = dayAcc(log.date);

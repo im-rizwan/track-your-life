@@ -192,7 +192,10 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *       Everything the Rhythm calendars and reports show for a range, in one
  *       call. Only what was logged is counted. A daily prayer logged as MISSED
  *       is never counted, and Jumu'ah fills the Zuhr slot. A task counts only
- *       once it is done (COMPLETED), on its own date. Health is sleep,
+ *       once it is done (COMPLETED), on its own date. Daily prayers count
+ *       one per day and slot: where older data holds two rows in one slot
+ *       (a Friday's Zuhr and Jumu'ah, or two Fajr rows), the one changed
+ *       last that isn't MISSED is counted. Health is sleep,
  *       movement (fitness logged in minutes), food and fitrah. days lists only
  *       days with something counted, oldest first; lists are largest first.
  *       skills holds every skill not archived, and any archived one with
@@ -241,7 +244,7 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *                       type: object
  *                       required: [logged, days, byPrayer, byStatus, byLocation, byRating, other]
  *                       properties:
- *                         logged: { type: integer, description: Daily prayers logged (not MISSED) }
+ *                         logged: { type: integer, description: 'Daily prayers logged (not MISSED), one per day and slot' }
  *                         days: { type: integer, description: Days with a daily prayer logged }
  *                         byPrayer:
  *                           type: array

@@ -4,6 +4,7 @@ Only what was logged is counted: a prayer logged as MISSED never counts,
 Jumu'ah fills the Zuhr slot, and a task counts only once it is done.
 """
 
+import uuid
 from datetime import date, timedelta
 
 import pytest
@@ -92,6 +93,54 @@ def test_prayers_leave_out_missed_and_count_jumuah_as_zuhr(
     assert [(x["id"], x["count"]) for x in p["byLocation"]] == [(prayer_location_id, 1)]
     assert p["byRating"] == [{"rating": 5, "count": 1}, {"rating": 3, "count": 1}]
     assert len(p["other"]) == 1 and p["other"][0]["count"] == 2 and p["other"][0]["days"] == 2
+
+
+def _insert_prayer(db_connection, like_id, prayer_name, status, minutes_later, khushu=None):
+    """A second row in a slot, as older data can hold (the API now refuses it).
+
+    Copies the user and day of the row like_id, with its own prayer, status and
+    rating, changed minutes_later after it and with no location."""
+    with db_connection.cursor() as cur:
+        cur.execute(
+            'INSERT INTO "DailyPrayerLog" (id, "userId", "prayerName", "prayerStatusId", "khushuRating", date, "createdAt", "updatedAt") '
+            'SELECT %s, "userId", %s, %s, %s, date, "createdAt", "updatedAt" + make_interval(mins => %s) '
+            'FROM "DailyPrayerLog" WHERE id = %s',
+            ("cdup" + uuid.uuid4().hex[:20], prayer_name, status, khushu, minutes_later, like_id),
+        )
+        assert cur.rowcount == 1
+
+
+def test_old_duplicate_prayers_count_once_per_day_and_slot(
+    api_client, auth_headers, db_connection, ref_prayer_statuses, prayer_location_id
+):
+    on_time = status_id(ref_prayer_statuses, "PRAYED_ON_TIME")
+    late = status_id(ref_prayer_statuses, "PRAYED_LATE")
+    missed = status_id(ref_prayer_statuses, "MISSED")
+    friday = next(ago(n) for n in range(1, 8) if (date.today() - timedelta(days=n)).weekday() == 4)
+    day_x, day_y = ago(9), ago(10)
+
+    # A Friday with Jumu'ah and a Zuhr saved later: the Zuhr is the one counted
+    jummah = post(api_client, auth_headers, "prayers/daily", daily_prayer_payload(on_time, "JUMMAH", date=friday, khushuRating=5, prayerLocationId=prayer_location_id))
+    _insert_prayer(db_connection, jummah["id"], "ZUHR", late, 5, khushu=2)
+    # Two Fajr rows where the later one is "Not prayed": the earlier one is counted
+    fajr_x = post(api_client, auth_headers, "prayers/daily", daily_prayer_payload(on_time, "FAJR", date=day_x))
+    _insert_prayer(db_connection, fajr_x["id"], "FAJR", missed, 5)
+    # Two Fajr rows both prayed: the later one is counted
+    fajr_y = post(api_client, auth_headers, "prayers/daily", daily_prayer_payload(late, "FAJR", date=day_y, khushuRating=4))
+    _insert_prayer(db_connection, fajr_y["id"], "FAJR", on_time, 5, khushu=3)
+
+    data = insights(api_client, auth_headers, ago(12), ago(0))
+    days = {d["date"]: d for d in data["days"]}
+    assert (days[friday]["prayers"], days[day_x]["prayers"], days[day_y]["prayers"]) == (1, 1, 1)
+    p = data["prayers"]
+    assert p["logged"] == 3
+    assert p["logged"] == sum(x["days"] for x in p["byPrayer"])
+    assert p["logged"] == sum(x["count"] for x in p["byStatus"])
+    assert {x["name"]: x["days"] for x in p["byPrayer"]} == {"FAJR": 2, "ZUHR": 1, "ASR": 0, "MAGHRIB": 0, "ISHA": 0}
+    assert {x["name"]: x["count"] for x in p["byStatus"]} == {"PRAYED_ON_TIME": 2, "PRAYED_LATE": 1}
+    # The Jumu'ah row (with the location and a 5) gave way to the later Zuhr
+    assert p["byLocation"] == []
+    assert p["byRating"] == [{"rating": 3, "count": 1}, {"rating": 2, "count": 1}]
 
 
 def test_areas_and_totals(
