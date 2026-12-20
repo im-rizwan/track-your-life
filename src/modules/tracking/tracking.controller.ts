@@ -467,4 +467,10 @@ export class TrackingController {
     const data = await this.service.getDaysSummary(req.user!.id, startDate, endDate);
     sendSuccess(res, data, 'Days summary retrieved successfully');
   });
+
+  getRangeInsights = asyncHandler(async (req: Request, res: Response, _next: NextFunction) => {
+    const { startDate, endDate } = req.query as { startDate: string; endDate: string };
+    const data = await this.service.getRangeInsights(req.user!.id, startDate, endDate);
+    sendSuccess(res, data, 'Range insights retrieved successfully');
+  });
 }

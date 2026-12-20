@@ -24,3 +24,6 @@ export const daysSummarySchema = z.object({
       { message: `The range can be at most ${MAX_RANGE_DAYS} days`, path: ['endDate'] }
     ),
 });
+
+/** The same range rules as the day counts: both dates, end on or after start, at most 366 days. */
+export const rangeInsightsSchema = daysSummarySchema;
