@@ -23,6 +23,18 @@ export const passwordSchema = z
   .regex(/[0-9]/, 'Password must contain at least one number')
   .regex(/[^A-Za-z0-9]/, 'Password must contain at least one special character');
 
+// Age is optional on the profile. The minimum is 13 (owner decision, 16 Dec
+// 2026; the PRD said 6). Only checked when a client sends an age: a stored
+// age under 13 from before the change is left as it is, and saving other
+// profile fields without an age never re-checks it.
+export const MIN_AGE = 13;
+export const MAX_AGE = 120;
+export const ageSchema = z
+  .number()
+  .int('Age must be a whole number')
+  .min(MIN_AGE, `Age must be between ${MIN_AGE} and ${MAX_AGE}`)
+  .max(MAX_AGE, `Age must be between ${MIN_AGE} and ${MAX_AGE}`);
+
 export const cuidSchema = z.string().cuid('Invalid ID format');
 
 export const paginationSchema = z.object({

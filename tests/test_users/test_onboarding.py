@@ -3,6 +3,7 @@
 import pytest
 
 from utils.assertions import (
+    assert_error,
     assert_success,
     assert_conflict,
     assert_unauthorized,
@@ -121,15 +122,20 @@ class TestCompleteOnboarding:
 
         assert_validation_error(resp)
 
-    def test_onboarding_age_below_6_returns_422(self, api_client, auth_headers):
-        """Age below the minimum of 6 is rejected with 422."""
+    @pytest.mark.parametrize("age", [12, 6, 0])
+    def test_onboarding_age_below_13_returns_422(self, api_client, auth_headers, age):
+        """Age below the minimum of 13 (owner decision, Dec 2026) is rejected
+        with 422 VALIDATION_ERROR naming the age field. 6 was the old minimum."""
         resp = api_client.post(
             ONBOARDING_URL,
-            json=onboarding_payload(age=5),
+            json=onboarding_payload(age=age),
             headers=auth_headers,
         )
 
-        assert_validation_error(resp)
+        body = assert_error(resp, 422, "VALIDATION_ERROR")
+        age_errors = [d for d in body["error"]["details"] if d["path"] == "age"]
+        assert age_errors, body
+        assert "13" in age_errors[0]["message"]
 
     def test_onboarding_age_above_120_returns_422(self, api_client, auth_headers):
         """Age above the maximum of 120 is rejected with 422."""
@@ -156,12 +162,13 @@ class TestCompleteOnboarding:
 
         assert_unauthorized(resp)
 
-    def test_onboarding_age_exactly_6_succeeds(self, api_client, auth_headers):
-        """Age at the lower boundary (6) is accepted."""
+    def test_onboarding_age_exactly_13_succeeds(self, api_client, auth_headers):
+        """Age at the lower boundary (13) is accepted and stored."""
         resp = api_client.post(
-            ONBOARDING_URL, json=onboarding_payload(age=6), headers=auth_headers
+            ONBOARDING_URL, json=onboarding_payload(age=13), headers=auth_headers
         )
-        assert_success(resp)
+        body = assert_success(resp)
+        assert body["data"]["age"] == 13
 
     def test_onboarding_age_exactly_120_succeeds(self, api_client, auth_headers):
         """Age at the upper boundary (120) is accepted."""

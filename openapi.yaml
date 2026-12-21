@@ -174,6 +174,9 @@ components:
         age:
           type: integer
           nullable: true
+          description: >-
+            Optional. New values must be 13 or older; an account saved before
+            that rule may still hold a lower age.
           example: 25
         city:
           type: string
@@ -7613,9 +7616,14 @@ paths:
                   example: Ā'ishah Abd'Allah
                 age:
                   type: integer
-                  minimum: 6
+                  nullable: true
+                  minimum: 13
                   maximum: 120
                   example: 25
+                  description: >-
+                    Optional. Must be 13 or older. Send null to clear it. A
+                    stored age is not re-checked when other fields are saved
+                    without it.
                 city:
                   type: string
                   minLength: 2
@@ -7695,9 +7703,10 @@ paths:
                   example: Ā'ishah Abd'Allah
                 age:
                   type: integer
-                  minimum: 6
+                  minimum: 13
                   maximum: 120
                   example: 25
+                  description: Optional. Must be 13 or older.
                 city:
                   type: string
                   minLength: 2

@@ -94,9 +94,11 @@ router.get('/profile', controller.getProfile);
  *                 example: Ā'ishah Abd'Allah
  *               age:
  *                 type: integer
- *                 minimum: 6
+ *                 nullable: true
+ *                 minimum: 13
  *                 maximum: 120
  *                 example: 25
+ *                 description: Optional. Must be 13 or older. Send null to clear it. A stored age is not re-checked when other fields are saved without it.
  *               city:
  *                 type: string
  *                 minLength: 2
@@ -179,9 +181,10 @@ router.put('/profile', validate(updateProfileSchema), controller.updateProfile);
  *                 example: Ā'ishah Abd'Allah
  *               age:
  *                 type: integer
- *                 minimum: 6
+ *                 minimum: 13
  *                 maximum: 120
  *                 example: 25
+ *                 description: Optional. Must be 13 or older.
  *               city:
  *                 type: string
  *                 minLength: 2

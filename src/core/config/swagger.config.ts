@@ -152,7 +152,13 @@ const swaggerDefinition = {
             example: false,
           },
           displayName: { type: 'string', nullable: true, example: "Ā'ishah" },
-          age: { type: 'integer', nullable: true, example: 25 },
+          age: {
+            type: 'integer',
+            nullable: true,
+            description:
+              'Optional. New values must be 13 or older; an account saved before that rule may still hold a lower age.',
+            example: 25,
+          },
           city: { type: 'string', nullable: true, example: 'London' },
           country: { type: 'string', nullable: true, example: 'United Kingdom' },
           latitude: { type: 'number', nullable: true, example: 51.5074 },
