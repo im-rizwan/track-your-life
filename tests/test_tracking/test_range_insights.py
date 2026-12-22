@@ -29,6 +29,8 @@ pytestmark = pytest.mark.tracking
 
 URL = "/api/v1/tracking/summary/insights"
 T = "/api/v1/tracking"
+# A day's routine counts for someone who hasn't set one up
+NO_ROUTINE = {"routinePlanned": 0, "routineKept": 0}
 
 
 def ago(n):
@@ -84,7 +86,7 @@ def test_prayers_leave_out_missed_and_count_jumuah_as_zuhr(
     assert days[friday]["prayers"] == 2
     assert days[friday]["areas"] == ["prayer"]
     # Other prayers fill the prayer area but not the five
-    assert days[ago(9)] == {"date": ago(9), "areas": ["prayer"], "prayers": 0, "quranVerses": 0, "tasksDone": 0}
+    assert days[ago(9)] == {"date": ago(9), "areas": ["prayer"], "prayers": 0, "quranVerses": 0, "tasksDone": 0, **NO_ROUTINE}
     p = data["prayers"]
     assert p["logged"] == 2
     assert p["days"] == 1
@@ -208,7 +210,7 @@ def test_tasks_count_only_when_done(api_client, auth_headers, ref_task_statuses,
 
     data = insights(api_client, auth_headers, ago(7), ago(0))
     assert data["tasks"] == {"done": 2}
-    assert data["days"] == [{"date": ago(1), "areas": ["tasks"], "prayers": 0, "quranVerses": 0, "tasksDone": 2}]
+    assert data["days"] == [{"date": ago(1), "areas": ["tasks"], "prayers": 0, "quranVerses": 0, "tasksDone": 2, **NO_ROUTINE}]
     assert len(data["intentions"]) == 1
     hold = data["intentions"][0]
     assert hold["intentionId"] == intention_id

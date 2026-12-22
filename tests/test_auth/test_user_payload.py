@@ -10,7 +10,7 @@ from utils.factories import onboarding_payload
 pytestmark = pytest.mark.auth
 
 DOCUMENTED_USER_FIELDS = {
-    "id", "email", "isEmailVerified", "isOnboarded", "displayName", "age", "city",
+    "id", "email", "isEmailVerified", "isOnboarded", "displayName", "age", "birthDate", "timeAhead", "city",
     "country", "latitude", "longitude", "timezone", "isActive", "lastLoginAt",
     "createdAt", "updatedAt",
 }

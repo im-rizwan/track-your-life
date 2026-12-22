@@ -99,6 +99,15 @@ router.get('/profile', controller.getProfile);
  *                 maximum: 120
  *                 example: 25
  *                 description: Optional. Must be 13 or older. Send null to clear it. A stored age is not re-checked when other fields are saved without it.
+ *               birthDate:
+ *                 type: string
+ *                 format: date
+ *                 nullable: true
+ *                 example: '1996-04-12'
+ *                 description: Optional, YYYY-MM-DD; the same ages as age. Used only for "The time ahead". Send null to clear it.
+ *               timeAhead:
+ *                 type: boolean
+ *                 description: Turns "The time ahead" on or off (off by default)
  *               city:
  *                 type: string
  *                 minLength: 2

@@ -1,4 +1,16 @@
+import type { RoutineKind } from '@prisma/client';
 import { prisma } from '../../core/database/prisma.client';
+import {
+  creditDay,
+  eachDay,
+  emptyLogs,
+  groupLogs,
+  loggedTimes,
+  slotOf,
+  spanOn,
+  type Slot,
+} from '../../core/routine/credit';
+import { entryKey, findEntries, findItemPlans } from '../../core/routine/load';
 
 /**
  * Range insights for the Rhythm tab: everything its calendars and reports
@@ -12,6 +24,11 @@ import { prisma } from '../../core/database/prisma.client';
  *   day (older data can hold two rows in one; see onePerSlot).
  * - A task counts only once it is done (status COMPLETED), on its own date.
  * - Health is sleep, movement, food and fitrah together.
+ * - What was ticked in a routine counts like a log of the same thing: its area
+ *   that day, and its amount in the totals where the units agree (100 dhikr,
+ *   10 verses, 20 minutes). Something of the person's own counts under tasks.
+ * - routine sets what was kept beside what was planned, for the items the
+ *   person chose and on the days they chose them, and never for anything else.
  * - Dates are calendar days (the person's own day, stored at midnight UTC).
  */
 
@@ -30,9 +47,19 @@ export const INSIGHT_AREAS = [
 export type InsightArea = (typeof INSIGHT_AREAS)[number];
 
 const FIVE = ['FAJR', 'ZUHR', 'ASR', 'MAGHRIB', 'ISHA'] as const;
-type Slot = (typeof FIVE)[number];
 
-const slotOf = (name: string): Slot => (name === 'JUMMAH' ? 'ZUHR' : (name as Slot));
+/** Where a routine item's days show on the Rhythm calendar. */
+const AREA_OF: Record<RoutineKind, InsightArea> = {
+  PRAYERS: 'prayer',
+  OTHER_PRAYER: 'prayer',
+  QURAN: 'quran',
+  DHIKR: 'dhikr',
+  FASTING: 'fasting',
+  CHARITY: 'charity',
+  STUDY: 'study',
+  MOVEMENT: 'health',
+  CUSTOM: 'tasks',
+};
 const dayOf = (d: Date): string => d.toISOString().slice(0, 10);
 
 interface DayAcc {
@@ -40,6 +67,8 @@ interface DayAcc {
   slots: Set<Slot>;
   quranVerses: number;
   tasksDone: number;
+  routinePlanned: number;
+  routineKept: number;
 }
 
 /** A counter keyed by an item's id, keeping its name for the answer. */
@@ -121,8 +150,17 @@ function onePerSlot<
   return [...kept.values()];
 }
 
-/** Everything the Rhythm views show for `start` to `end` (inclusive, at most 366 days). */
-export async function findRangeInsights(userId: string, start: string, end: string) {
+/**
+ * Everything the Rhythm views show for `start` to `end` (inclusive, at most
+ * 366 days). `today` is the person's own date: a day still under way is only
+ * counted as planned once it is kept, so a morning never reads as a gap.
+ */
+export async function findRangeInsights(
+  userId: string,
+  start: string,
+  end: string,
+  today: string | null = null
+) {
   const from = new Date(start + 'T00:00:00.000Z');
   const to = new Date(end + 'T23:59:59.999Z');
   const where = { userId, date: { gte: from, lte: to } };
@@ -144,6 +182,8 @@ export async function findRangeInsights(userId: string, start: string, end: stri
     tasks,
     holds,
     skills,
+    routineItems,
+    routineEntries,
   ] = await Promise.all([
     prisma.dailyPrayerLog.findMany({
       where,
@@ -157,7 +197,10 @@ export async function findRangeInsights(userId: string, start: string, end: stri
         prayerLocation: named,
       },
     }),
-    prisma.otherPrayerLog.findMany({ where, select: { date: true, otherPrayerType: named } }),
+    prisma.otherPrayerLog.findMany({
+      where,
+      select: { date: true, rakahs: true, otherPrayerType: named },
+    }),
     prisma.quranLog.findMany({
       where,
       select: {
@@ -250,6 +293,8 @@ export async function findRangeInsights(userId: string, start: string, end: stri
         },
       },
     }),
+    findItemPlans(userId),
+    findEntries(userId, start, end),
   ]);
 
   const days = new Map<string, DayAcc>();
@@ -257,7 +302,14 @@ export async function findRangeInsights(userId: string, start: string, end: stri
     const key = dayOf(d);
     let acc = days.get(key);
     if (!acc) {
-      acc = { areas: new Set(), slots: new Set(), quranVerses: 0, tasksDone: 0 };
+      acc = {
+        areas: new Set(),
+        slots: new Set(),
+        quranVerses: 0,
+        tasksDone: 0,
+        routinePlanned: 0,
+        routineKept: 0,
+      };
       days.set(key, acc);
     }
     return acc;
@@ -436,6 +488,156 @@ export async function findRangeInsights(userId: string, start: string, end: stri
     return (doneDaysByIntention.get(h.intentionId) ?? []).filter((d) => d >= lo && d <= hi).length;
   };
 
+  // ── Routine ──
+  const credit = emptyLogs();
+  for (const log of onePerSlot(daily)) {
+    credit.prayers.push({ day: dayOf(log.date), slot: slotOf(log.prayerName) });
+  }
+  for (const log of other) {
+    credit.otherPrayers.push({
+      day: dayOf(log.date),
+      refId: log.otherPrayerType.id,
+      rakahs: log.rakahs ?? 0,
+    });
+  }
+  for (const log of quran) credit.quran.push({ day: dayOf(log.date), verses: log.versesCount });
+  for (const log of dhikr) {
+    credit.dhikr.push({ day: dayOf(log.date), refId: log.dhikrType.id, count: log.count });
+  }
+  for (const log of fasting) {
+    credit.fasting.push({ day: dayOf(log.date), refId: log.fastingType.id });
+  }
+  for (const log of charity) {
+    credit.charity.push({ day: dayOf(log.date), refId: log.charityType.id });
+  }
+  for (const log of study) {
+    credit.study.push({
+      day: dayOf(log.date),
+      refId: log.subject.id,
+      minutes: log.durationMins,
+    });
+  }
+  for (const log of fitness) {
+    credit.movement.push({
+      day: dayOf(log.date),
+      refId: log.fitnessActivity.id,
+      minutes: log.quantityUnit === 'minutes' ? log.quantity : null,
+    });
+  }
+  const creditByDay = groupLogs(credit);
+  let fasts = fasting.length;
+  // Days with a fast already counted: one day holds one fast, however many items it was ticked on
+  const fastDays = new Set(fasting.map((f) => dayOf(f.date)));
+  let gifts = charity.length;
+  let studySessions = study.length;
+  const routine = [];
+  const tickedItems = new Set([...routineEntries.keys()].map((key) => key.split('|')[0]));
+  const inRange = routineItems.filter(
+    (item) =>
+      item.spans.some((s) => s.startDate <= end && (s.endDate === null || s.endDate >= start)) ||
+      tickedItems.has(item.id)
+  );
+  for (const item of inRange) {
+    const area = AREA_OF[item.kind];
+    // What the item counts as in the totals: its list item, or itself when it stands for any
+    const named = { id: item.refId ?? item.id, name: item.name };
+    const keptDays: string[] = [];
+    const partDays: string[] = [];
+    let planned = 0;
+    let keptPlanned = 0;
+    // A total is in one unit, the newest: pages from before a change to minutes are left out of it
+    const unitNow = item.spans.filter((s) => s.startDate <= end).pop()?.unit;
+    let total = 0;
+    for (const day of eachDay(start, end)) {
+      const entry = routineEntries.get(entryKey(item.id, day));
+      const span = spanOn(item.spans, day);
+      const logs = creditByDay.get(day);
+      const ticked = !!entry && (entry.amount > 0 || entry.steps.length > 0);
+      if (ticked) {
+        const date = new Date(day + 'T00:00:00.000Z');
+        const acc = dayAcc(date);
+        acc.areas.add(area);
+        const { amount, unit } = entry;
+        // Ticked and also logged as itself: that is one fast, one prayer, one sitting
+        const alsoLogged = !!logs && loggedTimes(item, logs) > 0;
+        if (item.kind === 'QURAN') {
+          quranDays.add(day);
+          if (unit === 'VERSES') {
+            verses += amount;
+            acc.quranVerses += amount;
+          }
+        } else if (item.kind === 'DHIKR') {
+          dhikrDays.add(day);
+          if (unit === 'COUNT' && amount > 0) {
+            dhikrCount += amount;
+            dhikrTypes.add(named, day, amount);
+          }
+          for (const step of span?.steps ?? []) {
+            if (!entry.steps.includes(step.id)) continue;
+            // A step ticked over what was already logged adds only the rest of it
+            const already = (logs?.dhikr ?? [])
+              .filter((d) => step.refId !== null && d.refId === step.refId)
+              .reduce((n, d) => n + d.count, 0);
+            const rest = Math.max(0, step.count - already);
+            dhikrCount += rest;
+            if (rest) dhikrTypes.add({ id: step.refId ?? step.id, name: step.name }, day, rest);
+          }
+        } else if (item.kind === 'OTHER_PRAYER') {
+          if (!alsoLogged) otherPrayers.add(named, day);
+        } else if (item.kind === 'FASTING') {
+          if (!fastDays.has(day)) {
+            fastDays.add(day);
+            fasts += 1;
+            fastingTypes.add(named, day);
+          }
+        } else if (item.kind === 'CHARITY') {
+          if (!alsoLogged) {
+            gifts += 1;
+            charityTypes.add(named, day);
+          }
+        } else if (item.kind === 'STUDY') {
+          studyDays.add(day);
+          if (!alsoLogged) studySessions += 1;
+          if (unit === 'MINUTES') {
+            studyMinutes += amount;
+            subjects.add(named, day, amount);
+          }
+        } else if (item.kind === 'MOVEMENT' && unit === 'MINUTES') {
+          movedMinutes += amount;
+          movedDays.add(day);
+          activitiesMoved.add(named, day, amount);
+        }
+      }
+      const result = creditDay(item, day, logs, entry);
+      if (!result) continue;
+      if (span?.unit === unitNow) total += result.amount;
+      if (result.kept) keptDays.push(day);
+      else if (result.amount > 0) partDays.push(day);
+      if (result.planned && (result.kept || today === null || day < today)) {
+        planned += 1;
+        const acc = dayAcc(new Date(day + 'T00:00:00.000Z'));
+        acc.routinePlanned += 1;
+        if (result.kept) {
+          keptPlanned += 1;
+          acc.routineKept += 1;
+        }
+      }
+    }
+    if (planned || keptDays.length || partDays.length) {
+      routine.push({
+        id: item.id,
+        name: item.name,
+        kind: item.kind,
+        unit: unitNow!,
+        planned,
+        kept: keptPlanned,
+        amount: total,
+        keptDays,
+        partDays,
+      });
+    }
+  }
+
   const dayRows = [...days.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([date, acc]) => ({
@@ -444,6 +646,8 @@ export async function findRangeInsights(userId: string, start: string, end: stri
       prayers: acc.slots.size,
       quranVerses: acc.quranVerses,
       tasksDone: acc.tasksDone,
+      routinePlanned: acc.routinePlanned,
+      routineKept: acc.routineKept,
     }));
 
   return {
@@ -481,16 +685,16 @@ export async function findRangeInsights(userId: string, start: string, end: stri
       byType: dhikrTypes.list().map(({ id, name, count }) => ({ id, name, count })),
     },
     fasting: {
-      count: fasting.length,
+      count: fasts,
       byType: fastingTypes.list().map(({ id, name, count }) => ({ id, name, count })),
     },
     charity: {
-      count: charity.length,
+      count: gifts,
       byType: charityTypes.list().map(({ id, name, count }) => ({ id, name, count })),
     },
     study: {
       minutes: studyMinutes,
-      sessions: study.length,
+      sessions: studySessions,
       days: studyDays.size,
       bySubject: subjects.list().map(({ id, name, count }) => ({ id, name, minutes: count })),
     },
@@ -537,6 +741,11 @@ export async function findRangeInsights(userId: string, start: string, end: stri
         .map(({ id, name, isDefault, days: d }) => ({ id, name, isDefault, days: d })),
     },
     tasks: { done: tasks.length },
+    routine: {
+      planned: routine.reduce((n, r) => n + r.planned, 0),
+      kept: routine.reduce((n, r) => n + r.kept, 0),
+      items: routine,
+    },
     intentions: holds.map((h) => ({
       id: h.id,
       intentionId: h.intentionId,

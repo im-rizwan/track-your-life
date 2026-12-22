@@ -1310,6 +1310,7 @@ export class TrackingRepository {
       ['sleep', prisma.sleepLog.findMany({ where, select })],
       ['fitrahPractices', prisma.fitrahPracticeLog.findMany({ where, select })],
       ['tasks', prisma.task.findMany({ where, select })],
+      ['routine', prisma.routineEntry.findMany({ where, select })],
     ];
     const results = await Promise.all(sources.map(([, q]) => q));
     const byDay = new Map<string, Record<string, number>>();
@@ -1355,6 +1356,7 @@ export class TrackingRepository {
       fitrahPractices,
       tasks,
       intentions,
+      routine,
     ] = await Promise.all([
       prisma.dailyPrayerLog.findMany({
         where,
@@ -1398,6 +1400,11 @@ export class TrackingRepository {
         orderBy,
         include: { intention: true },
       }),
+      prisma.routineEntry.findMany({
+        where,
+        orderBy,
+        select: { itemId: true, amount: true, unit: true, steps: true },
+      }),
     ]);
     return {
       date: day,
@@ -1415,6 +1422,32 @@ export class TrackingRepository {
       fitrahPractices,
       tasks,
       intentions,
+      routine: routine.map((r) => ({ ...r, date: day })),
     };
+  }
+
+  /** The earliest day anything was logged for, so Rhythm knows how far back its years go. */
+  async findFirstDay(userId: string): Promise<string | null> {
+    const args = { where: { userId }, _min: { date: true } } as const;
+    const firsts = await Promise.all([
+      prisma.dailyPrayerLog.aggregate(args),
+      prisma.otherPrayerLog.aggregate(args),
+      prisma.quranLog.aggregate(args),
+      prisma.dhikrLog.aggregate(args),
+      prisma.fastingLog.aggregate(args),
+      prisma.charityLog.aggregate(args),
+      prisma.islamicStudyLog.aggregate(args),
+      prisma.skillProgressLog.aggregate(args),
+      prisma.fitnessLog.aggregate(args),
+      prisma.nutritionLog.aggregate(args),
+      prisma.sleepLog.aggregate(args),
+      prisma.fitrahPracticeLog.aggregate(args),
+      // Like Rhythm, only what was done: a task can be planned a year ahead
+      prisma.task.aggregate({ ...args, where: { userId, taskStatus: { name: 'COMPLETED' } } }),
+      prisma.routineEntry.aggregate(args),
+    ]);
+    const days = firsts.map((f) => f._min.date).filter((d): d is Date => d !== null);
+    if (days.length === 0) return null;
+    return new Date(Math.min(...days.map((d) => d.getTime()))).toISOString().slice(0, 10);
   }
 }

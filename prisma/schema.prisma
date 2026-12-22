@@ -24,9 +24,13 @@ model User {
   // Profile Information
   displayName String?
   age         Int?
+  /// Asked for only when someone turns on "The time ahead"; null otherwise.
+  birthDate   DateTime? @db.Date
+  /// The person turned on "The time ahead" (off until they choose it).
+  timeAhead   Boolean   @default(false)
   city        String?
   country     String?
-  isOnboarded Boolean @default(false)
+  isOnboarded Boolean   @default(false)
 
   // Location fields (for prayer times calculation)
   latitude  Float? // -90 to 90
@@ -84,6 +88,11 @@ model User {
   fitrahPracticeLogs FitrahPracticeLog[]
   tasks              Task[]
   intentionLogs      IntentionLog[]
+
+  // Relations - Routine and goals
+  routineItems   RoutineItem[]
+  routineEntries RoutineEntry[]
+  goals          Goal[]
 
   // Relations - Audit
   auditLogs AuditLog[]
@@ -973,6 +982,155 @@ model IntentionLog {
 
   @@index([userId, date])
   @@index([intentionId, date])
+}
+
+// ============================================================================
+// ROUTINE AND GOALS
+// ============================================================================
+
+/// What a routine item is about. PRAYERS is the five daily prayers; CUSTOM is
+/// anything the person names themselves.
+enum RoutineKind {
+  PRAYERS
+  QURAN
+  DHIKR
+  OTHER_PRAYER
+  FASTING
+  CHARITY
+  STUDY
+  MOVEMENT
+  CUSTOM
+}
+
+enum RoutineUnit {
+  PRAYERS // how many of the chosen daily prayers
+  VERSES
+  PAGES
+  MINUTES
+  COUNT // dhikr counted
+  RAKAHS
+  STEPS // a list of dhikr, each ticked
+  TIMES // done or not
+}
+
+/// When in the day it is meant for: only its place in the list, never a deadline.
+enum RoutinePart {
+  MORNING
+  DAY
+  EVENING
+  ANY
+}
+
+// One thing a person chose to do regularly. How much and on which days is in
+// its spans, so changing the size never changes how past days are counted.
+model RoutineItem {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  kind       RoutineKind
+  name       String
+  /// The list item it stands for (a dhikr, fasting, charity or other-prayer type,
+  /// a study subject or a fitness activity); null means any. Not a foreign key:
+  /// the item keeps its name and its days if that list item is deleted.
+  refId      String?
+  part       RoutinePart @default(ANY)
+  sortOrder  Int         @default(0)
+  archivedAt DateTime? /// Taken out of the routine: its days are kept
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  spans   RoutineSpan[]
+  entries RoutineEntry[]
+  goals   Goal[]
+
+  @@index([userId, archivedAt, sortOrder])
+}
+
+// What an item asks for between two dates (both included). endDate null means
+// still going. A span whose endDate is before its startDate covers no day: it
+// only remembers the size of an item paused on the day it began.
+model RoutineSpan {
+  id     String      @id @default(cuid())
+  itemId String
+  item   RoutineItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  startDate DateTime  @db.Date
+  endDate   DateTime? @db.Date
+
+  unit    RoutineUnit
+  target  Int
+  /// Days of the week it falls on, 0 (Sunday) to 6 (Saturday)
+  days    Int[]
+  /// PRAYERS only: which of the five
+  prayers DailyPrayerName[]
+  /// STEPS only: [{ id, name, count, refId }]
+  steps   Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([itemId, startDate])
+}
+
+// What was ticked for an item on one day. One row per item and day, set as a
+// whole, so sending it again changes nothing. Entries logged elsewhere (a Quran
+// or dhikr log) count towards the day as well and are never copied here.
+model RoutineEntry {
+  id     String      @id @default(cuid())
+  userId String
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId String
+  item   RoutineItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  date   DateTime    @db.Date
+  amount Int
+  /// What the amount is in: the item's unit that day. Pages ticked before the
+  /// item changed to minutes stay pages, and are never read as minutes.
+  unit   RoutineUnit
+  /// STEPS only: the ids of the steps ticked
+  steps  String[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([itemId, date])
+  @@index([userId, date])
+}
+
+enum GoalKind {
+  KEEP // keep a routine item on this many days
+  REACH // reach a total of a routine item's unit (100 pages)
+  STEPS // the person's own milestones, ticked by hand
+}
+
+// Something to aim for. How far it has come and when each milestone was reached
+// are worked out from what was logged, so undoing an entry is always right.
+model Goal {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  kind   GoalKind
+  title  String
+  itemId String?
+  item   RoutineItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  /// REACH only: the unit counted
+  unit   RoutineUnit?
+  target Int
+
+  startDate DateTime  @db.Date
+  endDate   DateTime? @db.Date
+  /// The day the person let it go; null while it stands
+  endedOn   DateTime? @db.Date
+  /// STEPS only: [{ id, title, doneOn }]
+  steps     Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, startDate])
+  @@index([itemId])
 }
 
 // ============================================================================

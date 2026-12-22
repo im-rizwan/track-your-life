@@ -162,6 +162,8 @@ export class UsersService {
     data: {
       displayName?: string;
       age?: number | null;
+      birthDate?: string | null;
+      timeAhead?: boolean;
       city?: string;
       country?: string;
       latitude?: number;
@@ -177,6 +179,10 @@ export class UsersService {
     const updateData: UpdateUserData = {
       displayName: data.displayName,
       ...(data.age !== undefined && { age: data.age }),
+      ...(data.birthDate !== undefined && {
+        birthDate: data.birthDate === null ? null : new Date(data.birthDate + 'T00:00:00.000Z'),
+      }),
+      timeAhead: data.timeAhead,
       city: data.city,
       country: data.country,
       latitude: data.latitude,

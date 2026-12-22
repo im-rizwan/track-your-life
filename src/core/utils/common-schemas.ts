@@ -72,6 +72,17 @@ export const calendarDateSchema = (name = 'Date') =>
     .regex(/^\d{4}-\d{2}-\d{2}$/, { message: `${name} must be in YYYY-MM-DD format`, abort: true })
     .refine(isCalendarDate, `${name} is not a real calendar date`);
 
+// A date of birth: the same ages as ageSchema. One day of slack at the young
+// end, for people whose own date is ahead of the server's.
+export const birthDateSchema = calendarDateSchema('birthDate').refine((date) => {
+  const youngest = new Date();
+  youngest.setUTCFullYear(youngest.getUTCFullYear() - MIN_AGE);
+  youngest.setUTCDate(youngest.getUTCDate() + 1);
+  const oldest = new Date();
+  oldest.setUTCFullYear(oldest.getUTCFullYear() - MAX_AGE - 1);
+  return date <= youngest.toISOString().slice(0, 10) && date > oldest.toISOString().slice(0, 10);
+}, `Age must be between ${MIN_AGE} and ${MAX_AGE}`);
+
 // Date string for tracking logs: YYYY-MM-DD, must be ≤ today and ≥ 1 year ago.
 //
 // "Today" is computed from the server's UTC clock, but clients send their own
@@ -94,6 +105,17 @@ export const trackingDateSchema = calendarDateSchema().refine((date) => {
 
   return date <= maxDate && date >= oneYearAgoStr;
 }, 'Date must be between 1 year ago and today');
+
+// The day a change to a routine starts on: like a log's day, or the day after.
+// Someone who has already done today's changes it from tomorrow, which can be
+// two days ahead of UTC for a time zone ahead of it.
+export const changeDateSchema = calendarDateSchema().refine((date) => {
+  const latest = new Date();
+  latest.setUTCDate(latest.getUTCDate() + 2);
+  const yearAgo = new Date();
+  yearAgo.setUTCFullYear(yearAgo.getUTCFullYear() - 1);
+  return date <= latest.toISOString().slice(0, 10) && date >= yearAgo.toISOString().slice(0, 10);
+}, 'Date must be between 1 year ago and tomorrow');
 
 // Date string for a task: YYYY-MM-DD, from 1 year ago up to 1 year ahead.
 //
