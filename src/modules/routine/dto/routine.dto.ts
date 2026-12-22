@@ -133,6 +133,8 @@ export const setDaySchema = z.object({
   body: z.object({
     amount: amountSchema.default(0),
     steps: z.array(localIdSchema).max(20).default([]),
+    /** Adding to a day that may hold more, from another device: never less than what is there. */
+    raise: z.boolean().default(false),
   }),
 });
 
@@ -146,20 +148,20 @@ export const GOAL_KINDS = ['KEEP', 'REACH', 'STEPS'] as const;
 export const MAX_GOAL_DAYS = 366;
 
 const stepTitle = { id: localIdSchema, title: createSanitizedString(1, 120) };
+/** A goal can be years old, and put back as it was after being deleted: any day gone by will do. */
+const pastDaySchema = (field: string) =>
+  calendarDateSchema(field).refine(
+    (d) => d >= '2000-01-01' && d <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
+    `${field} cannot be in the future`
+  );
 const goalStepSchema = z.object({
   ...stepTitle,
-  doneOn: trackingDateSchema.nullable().default(null),
+  doneOn: pastDaySchema('doneOn').nullable().default(null),
 });
-/** On a change, a milestone sent without doneOn keeps the day it has. Kept days can be years old. */
+/** On a change, a milestone sent without doneOn keeps the day it has. */
 const goalStepChangeSchema = z.object({
   ...stepTitle,
-  doneOn: calendarDateSchema('doneOn')
-    .refine(
-      (d) => d <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
-      'doneOn cannot be in the future'
-    )
-    .nullable()
-    .optional(),
+  doneOn: pastDaySchema('doneOn').nullable().optional(),
 });
 
 const goalDays = (b: { startDate: string; endDate?: string | null }): number =>
@@ -172,7 +174,7 @@ export const createGoalSchema = z.object({
       title: createSanitizedString(1, 120),
       itemId: cuidSchema.optional(),
       target: z.number().int().min(1).max(10_000_000).optional(),
-      startDate: trackingDateSchema,
+      startDate: pastDaySchema('startDate'),
       endDate: calendarDateSchema('endDate').nullable().optional(),
       steps: z
         .array(goalStepSchema)
@@ -224,7 +226,7 @@ export const updateGoalSchema = z.object({
 /** Letting a goal go on a day, or taking it up again (null). */
 export const endGoalSchema = z.object({
   params: z.object({ id: cuidSchema }),
-  body: z.object({ endedOn: trackingDateSchema.nullable() }),
+  body: z.object({ endedOn: pastDaySchema('endedOn').nullable() }),
 });
 
 export const goalStepDoneSchema = z.object({

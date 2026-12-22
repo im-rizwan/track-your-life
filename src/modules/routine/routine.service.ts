@@ -262,8 +262,12 @@ export class RoutineService {
 
   // ─── Days ────────────────────────────────────────────────────────────────
 
-  /** Sets what was ticked on a day, as a whole: sending it twice changes nothing. */
-  async setDay(id: string, userId: string, date: Day, { amount, steps }: SetDayDto) {
+  /**
+   * Sets what was ticked on a day, as a whole: sending it twice changes nothing.
+   * With `raise` a day that already holds more keeps it (a tick made on a device
+   * that couldn't read the day first).
+   */
+  async setDay(id: string, userId: string, date: Day, { amount, steps, raise }: SetDayDto) {
     const item = await this.ownItem(prisma, id, userId);
     if (item.kind === 'PRAYERS') {
       throw new BadRequestError(
@@ -275,27 +279,43 @@ export class RoutineService {
     const spans = item.spans.map(toSpan);
     const { unit } = spanOn(spans, date) ?? spans.find((s) => s.startDate > date) ?? spans.at(-1)!;
     // A list is ticked step by step and anything else by amount, never both
-    const entry =
+    const asked =
       unit === 'STEPS'
         ? { unit, amount: 0, steps: [...new Set(steps)] }
         : { unit, amount, steps: [] as string[] };
-    if (entry.amount === 0 && entry.steps.length === 0) {
-      await this.clearDay(id, userId, date);
-    } else {
-      const day = dayDate(date);
-      try {
-        await prisma.routineEntry.upsert({
-          where: { itemId_date: { itemId: id, date: day } },
-          create: { userId, itemId: id, date: day, ...entry },
-          update: entry,
-        });
-      } catch (error) {
-        // Deleted while this was being saved
-        if (isMissingReference(error)) throw new NotFoundError('Routine item not found');
-        throw error;
-      }
+    const day = dayDate(date);
+    const where = { itemId_date: { itemId: id, date: day } };
+    try {
+      return await prisma.$transaction(async (tx) => {
+        let entry = asked;
+        if (raise) {
+          // Held while it is read and written, so two devices adding together both count
+          await this.lockItem(tx, id, userId);
+          const was = await tx.routineEntry.findUnique({ where });
+          if (was && was.unit === unit) {
+            entry = {
+              unit,
+              amount: Math.max(was.amount, asked.amount),
+              steps: [...new Set([...was.steps, ...asked.steps])],
+            };
+          }
+        }
+        if (entry.amount === 0 && entry.steps.length === 0) {
+          await tx.routineEntry.deleteMany({ where: { itemId: id, userId, date: day } });
+        } else {
+          await tx.routineEntry.upsert({
+            where,
+            create: { userId, itemId: id, date: day, ...entry },
+            update: entry,
+          });
+        }
+        return { itemId: id, date, ...entry };
+      });
+    } catch (error) {
+      // Deleted while this was being saved
+      if (isMissingReference(error)) throw new NotFoundError('Routine item not found');
+      throw error;
     }
-    return { itemId: id, date, ...entry };
   }
 
   /** Clearing a day that holds nothing is fine: the answer is the same. */

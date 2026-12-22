@@ -409,7 +409,8 @@ router.delete('/items/:id', authenticate, validate(idSchema), controller.deleteI
  *     description: >-
  *       Sets the day as a whole, so sending it again changes nothing. amount is on top of what was
  *       logged elsewhere (a Quran or dhikr log counts by itself). An amount of 0 with no steps
- *       clears the day. An item counted by steps takes steps only, any other amount only.
+ *       clears the day. An item counted by steps takes steps only, any other amount only. With raise,
+ *       a day that already holds more keeps it: for a tick made without having read the day.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
@@ -423,6 +424,7 @@ router.delete('/items/:id', authenticate, validate(idSchema), controller.deleteI
  *             properties:
  *               amount: { type: integer, minimum: 0, maximum: 100000 }
  *               steps: { type: array, maxItems: 20, items: { type: string } }
+ *               raise: { type: boolean, default: false }
  *     responses:
  *       200:
  *         description: Saved

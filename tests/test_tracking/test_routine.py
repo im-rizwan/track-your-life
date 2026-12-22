@@ -272,6 +272,33 @@ def test_a_tick_is_set_as_a_whole(api_client, auth_headers):
     assert kept_days(api_client, auth_headers, item) == [ago(1)]
 
 
+def test_a_tick_made_without_the_day_never_takes_away(api_client, auth_headers):
+    h = auth_headers
+    count = add(api_client, h, kind="DHIKR", name="Istighfar", unit="COUNT", target=100)
+    url = f"{R}/items/{count['id']}/days/{ago(1)}"
+    tick(api_client, h, count, ago(1), 90)
+    raised = lambda n: ok(api_client.put(url, json={"amount": n, "raise": True}, headers=h))["amount"]
+    assert [raised(10), raised(0), raised(95), raised(95)] == [90, 90, 95, 95]
+    assert tick(api_client, h, count, ago(1), 10)["amount"] == 10  # said outright, it is set
+    # nothing there yet: it is simply saved
+    assert ok(api_client.put(f"{R}/items/{count['id']}/days/{ago(2)}", json={"amount": 7, "raise": True}, headers=h))["amount"] == 7
+    steps = [{"id": s, "name": s, "count": 1} for s in "abc"]
+    adhkar = add(api_client, h, kind="DHIKR", name="Mine", unit="STEPS", target=3, steps=steps)
+    tick(api_client, h, adhkar, ago(1), steps=["a", "b"])
+    got = ok(api_client.put(f"{R}/items/{adhkar['id']}/days/{ago(1)}", json={"steps": ["c", "a"], "raise": True}, headers=h))
+    assert sorted(got["steps"]) == ["a", "b", "c"]
+
+
+def test_an_old_goal_can_be_put_back(api_client, auth_headers):
+    body = {"kind": "STEPS", "title": "Juz Amma", "startDate": ago(800), "steps": [{"id": "a", "title": "An-Naba", "doneOn": ago(700)}, {"id": "b", "title": "An-Nas"}]}
+    g = goal(api_client, auth_headers, **body)
+    assert (g["startDate"], g["value"]) == (ago(800), 1)
+    got = ok(api_client.put(f"{R}/goals/{g['id']}/end", json={"endedOn": ago(500)}, headers=auth_headers))
+    assert got["endedOn"] == ago(500)
+    ahead = {**body, "startDate": ago(-5)}
+    assert api_client.post(f"{R}/goals", json=ahead, headers=auth_headers).status_code == 422
+
+
 def test_clearing_a_day(api_client, auth_headers):
     item = add(api_client, auth_headers)
     tick(api_client, auth_headers, item, ago(1), 1)
