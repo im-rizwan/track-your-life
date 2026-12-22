@@ -5,6 +5,7 @@ import {
   eachDay,
   emptyLogs,
   groupLogs,
+  loggedTimes,
   slotOf,
   spanOn,
   type Slot,
@@ -525,10 +526,18 @@ export async function findRangeInsights(
   }
   const creditByDay = groupLogs(credit);
   let fasts = fasting.length;
+  // Days with a fast already counted: one day holds one fast, however many items it was ticked on
+  const fastDays = new Set(fasting.map((f) => dayOf(f.date)));
   let gifts = charity.length;
   let studySessions = study.length;
   const routine = [];
-  for (const item of routineItems) {
+  const tickedItems = new Set([...routineEntries.keys()].map((key) => key.split('|')[0]));
+  const inRange = routineItems.filter(
+    (item) =>
+      item.spans.some((s) => s.startDate <= end && (s.endDate === null || s.endDate >= start)) ||
+      tickedItems.has(item.id)
+  );
+  for (const item of inRange) {
     const area = AREA_OF[item.kind];
     // What the item counts as in the totals: its list item, or itself when it stands for any
     const named = { id: item.refId ?? item.id, name: item.name };
@@ -536,6 +545,8 @@ export async function findRangeInsights(
     const partDays: string[] = [];
     let planned = 0;
     let keptPlanned = 0;
+    // A total is in one unit, the newest: pages from before a change to minutes are left out of it
+    const unitNow = item.spans.filter((s) => s.startDate <= end).pop()?.unit;
     let total = 0;
     for (const day of eachDay(start, end)) {
       const entry = routineEntries.get(entryKey(item.id, day));
@@ -546,8 +557,9 @@ export async function findRangeInsights(
         const date = new Date(day + 'T00:00:00.000Z');
         const acc = dayAcc(date);
         acc.areas.add(area);
-        const unit = span?.unit;
-        const { amount } = entry;
+        const { amount, unit } = entry;
+        // Ticked and also logged as itself: that is one fast, one prayer, one sitting
+        const alsoLogged = !!logs && loggedTimes(item, logs) > 0;
         if (item.kind === 'QURAN') {
           quranDays.add(day);
           if (unit === 'VERSES') {
@@ -571,16 +583,21 @@ export async function findRangeInsights(
             if (rest) dhikrTypes.add({ id: step.refId ?? step.id, name: step.name }, day, rest);
           }
         } else if (item.kind === 'OTHER_PRAYER') {
-          otherPrayers.add(named, day);
+          if (!alsoLogged) otherPrayers.add(named, day);
         } else if (item.kind === 'FASTING') {
-          fasts += 1;
-          fastingTypes.add(named, day);
+          if (!fastDays.has(day)) {
+            fastDays.add(day);
+            fasts += 1;
+            fastingTypes.add(named, day);
+          }
         } else if (item.kind === 'CHARITY') {
-          gifts += 1;
-          charityTypes.add(named, day);
+          if (!alsoLogged) {
+            gifts += 1;
+            charityTypes.add(named, day);
+          }
         } else if (item.kind === 'STUDY') {
           studyDays.add(day);
-          studySessions += 1;
+          if (!alsoLogged) studySessions += 1;
           if (unit === 'MINUTES') {
             studyMinutes += amount;
             subjects.add(named, day, amount);
@@ -593,7 +610,7 @@ export async function findRangeInsights(
       }
       const result = creditDay(item, day, logs, entry);
       if (!result) continue;
-      total += result.amount;
+      if (span?.unit === unitNow) total += result.amount;
       if (result.kept) keptDays.push(day);
       else if (result.amount > 0) partDays.push(day);
       if (result.planned && (result.kept || today === null || day < today)) {
@@ -607,12 +624,11 @@ export async function findRangeInsights(
       }
     }
     if (planned || keptDays.length || partDays.length) {
-      const last = item.spans.filter((s) => s.startDate <= end).pop();
       routine.push({
         id: item.id,
         name: item.name,
         kind: item.kind,
-        unit: last!.unit,
+        unit: unitNow!,
         planned,
         kept: keptPlanned,
         amount: total,

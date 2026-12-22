@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   calendarDateSchema,
+  changeDateSchema,
   createSanitizedString,
   cuidSchema,
   trackingDateSchema,
@@ -106,13 +107,13 @@ export const updateItemSchema = z.object({
 
 export const planItemSchema = z.object({
   params: z.object({ id: cuidSchema }),
-  body: z.object({ from: trackingDateSchema, ...planFields }),
+  body: z.object({ from: changeDateSchema, ...planFields }),
 });
 
 /** Pause, resume, take out or bring back, from a day on. */
 export const fromDaySchema = z.object({
   params: z.object({ id: cuidSchema }),
-  body: z.object({ from: trackingDateSchema }),
+  body: z.object({ from: changeDateSchema }),
 });
 
 export const orderSchema = z.object({
@@ -142,12 +143,23 @@ export const clearDaySchema = z.object({
 // ── Goals ────────────────────────────────────────────────────────────────────
 
 export const GOAL_KINDS = ['KEEP', 'REACH', 'STEPS'] as const;
-const MAX_GOAL_DAYS = 366;
+export const MAX_GOAL_DAYS = 366;
 
+const stepTitle = { id: localIdSchema, title: createSanitizedString(1, 120) };
 const goalStepSchema = z.object({
-  id: localIdSchema,
-  title: createSanitizedString(1, 120),
-  doneOn: calendarDateSchema('doneOn').nullable().default(null),
+  ...stepTitle,
+  doneOn: trackingDateSchema.nullable().default(null),
+});
+/** On a change, a milestone sent without doneOn keeps the day it has. Kept days can be years old. */
+const goalStepChangeSchema = z.object({
+  ...stepTitle,
+  doneOn: calendarDateSchema('doneOn')
+    .refine(
+      (d) => d <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
+      'doneOn cannot be in the future'
+    )
+    .nullable()
+    .optional(),
 });
 
 const goalDays = (b: { startDate: string; endDate?: string | null }): number =>
@@ -201,7 +213,7 @@ export const updateGoalSchema = z.object({
     target: z.number().int().min(1).max(10_000_000).optional(),
     endDate: calendarDateSchema('endDate').nullable().optional(),
     steps: z
-      .array(goalStepSchema)
+      .array(goalStepChangeSchema)
       .min(1, 'Add at least one milestone')
       .max(30)
       .refine(uniqueIds, 'Each milestone needs its own id')

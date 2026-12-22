@@ -263,7 +263,7 @@ def test_a_tick_is_set_as_a_whole(api_client, auth_headers):
     item = add(api_client, auth_headers, unit="MINUTES", target=10)
     tick(api_client, auth_headers, item, ago(1), 5)
     got = tick(api_client, auth_headers, item, ago(1), 5)
-    assert got == {"itemId": item["id"], "date": ago(1), "amount": 5, "steps": []}
+    assert got == {"itemId": item["id"], "date": ago(1), "amount": 5, "unit": "MINUTES", "steps": []}
     day = ok(api_client.get(f"{T}/summary", params={"date": ago(1)}, headers=auth_headers))
     assert day["routine"] == [got]
     row = insights(api_client, auth_headers)["routine"]["items"][0]
@@ -570,3 +570,158 @@ def test_account_deletion_takes_the_routine_with_it(api_client, auth_headers, re
         for table in ("RoutineItem", "RoutineEntry", "Goal"):
             cur.execute(f'SELECT count(*) FROM "{table}" WHERE "userId" = %s', (uid,))
             assert cur.fetchone()[0] == 0
+
+
+# ── What a separate review found ──────────────────────────────────────────────
+
+
+def change(api, h, item, what, day, code=200, **body):
+    call = api.put if what == "plan" else api.post
+    return ok(call(f"{R}/items/{item['id']}/{what}", json={"from": day, **body}, headers=h), code)
+
+
+@pytest.mark.parametrize("what", ["pause", "archive"])
+def test_stopping_on_a_day_already_done_keeps_that_day(api_client, auth_headers, what):
+    item = add(api_client, auth_headers)
+    g = goal(api_client, auth_headers, kind="KEEP", title="Three days", itemId=item["id"], target=3, startDate=ago(2))
+    for d in (2, 1, 0):
+        tick(api_client, auth_headers, item, ago(d), 1)
+    got = change(api_client, auth_headers, item, what, ago(0))
+    assert got["spans"][-1]["endDate"] == ago(0)
+    assert goals(api_client, auth_headers)[g["id"]]["reachedOn"] == ago(0)
+    assert kept_days(api_client, auth_headers, item) == [ago(2), ago(1), ago(0)]
+    # Again (a retry), nothing changes
+    assert change(api_client, auth_headers, item, what, ago(0))["spans"] == got["spans"]
+    # Taken up again the same day, it goes on without a gap or an overlap
+    back = change(api_client, auth_headers, item, "resume" if what == "pause" else "unarchive", ago(0))
+    assert [(s["startDate"], s["endDate"]) for s in back["spans"]] == [(ago(10), ago(1)), (ago(0), None)]
+
+
+def test_stopping_on_a_day_kept_by_a_log_keeps_that_day(api_client, auth_headers, ref_prayer_statuses):
+    item = add(api_client, auth_headers, kind="PRAYERS", name="Fajr", unit="PRAYERS", prayers=["FAJR"])
+    ok(api_client.post(f"{T}/prayers/daily", json=daily_prayer_payload(ref_prayer_statuses[0]["id"], date=ago(0)), headers=auth_headers), 201)
+    change(api_client, auth_headers, item, "archive", ago(0))
+    assert kept_days(api_client, auth_headers, item) == [ago(0)]
+
+
+def test_a_bigger_plan_can_wait_until_tomorrow(api_client, auth_headers):
+    item = add(api_client, auth_headers)
+    tick(api_client, auth_headers, item, ago(0), 1)
+    # Two days ahead of UTC is still tomorrow for someone far enough east
+    for ahead in (-1, -2):
+        change(api_client, auth_headers, item, "plan", ago(ahead), unit="PAGES", target=5)
+    late = {"from": ago(-3), "unit": "PAGES", "target": 5}
+    assert api_client.put(f"{R}/items/{item['id']}/plan", json=late, headers=auth_headers).status_code == 422
+    assert kept_days(api_client, auth_headers, item) == [ago(0)]
+
+
+@pytest.mark.parametrize("what", ["plan", "resume"])
+def test_a_late_change_does_not_restart_what_was_taken_out(api_client, auth_headers, what):
+    item = add(api_client, auth_headers)
+    out = change(api_client, auth_headers, item, "archive", ago(5))
+    body = {"unit": "PAGES", "target": 2} if what == "plan" else {}
+    call = api_client.put if what == "plan" else api_client.post
+    r = call(f"{R}/items/{item['id']}/{what}", json={"from": ago(4), **body}, headers=auth_headers)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "ROUTINE_ITEM_ARCHIVED"
+    assert ok(api_client.get(f"{R}/items", headers=auth_headers))[0]["spans"] == out["spans"]
+
+
+def test_amounts_keep_the_unit_they_were_ticked_in(api_client, auth_headers):
+    item = add(api_client, auth_headers)
+    assert tick(api_client, auth_headers, item, ago(3), 4)["unit"] == "PAGES"
+    tick(api_client, auth_headers, item, ago(1), 5)
+    change(api_client, auth_headers, item, "plan", ago(1), unit="VERSES", target=5)
+    got = insights(api_client, auth_headers)
+    # Five pages are not five verses, and four pages are not in a total of verses
+    assert got["quran"]["verses"] == 0
+    row = got["routine"]["items"][0]
+    assert (row["unit"], row["amount"], row["keptDays"]) == ("VERSES", 0, [ago(3)])
+    tick(api_client, auth_headers, item, ago(1), 7)
+    got = insights(api_client, auth_headers)
+    assert (got["quran"]["verses"], got["routine"]["items"][0]["amount"]) == (7, 7)
+
+
+def test_ticked_and_logged_is_one_fast(api_client, auth_headers, fasting_type_id):
+    any_fast = add(api_client, auth_headers, kind="FASTING", name="A fast", unit="TIMES")
+    this_fast = add(api_client, auth_headers, kind="FASTING", name="Monday", unit="TIMES", refId=fasting_type_id)
+    ok(api_client.post(f"{T}/fasting", json=fasting_log_payload(fasting_type_id, date=ago(1)), headers=auth_headers), 201)
+    tick(api_client, auth_headers, any_fast, ago(1), 1)
+    for item in (any_fast, this_fast):
+        tick(api_client, auth_headers, item, ago(2), 1)
+    got = insights(api_client, auth_headers)["fasting"]
+    assert got["count"] == 2 and sum(t["count"] for t in got["byType"]) == 2
+
+
+def test_ticked_and_logged_is_one_sitting(api_client, auth_headers, islamic_study_subject_id, study_mode_id):
+    item = add(api_client, auth_headers, kind="STUDY", name="Seerah", unit="MINUTES", target=20)
+    body = islamic_study_log_payload(islamic_study_subject_id, study_mode_id, durationMins=15, date=ago(1))
+    ok(api_client.post(f"{T}/islamic-study", json=body, headers=auth_headers), 201)
+    tick(api_client, auth_headers, item, ago(1), 5)
+    got = insights(api_client, auth_headers)["study"]
+    assert (got["minutes"], got["sessions"], got["days"]) == (20, 1, 1)
+
+
+def test_two_brought_back_together_are_still_one_prayers_item(api_client, auth_headers):
+    items = []
+    for name in ("One", "Two", "Three", "Four"):
+        items.append(add(api_client, auth_headers, kind="PRAYERS", name=name, unit="PRAYERS", prayers=FIVE))
+        change(api_client, auth_headers, items[-1], "archive", ago(1))
+    with ThreadPoolExecutor(4) as pool:
+        codes = sorted(
+            r.status_code
+            for r in pool.map(
+                lambda i: api_client.post(f"{R}/items/{i['id']}/unarchive", json={"from": ago(0)}, headers=auth_headers), items
+            )
+        )
+    assert codes == [200, 409, 409, 409]
+
+
+def test_a_deleted_dhikr_type_leaves_its_step_editable(api_client, auth_headers):
+    mine = ok(api_client.post("/api/v1/customization/dhikr-types", json={"name": "Mine"}, headers=auth_headers), 201)
+    step = {"id": "a", "name": "Mine", "count": 3, "refId": mine["id"]}
+    item = add(api_client, auth_headers, kind="DHIKR", name="Morning", unit="STEPS", steps=[step])
+    ok(api_client.delete(f"/api/v1/customization/dhikr-types/{mine['id']}", headers=auth_headers), 204)
+    got = change(api_client, auth_headers, item, "plan", ago(0), unit="STEPS", target=1, steps=[step], days=[1])
+    assert got["spans"][-1]["days"] == [1]
+
+
+def test_ticking_what_is_being_deleted_never_fails_oddly(api_client, auth_headers):
+    for _ in range(4):
+        item = add(api_client, auth_headers)
+        with ThreadPoolExecutor(2) as pool:
+            put = pool.submit(
+                lambda: api_client.put(f"{R}/items/{item['id']}/days/{ago(0)}", json={"amount": 1}, headers=auth_headers)
+            )
+            gone = pool.submit(lambda: api_client.delete(f"{R}/items/{item['id']}", headers=auth_headers))
+            assert (put.result().status_code, gone.result().status_code) in [(404, 204), (200, 409), (200, 204)]
+
+
+def test_an_amount_is_not_a_tick_on_a_list(api_client, auth_headers):
+    step = {"id": "a", "name": "Subhanallah", "count": 33}
+    item = add(api_client, auth_headers, kind="DHIKR", name="Morning", unit="STEPS", steps=[step])
+    assert tick(api_client, auth_headers, item, ago(1), amount=5) == {
+        "itemId": item["id"], "date": ago(1), "amount": 0, "unit": "STEPS", "steps": []
+    }
+    assert insights(api_client, auth_headers)["dhikr"]["days"] == 0
+
+
+def test_changing_a_goal_follows_the_rules_of_making_one(api_client, auth_headers):
+    item = add(api_client, auth_headers)
+    kept = goal(api_client, auth_headers, kind="KEEP", title="Keep", itemId=item["id"], target=2, startDate=ago(3))
+    far = (date.today() + timedelta(days=400)).isoformat()
+    r = api_client.put(f"{R}/goals/{kept['id']}", json={"endDate": far}, headers=auth_headers)
+    assert r.status_code == 400 and r.json()["error"]["code"] == "GOAL_TOO_LONG"
+
+    own = goal(api_client, auth_headers, kind="STEPS", title="Learn", startDate=ago(3), steps=[{"id": "a", "title": "A", "doneOn": ago(1)}])
+    steps = [{"id": "b", "title": "B"}, {"id": "a", "title": "A again"}]
+    got = ok(api_client.put(f"{R}/goals/{own['id']}", json={"steps": steps}, headers=auth_headers))
+    assert [(s["id"], s["doneOn"]) for s in got["steps"]] == [("b", None), ("a", ago(1))]
+    late = [{"id": "a", "title": "A", "doneOn": far}]
+    assert api_client.put(f"{R}/goals/{own['id']}", json={"steps": late}, headers=auth_headers).status_code == 422
+    body = {"kind": "STEPS", "title": "x", "startDate": ago(0), "steps": late}
+    assert api_client.post(f"{R}/goals", json=body, headers=auth_headers).status_code == 422
+
+
+def test_a_task_ahead_is_not_a_first_day(api_client, auth_headers):
+    ok(api_client.post(f"{T}/tasks", json={"title": "Pack", "date": ago(-5)}, headers=auth_headers), 201)
+    assert ok(api_client.get(f"{T}/summary/first-day", headers=auth_headers)) == {"date": None}

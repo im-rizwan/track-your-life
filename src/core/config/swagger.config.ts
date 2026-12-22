@@ -242,7 +242,7 @@ const swaggerDefinition = {
       },
       RoutineStep: {
         type: 'object',
-        required: ['id', 'name', 'count', 'refId'],
+        required: ['id', 'name', 'count'],
         properties: {
           id: { type: 'string', description: 'Made by the client; unique within the list' },
           name: { type: 'string', maxLength: 80 },
@@ -330,11 +330,16 @@ const swaggerDefinition = {
       },
       RoutineEntry: {
         type: 'object',
-        required: ['itemId', 'date', 'amount', 'steps'],
+        required: ['itemId', 'date', 'amount', 'unit', 'steps'],
         properties: {
           itemId: { type: 'string' },
           date: { type: 'string', format: 'date' },
           amount: { type: 'integer', minimum: 0 },
+          unit: {
+            allOf: [{ $ref: '#/components/schemas/RoutineUnit' }],
+            description:
+              "What the amount is in: the item's unit when it was ticked. It counts only on days in the same unit.",
+          },
           steps: {
             type: 'array',
             description: 'Ids of the steps ticked',
@@ -344,11 +349,16 @@ const swaggerDefinition = {
       },
       GoalStep: {
         type: 'object',
-        required: ['id', 'title', 'doneOn'],
+        required: ['id', 'title'],
         properties: {
           id: { type: 'string', description: 'Made by the client; unique within the goal' },
           title: { type: 'string', maxLength: 120 },
-          doneOn: { type: 'string', format: 'date', nullable: true },
+          doneOn: {
+            type: 'string',
+            format: 'date',
+            nullable: true,
+            description: 'Left out of a change, a milestone keeps the day it has',
+          },
         },
       },
       Goal: {

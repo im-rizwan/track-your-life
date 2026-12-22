@@ -1083,8 +1083,11 @@ model RoutineEntry {
   itemId String
   item   RoutineItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
-  date   DateTime @db.Date
+  date   DateTime    @db.Date
   amount Int
+  /// What the amount is in: the item's unit that day. Pages ticked before the
+  /// item changed to minutes stay pages, and are never read as minutes.
+  unit   RoutineUnit
   /// STEPS only: the ids of the steps ticked
   steps  String[]
 

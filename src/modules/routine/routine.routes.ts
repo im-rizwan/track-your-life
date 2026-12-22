@@ -171,7 +171,9 @@ router.put('/items/:id', authenticate, validate(updateItemSchema), controller.up
  *     summary: "Change its size or days from a day on"
  *     description: >-
  *       Days before from keep the plan they had, so growing or shrinking never changes how the
- *       past is counted. Sending it again changes nothing.
+ *       past is counted. from can be tomorrow, for someone who has already done today's. A paused
+ *       item starts again from that day. Plans from later days are replaced, so send changes to
+ *       one item in the order they were made.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
@@ -202,6 +204,7 @@ router.put('/items/:id', authenticate, validate(updateItemSchema), controller.up
  *       400: { description: "A unit that does not fit the kind (ROUTINE_UNIT_MISMATCH), no prayer or step chosen, or an unknown list item" }
  *       401: { description: "Unauthorized" }
  *       404: { description: "Not found, or someone else's" }
+ *       409: { description: "It was taken out of the routine (ROUTINE_ITEM_ARCHIVED)" }
  *       422: { description: "Validation error" }
  */
 router.put('/items/:id/plan', authenticate, validate(planItemSchema), controller.planItem);
@@ -213,7 +216,8 @@ router.put('/items/:id/plan', authenticate, validate(planItemSchema), controller
  *     tags: [Routine]
  *     summary: "Pause an item from a day on"
  *     description: >-
- *       The days so far are kept, and no day from then on is planned.
+ *       The days so far are kept, and no day from then on is planned. If something was already
+ *       done on from, that day still counts and the pause begins the day after.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
@@ -281,6 +285,7 @@ router.post(
  *                 data: { $ref: '#/components/schemas/RoutineItem' }
  *       401: { description: "Unauthorized" }
  *       404: { description: "Not found, or someone else's" }
+ *       409: { description: "It was taken out of the routine (ROUTINE_ITEM_ARCHIVED)" }
  *       422: { description: "Validation error" }
  */
 router.post(
@@ -297,7 +302,7 @@ router.post(
  *     tags: [Routine]
  *     summary: "Take an item out of the routine"
  *     description: >-
- *       Its days and goals are kept.
+ *       Its days and goals are kept, that day's too if something was already done on it.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
@@ -404,7 +409,7 @@ router.delete('/items/:id', authenticate, validate(idSchema), controller.deleteI
  *     description: >-
  *       Sets the day as a whole, so sending it again changes nothing. amount is on top of what was
  *       logged elsewhere (a Quran or dhikr log counts by itself). An amount of 0 with no steps
- *       clears the day.
+ *       clears the day. An item counted by steps takes steps only, any other amount only.
  *     security: [{ BearerAuth: [] }]
  *     parameters:
  *       - { in: path, name: id, required: true, schema: { type: string } }
@@ -552,7 +557,7 @@ router.post('/goals', authenticate, validate(createGoalSchema), controller.creat
  *               properties:
  *                 success: { type: boolean, example: true }
  *                 data: { $ref: '#/components/schemas/Goal' }
- *       400: { description: "The end date is before the start (GOAL_ENDS_BEFORE_START) or leaves too few days (GOAL_TOO_FEW_DAYS)" }
+ *       400: { description: "The end date is before the start (GOAL_ENDS_BEFORE_START), more than 366 days on (GOAL_TOO_LONG) or leaves too few days (GOAL_TOO_FEW_DAYS)" }
  *       401: { description: "Unauthorized" }
  *       404: { description: "Not found, or someone else's" }
  *       422: { description: "Validation error" }

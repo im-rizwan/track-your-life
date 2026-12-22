@@ -65,12 +65,12 @@ export async function findEntries(
       ...(itemIds && { itemId: { in: itemIds } }),
       date: { gte: dayDate(start), ...(end && { lte: dayDate(end) }) },
     },
-    select: { itemId: true, date: true, amount: true, steps: true },
+    select: { itemId: true, date: true, amount: true, unit: true, steps: true },
   });
   return new Map(
     rows.map((r) => [
       entryKey(r.itemId, dayString(r.date)),
-      { amount: r.amount, steps: r.steps } satisfies EntryAmount,
+      { amount: r.amount, unit: r.unit, steps: r.steps } satisfies EntryAmount,
     ])
   );
 }

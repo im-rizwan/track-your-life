@@ -106,6 +106,17 @@ export const trackingDateSchema = calendarDateSchema().refine((date) => {
   return date <= maxDate && date >= oneYearAgoStr;
 }, 'Date must be between 1 year ago and today');
 
+// The day a change to a routine starts on: like a log's day, or the day after.
+// Someone who has already done today's changes it from tomorrow, which can be
+// two days ahead of UTC for a time zone ahead of it.
+export const changeDateSchema = calendarDateSchema().refine((date) => {
+  const latest = new Date();
+  latest.setUTCDate(latest.getUTCDate() + 2);
+  const yearAgo = new Date();
+  yearAgo.setUTCFullYear(yearAgo.getUTCFullYear() - 1);
+  return date <= latest.toISOString().slice(0, 10) && date >= yearAgo.toISOString().slice(0, 10);
+}, 'Date must be between 1 year ago and tomorrow');
+
 // Date string for a task: YYYY-MM-DD, from 1 year ago up to 1 year ahead.
 //
 // A task is planned for a day, so unlike a log it can be in the future (the

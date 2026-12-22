@@ -60,6 +60,7 @@ CREATE TABLE "RoutineEntry" (
     "itemId" TEXT NOT NULL,
     "date" DATE NOT NULL,
     "amount" INTEGER NOT NULL,
+    "unit" "RoutineUnit" NOT NULL,
     "steps" TEXT[],
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,

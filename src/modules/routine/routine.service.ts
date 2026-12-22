@@ -10,6 +10,7 @@ import {
   milestonesAt,
   reachedOn,
   eachDay,
+  spanOn,
   type Day,
   type ItemPlan,
 } from '../../core/routine/credit';
@@ -21,7 +22,7 @@ import {
   spanOrder,
   toSpan,
 } from '../../core/routine/load';
-import { UNITS_OF } from './dto/routine.dto';
+import { MAX_GOAL_DAYS, UNITS_OF } from './dto/routine.dto';
 import type {
   CreateGoalDto,
   CreateItemDto,
@@ -34,6 +35,8 @@ import type {
 
 /** More than anyone could hold on to; it only keeps a mistake from growing without end. */
 const MAX_ITEMS = 60;
+/** With the ones taken out over the years; every one is read for a report. */
+const MAX_KEPT_ITEMS = 300;
 const MAX_GOALS = 200;
 
 /** The prayers, Quran and the person's own words have no list of types behind them. */
@@ -112,9 +115,7 @@ export class RoutineService {
         where: { userId, archivedAt: null },
         select: { kind: true, sortOrder: true },
       });
-      if (items.length >= MAX_ITEMS) {
-        throw new BadRequestError(`A routine can hold up to ${MAX_ITEMS} things`, 'ROUTINE_FULL');
-      }
+      await this.assertRoom(tx, userId, items.length);
       if (kind === 'PRAYERS' && items.some((i) => i.kind === 'PRAYERS')) {
         throw new ConflictError(
           'The five prayers are already in your routine',
@@ -139,7 +140,7 @@ export class RoutineService {
 
   async updateItem(id: string, userId: string, data: UpdateItemDto) {
     const item = await this.ownItem(prisma, id, userId);
-    if (data.refId) await this.assertRefs(userId, item.kind, data.refId, null);
+    if (data.refId) await this.assertRefs(userId, item.kind, data.refId, null, item);
     const row = await prisma.routineItem.update({
       where: { id },
       data: {
@@ -162,8 +163,9 @@ export class RoutineService {
         'ROUTINE_UNIT_MISMATCH'
       );
     }
-    await this.assertRefs(userId, owned.kind, null, settled);
-    return this.changeSpans(id, userId, async (tx) => {
+    await this.assertRefs(userId, owned.kind, null, settled, owned);
+    return this.changeSpans(id, userId, async (tx, item) => {
+      this.assertInRoutine(item);
       await this.cutFrom(tx, id, from);
       await tx.routineSpan.create({
         data: { itemId: id, startDate: dayDate(from), ...spanData(settled) },
@@ -171,14 +173,17 @@ export class RoutineService {
     });
   }
 
-  /** Pausing ends the plan the day before; the days so far are kept. */
+  /** Pausing ends the plan the day before, or that day if something was done on it. */
   pauseItem(id: string, userId: string, from: Day) {
     return this.changeSpans(id, userId, (tx, item) => this.pause(tx, item, from));
   }
 
   /** Taking it up again from a day on, at the size it had. */
   resumeItem(id: string, userId: string, from: Day) {
-    return this.changeSpans(id, userId, (tx, item) => this.resume(tx, item, from));
+    return this.changeSpans(id, userId, (tx, item) => {
+      this.assertInRoutine(item);
+      return this.resume(tx, item, from);
+    });
   }
 
   archiveItem(id: string, userId: string, from: Day) {
@@ -191,21 +196,27 @@ export class RoutineService {
     });
   }
 
-  unarchiveItem(id: string, userId: string, from: Day) {
-    return this.changeSpans(id, userId, async (tx, item) => {
-      if (item.archivedAt && item.kind === 'PRAYERS') {
-        const other = await tx.routineItem.count({
-          where: { userId, kind: 'PRAYERS', archivedAt: null },
+  async unarchiveItem(id: string, userId: string, from: Day) {
+    return prisma.$transaction(async (tx) => {
+      // One at a time per person, as when adding: two brought back together can't both be the prayers
+      await this.lockUser(tx, userId);
+      const item = await this.lockItem(tx, id, userId);
+      if (item.archivedAt) {
+        const others = await tx.routineItem.findMany({
+          where: { userId, archivedAt: null },
+          select: { kind: true },
         });
-        if (other) {
+        if (item.kind === 'PRAYERS' && others.some((o) => o.kind === 'PRAYERS')) {
           throw new ConflictError(
             'The five prayers are already in your routine',
             'ROUTINE_PRAYERS_EXIST'
           );
         }
+        if (others.length >= MAX_ITEMS) throw routineFull();
       }
       await this.resume(tx, item, from);
       await tx.routineItem.update({ where: { id }, data: { archivedAt: null } });
+      return itemView(await this.ownItem(tx, id, userId));
     });
   }
 
@@ -260,18 +271,31 @@ export class RoutineService {
         'ROUTINE_PRAYERS_ARE_LOGGED'
       );
     }
-    if (amount === 0 && steps.length === 0) {
+    // The plan of that day; for a day before it began or while paused, the nearest one
+    const spans = item.spans.map(toSpan);
+    const { unit } = spanOn(spans, date) ?? spans.find((s) => s.startDate > date) ?? spans.at(-1)!;
+    // A list is ticked step by step and anything else by amount, never both
+    const entry =
+      unit === 'STEPS'
+        ? { unit, amount: 0, steps: [...new Set(steps)] }
+        : { unit, amount, steps: [] as string[] };
+    if (entry.amount === 0 && entry.steps.length === 0) {
       await this.clearDay(id, userId, date);
-      return { itemId: id, date, amount: 0, steps: [] as string[] };
+    } else {
+      const day = dayDate(date);
+      try {
+        await prisma.routineEntry.upsert({
+          where: { itemId_date: { itemId: id, date: day } },
+          create: { userId, itemId: id, date: day, ...entry },
+          update: entry,
+        });
+      } catch (error) {
+        // Deleted while this was being saved
+        if (isMissingReference(error)) throw new NotFoundError('Routine item not found');
+        throw error;
+      }
     }
-    const day = dayDate(date);
-    const ticked = [...new Set(steps)];
-    await prisma.routineEntry.upsert({
-      where: { itemId_date: { itemId: id, date: day } },
-      create: { userId, itemId: id, date: day, amount, steps: ticked },
-      update: { amount, steps: ticked },
-    });
-    return { itemId: id, date, amount, steps: ticked };
+    return { itemId: id, date, ...entry };
   }
 
   /** Clearing a day that holds nothing is fine: the answer is the same. */
@@ -308,48 +332,69 @@ export class RoutineService {
         }
       }
     }
-    const goal = await prisma.goal.create({
-      data: {
-        userId,
-        kind: data.kind,
-        title: data.title,
-        itemId: data.kind === 'STEPS' ? null : data.itemId,
-        unit,
-        target: data.kind === 'STEPS' ? steps.length : data.target!,
-        startDate: dayDate(data.startDate),
-        endDate: data.endDate ? dayDate(data.endDate) : null,
-        steps: asJson(steps),
-      },
-    });
+    const goal = await prisma.goal
+      .create({
+        data: {
+          userId,
+          kind: data.kind,
+          title: data.title,
+          itemId: data.kind === 'STEPS' ? null : data.itemId,
+          unit,
+          target: data.kind === 'STEPS' ? steps.length : data.target!,
+          startDate: dayDate(data.startDate),
+          endDate: data.endDate ? dayDate(data.endDate) : null,
+          steps: asJson(steps),
+        },
+      })
+      .catch((error: unknown) => {
+        if (isMissingReference(error)) throw new NotFoundError('Routine item not found');
+        throw error;
+      });
     return this.goalView(userId, goal);
   }
 
   async updateGoal(id: string, userId: string, data: UpdateGoalDto) {
-    const goal = await this.ownGoal(prisma, id, userId);
+    const row = await prisma.$transaction(async (tx) => {
+      const goal = await this.lockGoal(tx, id, userId);
+      return tx.goal.update({ where: { id }, data: this.goalChange(goal, data) });
+    });
+    return this.goalView(userId, row);
+  }
+
+  private goalChange(goal: GoalRow, data: UpdateGoalDto): Prisma.GoalUpdateInput {
     const start = dayString(goal.startDate);
     const end =
       data.endDate === undefined ? (goal.endDate ? dayString(goal.endDate) : null) : data.endDate;
     if (end && end < start) {
       throw new BadRequestError('The end date is before the start date', 'GOAL_ENDS_BEFORE_START');
     }
+    if (data.endDate && eachDayCount(start, data.endDate) > MAX_GOAL_DAYS) {
+      throw new BadRequestError(
+        `A goal can run for at most ${MAX_GOAL_DAYS} days`,
+        'GOAL_TOO_LONG'
+      );
+    }
     const target = goal.kind === 'STEPS' ? undefined : (data.target ?? goal.target);
-    if (goal.kind === 'KEEP' && end && target! > eachDay(start, end).length) {
+    if (goal.kind === 'KEEP' && end && target! > eachDayCount(start, end)) {
       throw new BadRequestError(
         'There are fewer days than that before the end date',
         'GOAL_TOO_FEW_DAYS'
       );
     }
-    const steps = goal.kind === 'STEPS' ? data.steps : undefined;
-    const row = await prisma.goal.update({
-      where: { id },
-      data: {
-        title: data.title,
-        endDate: data.endDate === undefined ? undefined : end ? dayDate(end) : null,
-        target: steps ? steps.length : target,
-        steps: steps ? asJson(steps) : undefined,
-      },
-    });
-    return this.goalView(userId, row);
+    const doneOn = new Map(goalSteps(goal).map((s) => [s.id, s.doneOn]));
+    const steps =
+      goal.kind === 'STEPS'
+        ? data.steps?.map((s) => ({
+            ...s,
+            doneOn: s.doneOn === undefined ? (doneOn.get(s.id) ?? null) : s.doneOn,
+          }))
+        : undefined;
+    return {
+      title: data.title,
+      endDate: data.endDate === undefined ? undefined : end ? dayDate(end) : null,
+      target: steps ? steps.length : target,
+      steps: steps ? asJson(steps) : undefined,
+    };
   }
 
   async endGoal(id: string, userId: string, endedOn: Day | null) {
@@ -365,8 +410,7 @@ export class RoutineService {
   async setGoalStep(id: string, userId: string, stepId: string, doneOn: Day | null) {
     const row = await prisma.$transaction(async (tx) => {
       // The list is saved as a whole: locked, so two ticks sent together both land
-      await tx.$queryRaw`SELECT "id" FROM "Goal" WHERE "id" = ${id} FOR UPDATE`;
-      const goal = await this.ownGoal(tx, id, userId);
+      const goal = await this.lockGoal(tx, id, userId);
       const steps = goalSteps(goal);
       if (!steps.some((s) => s.id === stepId)) throw new NotFoundError('Milestone not found');
       return tx.goal.update({
@@ -478,6 +522,29 @@ export class RoutineService {
     return goal;
   }
 
+  private async lockGoal(tx: Tx, id: string, userId: string): Promise<GoalRow> {
+    await tx.$queryRaw`SELECT "id" FROM "Goal" WHERE "id" = ${id} FOR UPDATE`;
+    return this.ownGoal(tx, id, userId);
+  }
+
+  private async assertRoom(tx: Tx, userId: string, active: number): Promise<void> {
+    if (
+      active >= MAX_ITEMS ||
+      (await tx.routineItem.count({ where: { userId } })) >= MAX_KEPT_ITEMS
+    )
+      throw routineFull();
+  }
+
+  /** A change that arrives after the item was taken out must not start it again. */
+  private assertInRoutine(item: ItemRow): void {
+    if (item.archivedAt) {
+      throw new ConflictError(
+        'This was taken out of your routine. Bring it back first.',
+        'ROUTINE_ITEM_ARCHIVED'
+      );
+    }
+  }
+
   private lockUser(tx: Tx, userId: string) {
     return tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
   }
@@ -509,7 +576,21 @@ export class RoutineService {
     });
   }
 
-  private async pause(tx: Tx, item: ItemRow, from: Day): Promise<void> {
+  /** Something was ticked or logged for the item that day. */
+  private async doneOn(tx: Tx, item: ItemRow, day: Day): Promise<boolean> {
+    const plan: ItemPlan = { ...item, spans: item.spans.map(toSpan) };
+    const [logs, entry] = await Promise.all([
+      findCreditLogs(item.userId, new Set([item.kind]), day, day),
+      tx.routineEntry.findUnique({
+        where: { itemId_date: { itemId: item.id, date: dayDate(day) } },
+      }),
+    ]);
+    return (creditDay(plan, day, logs, entry ?? undefined)?.amount ?? 0) > 0;
+  }
+
+  private async pause(tx: Tx, item: ItemRow, asked: Day): Promise<void> {
+    // What was already done that day stays counted: the pause begins the day after
+    const from = (await this.doneOn(tx, item, asked)) ? addDays(asked, 1) : asked;
     const start = dayDate(from);
     const plan = item.spans[item.spans.length - 1];
     if (!plan || (plan.endDate !== null && plan.endDate < start)) return;
@@ -536,13 +617,21 @@ export class RoutineService {
     });
   }
 
-  /** The list items a plan stands for must be the person's own or built in. */
+  /**
+   * The list items a plan stands for must be the person's own or built in.
+   * One the item already stands for may have been deleted since; it can stay.
+   */
   private async assertRefs(
     userId: string,
     kind: RoutineKind,
     refId: string | null,
-    plan: Plan | null
+    plan: Plan | null,
+    item: ItemRow | null = null
   ): Promise<void> {
+    const known = new Set([
+      item?.refId,
+      ...(item?.spans ?? []).flatMap((s) => toSpan(s).steps.map((step) => step.refId)),
+    ]);
     const mine = { OR: [{ userId: null }, { userId }] };
     const count = (ids: string[]): Promise<number> => {
       const where = { id: { in: ids }, ...mine };
@@ -565,7 +654,7 @@ export class RoutineService {
       }
     };
     const ids = [refId, ...(plan?.steps ?? []).map((s) => s.refId)].filter(
-      (id): id is string => !!id
+      (id): id is string => !!id && !known.has(id)
     );
     const unique = [...new Set(ids)];
     if (unique.length && (await count(unique)) !== unique.length) {
@@ -573,6 +662,15 @@ export class RoutineService {
     }
   }
 }
+
+const eachDayCount = (start: Day, end: Day): number =>
+  (dayDate(end).getTime() - dayDate(start).getTime()) / 86_400_000 + 1;
+
+const routineFull = () =>
+  new BadRequestError(`A routine can hold up to ${MAX_ITEMS} things`, 'ROUTINE_FULL');
+
+const isMissingReference = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003';
 
 const goalSteps = (goal: Pick<GoalRow, 'steps'>): GoalStep[] =>
   (goal.steps as unknown as GoalStep[] | null) ?? [];

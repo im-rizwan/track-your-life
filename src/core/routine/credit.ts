@@ -64,6 +64,8 @@ export const emptyLogs = (): CreditLogs => ({
 
 export interface EntryAmount {
   amount: number;
+  /** The item's unit when it was ticked. */
+  unit: RoutineUnit;
   steps: string[];
 }
 
@@ -153,6 +155,24 @@ export function loggedAmount(
   }
 }
 
+/** How many times it was logged elsewhere that day, whatever the unit. */
+export function loggedTimes(item: Pick<ItemPlan, 'kind' | 'refId'>, logs: CreditLogs): number {
+  const mine = (rows: { refId: string }[]): number =>
+    rows.filter((r) => item.refId === null || r.refId === item.refId).length;
+  switch (item.kind) {
+    case 'OTHER_PRAYER':
+      return mine(logs.otherPrayers);
+    case 'FASTING':
+      return mine(logs.fasting);
+    case 'CHARITY':
+      return mine(logs.charity);
+    case 'STUDY':
+      return mine(logs.study);
+    default:
+      return 0;
+  }
+}
+
 /** The steps done that day: ticked, or their dhikr logged often enough. */
 export function stepsDone(
   span: SpanPlan,
@@ -185,7 +205,8 @@ export function creditDay(
   const amount =
     span.unit === 'STEPS'
       ? stepsDone(span, logs, entry).length
-      : loggedAmount(item, span, logs) + (entry?.amount ?? 0);
+      : // An amount ticked in another unit (pages before, minutes now) doesn't add up
+        loggedAmount(item, span, logs) + (entry?.unit === span.unit ? entry.amount : 0);
   return {
     amount,
     target: span.target,

@@ -1403,7 +1403,7 @@ export class TrackingRepository {
       prisma.routineEntry.findMany({
         where,
         orderBy,
-        select: { itemId: true, amount: true, steps: true },
+        select: { itemId: true, amount: true, unit: true, steps: true },
       }),
     ]);
     return {
@@ -1442,7 +1442,8 @@ export class TrackingRepository {
       prisma.nutritionLog.aggregate(args),
       prisma.sleepLog.aggregate(args),
       prisma.fitrahPracticeLog.aggregate(args),
-      prisma.task.aggregate(args),
+      // Like Rhythm, only what was done: a task can be planned a year ahead
+      prisma.task.aggregate({ ...args, where: { userId, taskStatus: { name: 'COMPLETED' } } }),
       prisma.routineEntry.aggregate(args),
     ]);
     const days = firsts.map((f) => f._min.date).filter((d): d is Date => d !== null);

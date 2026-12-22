@@ -283,7 +283,6 @@ components:
         - id
         - name
         - count
-        - refId
       properties:
         id:
           type: string
@@ -423,6 +422,7 @@ components:
         - itemId
         - date
         - amount
+        - unit
         - steps
       properties:
         itemId:
@@ -433,6 +433,12 @@ components:
         amount:
           type: integer
           minimum: 0
+        unit:
+          allOf:
+            - $ref: '#/components/schemas/RoutineUnit'
+          description: >-
+            What the amount is in: the item's unit when it was ticked. It counts
+            only on days in the same unit.
         steps:
           type: array
           description: Ids of the steps ticked
@@ -443,7 +449,6 @@ components:
       required:
         - id
         - title
-        - doneOn
       properties:
         id:
           type: string
@@ -455,6 +460,7 @@ components:
           type: string
           format: date
           nullable: true
+          description: Left out of a change, a milestone keeps the day it has
     Goal:
       type: object
       required:
@@ -4929,7 +4935,10 @@ paths:
       summary: Change its size or days from a day on
       description: >-
         Days before from keep the plan they had, so growing or shrinking never
-        changes how the past is counted. Sending it again changes nothing.
+        changes how the past is counted. from can be tomorrow, for someone who
+        has already done today's. A paused item starts again from that day.
+        Plans from later days are replaced, so send changes to one item in the
+        order they were made.
       security:
         - BearerAuth: []
       parameters:
@@ -5004,6 +5013,8 @@ paths:
           description: Unauthorized
         '404':
           description: Not found, or someone else's
+        '409':
+          description: It was taken out of the routine (ROUTINE_ITEM_ARCHIVED)
         '422':
           description: Validation error
   /v1/routine/items/{id}/pause:
@@ -5011,7 +5022,10 @@ paths:
       tags:
         - Routine
       summary: Pause an item from a day on
-      description: The days so far are kept, and no day from then on is planned.
+      description: >-
+        The days so far are kept, and no day from then on is planned. If
+        something was already done on from, that day still counts and the pause
+        begins the day after.
       security:
         - BearerAuth: []
       parameters:
@@ -5096,6 +5110,8 @@ paths:
           description: Unauthorized
         '404':
           description: Not found, or someone else's
+        '409':
+          description: It was taken out of the routine (ROUTINE_ITEM_ARCHIVED)
         '422':
           description: Validation error
   /v1/routine/items/{id}/archive:
@@ -5103,7 +5119,9 @@ paths:
       tags:
         - Routine
       summary: Take an item out of the routine
-      description: Its days and goals are kept.
+      description: >-
+        Its days and goals are kept, that day's too if something was already
+        done on it.
       security:
         - BearerAuth: []
       parameters:
@@ -5200,7 +5218,8 @@ paths:
       description: >-
         Sets the day as a whole, so sending it again changes nothing. amount is
         on top of what was logged elsewhere (a Quran or dhikr log counts by
-        itself). An amount of 0 with no steps clears the day.
+        itself). An amount of 0 with no steps clears the day. An item counted by
+        steps takes steps only, any other amount only.
       security:
         - BearerAuth: []
       parameters:
@@ -5428,8 +5447,9 @@ paths:
                     $ref: '#/components/schemas/Goal'
         '400':
           description: >-
-            The end date is before the start (GOAL_ENDS_BEFORE_START) or leaves
-            too few days (GOAL_TOO_FEW_DAYS)
+            The end date is before the start (GOAL_ENDS_BEFORE_START), more than
+            366 days on (GOAL_TOO_LONG) or leaves too few days
+            (GOAL_TOO_FEW_DAYS)
         '401':
           description: Unauthorized
         '404':
