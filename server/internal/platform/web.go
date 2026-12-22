@@ -1,0 +1,240 @@
+package platform
+
+import (
+	"context"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"path"
+	"regexp"
+	"runtime/debug"
+	"strings"
+	"time"
+)
+
+// Web is the outside of the server: what happens to every request before a part sees it.
+type Web struct {
+	Config  Config
+	Log     *slog.Logger
+	General *GeneralLimiter
+	Mux     *http.ServeMux
+}
+
+type requestKey struct{}
+
+// Request is what the outer layer knows about a request.
+type Request struct {
+	ID      string
+	Address string // the person's internet address. Never logged
+	Pattern string // which kind of request it was, for the log
+	Note    string // why it failed, already safe for the log
+}
+
+// Info gives the outer layer's notes on a request.
+func Info(r *http.Request) *Request {
+	if info, ok := r.Context().Value(requestKey{}).(*Request); ok {
+		return info
+	}
+	return &Request{}
+}
+
+// Handle adds one kind of request, such as "GET /api/v2/vault".
+func (s *Web) Handle(pattern string, h Handler) {
+	s.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		info := Info(r)
+		info.Pattern = pattern
+		if err := h(w, r); err != nil {
+			if WriteProblem(w, err) == 500 {
+				info.Note = SafeError(err)
+			}
+		}
+	})
+}
+
+var plainRequestID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+// ServeHTTP is the order of things: request number, safety headers, CORS, general limit, the parts.
+func (s *Web) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	w := &recorder{ResponseWriter: out}
+	info := &Request{ID: r.Header.Get("X-Request-ID"), Address: clientAddress(r, s.Config.TrustedProxies), Pattern: "none"}
+	if !plainRequestID.MatchString(info.ID) {
+		info.ID = NewUUID()
+	}
+	r = r.WithContext(context.WithValue(r.Context(), requestKey{}, info))
+	w.Header().Set("X-Request-ID", info.ID)
+
+	defer func() {
+		if problem := recover(); problem != nil {
+			if problem == http.ErrAbortHandler { // the connection broke while passing an answer on
+				panic(problem)
+			}
+			s.Log.Error("crash", "request", info.ID, "pattern", info.Pattern, "where", string(debug.Stack()))
+			if w.status == 0 {
+				WriteProblem(w, NewProblem(500, "INTERNAL_SERVER_ERROR", "An unexpected error occurred. Please try again later."))
+			}
+		}
+		s.logRequest(r, info, w.status, time.Since(start))
+	}()
+
+	SafetyHeaders(w.Header(), s.Config.Live())
+	if s.cors(w, r) {
+		return
+	}
+	health := strings.HasPrefix(r.URL.Path, "/api/v1/health")
+	if strings.HasPrefix(r.URL.Path, "/api/") && !health {
+		if err := s.General.Take(w.Header(), r, limitAddress(info.Address)); err != nil {
+			WriteProblem(w, err)
+			return
+		}
+	}
+	// Go would answer a doubled slash with a redirect. An address that isn't written plainly isn't ours.
+	if path.Clean(r.URL.Path) != r.URL.Path && r.URL.Path != "/" {
+		NotFoundPage(w, r)
+		return
+	}
+	s.Mux.ServeHTTP(w, r)
+}
+
+func (s *Web) logRequest(r *http.Request, info *Request, status int, took time.Duration) {
+	if info.Pattern == "GET /health" || info.Pattern == "GET /api/v1/health" {
+		return
+	}
+	level := slog.LevelInfo
+	switch {
+	case status >= 500:
+		level = slog.LevelError
+	case status >= 400:
+		level = slog.LevelWarn
+	}
+	args := []any{"request", info.ID, "pattern", info.Pattern, "status", status, "ms", took.Milliseconds()}
+	if info.Note != "" {
+		args = append(args, "why", info.Note)
+	}
+	s.Log.Log(r.Context(), level, "request", args...)
+}
+
+// NotFoundPage answers an address that doesn't exist.
+func NotFoundPage(w http.ResponseWriter, r *http.Request) {
+	WriteProblem(w, NotFound("", "Route "+r.URL.Path+" not found"))
+}
+
+// SafetyHeaders are the old server's, set there by a library called Helmet.
+func SafetyHeaders(h http.Header, live bool) {
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Origin-Agent-Cluster", "?1")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-DNS-Prefetch-Control", "off")
+	h.Set("X-Download-Options", "noopen")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("X-Permitted-Cross-Domain-Policies", "none")
+	h.Set("X-XSS-Protection", "0")
+	if live {
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	}
+}
+
+// cors lets the web app call the server from its own address. It reports whether the request was
+// only the browser asking for permission.
+func (s *Web) cors(w http.ResponseWriter, r *http.Request) bool {
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", s.Config.CORSOrigin)
+	if s.Config.CORSOrigin != "*" {
+		h.Add("Vary", "Origin")
+	}
+	h.Set("Access-Control-Expose-Headers", "Idempotent-Replayed,X-Request-ID,RateLimit-Policy,RateLimit-Limit,RateLimit-Remaining,RateLimit-Reset,Retry-After,ETag")
+	if r.Method != http.MethodOptions {
+		return false
+	}
+	Info(r).Pattern = "OPTIONS"
+	h.Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
+	h.Set("Access-Control-Allow-Headers", "Content-Type,Authorization,Idempotency-Key,X-Request-ID,Vault-Write-Token,Vault-Id,If-None-Match")
+	h.Set("Access-Control-Max-Age", "86400")
+	w.WriteHeader(http.StatusNoContent)
+	return true
+}
+
+// clientAddress finds the person's internet address behind the proxies we know. Each proxy adds the
+// address it saw at the end of X-Forwarded-For, so anything further left may be made up.
+func clientAddress(r *http.Request, proxies int) string {
+	if proxies > 0 {
+		list := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		if n := len(list) - proxies; n >= 0 {
+			if a := strings.TrimSpace(list[n]); a != "" {
+				return a
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// limitAddress is what an address is counted under. One home gets a whole range of IPv6 addresses,
+// so those are counted together.
+func limitAddress(address string) string {
+	a, err := netip.ParseAddr(address)
+	if err != nil {
+		return Cut(address, 64)
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	block, _ := a.WithZone("").Prefix(56)
+	return block.String()
+}
+
+// AddressKey is the address a request is counted under.
+func AddressKey(r *http.Request) string { return limitAddress(Info(r).Address) }
+
+// Meta describes the device that sent a request.
+func Meta(r *http.Request) ClientMeta {
+	var m ClientMeta
+	if a := Info(r).Address; a != "" {
+		a = Cut(strings.ReplaceAll(a, "\x00", ""), 64)
+		m.Address = &a
+	}
+	if u := r.UserAgent(); u != "" {
+		u = Cut(strings.ToValidUTF8(u, "?"), 255)
+		m.UserAgent = &u
+	}
+	return m
+}
+
+// recorder remembers the status of an answer.
+type recorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *recorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *recorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = 200
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets Go's own helpers reach the real writer.
+func (w *recorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// StatusOf gives the status that was sent.
+func StatusOf(w http.ResponseWriter) int {
+	if rec, ok := w.(*recorder); ok {
+		return rec.status
+	}
+	return 0
+}

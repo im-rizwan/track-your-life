@@ -1,0 +1,216 @@
+// Package accounts is who you are: email, password check, sessions, emailed codes and deleting an
+// account. It never sees a key, a recovery code or an entry.
+//
+// Its answers are the same as the old server's, word for word, because apps already rely on them.
+// While both servers run they share the tables "User", "OtpToken", "FailedLoginAttempt" and
+// "RefreshToken" and the two token secrets, so a session made by one works at the other.
+package accounts
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"muhasabah/server/internal/platform"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Vault is what Accounts asks the vault. The program that starts both connects them, so that neither
+// part contains the other.
+type Vault interface {
+	// MayDeleteAccount says whether an account may be deleted now. Without a vault, or with the right
+	// write token, it may. Without the token it has to wait (false). A wrong token is an error.
+	MayDeleteAccount(ctx context.Context, userID, writeToken string) (bool, error)
+	// DeleteAccountLater lets the account wait seven days, and has a notice sent. It gives the day.
+	DeleteAccountLater(ctx context.Context, userID string) (time.Time, error)
+}
+
+// Codes sends emails that hold a code. They go out during the request and are never stored.
+type Codes interface {
+	SendCode(ctx context.Context, to, code, purpose string) error
+	// Wake is called after a notice was left in the list, so that it goes out now.
+	Wake()
+}
+
+// Service answers the 19 requests of this part.
+type Service struct {
+	cfg     platform.Config
+	db      *pgxpool.Pool
+	log     *slog.Logger
+	limits  *platform.Limiter
+	codes   Codes
+	vault   Vault
+	gate    *gate
+	tokens  tokens
+	spare   []byte         // the hash that unknown emails are checked against
+	pending sync.WaitGroup // emails being sent after the answer went out
+}
+
+func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platform.Limiter, codes Codes, vault Vault) (*Service, error) {
+	spare, err := hashPassword("not-a-real-password")
+	if err != nil {
+		return nil, err
+	}
+	return &Service{
+		cfg: cfg, db: db, log: log, limits: limits, codes: codes, vault: vault,
+		gate:   newGate(cfg.PasswordChecks),
+		tokens: tokens{access: []byte(cfg.JWTSecret), refresh: []byte(cfg.RefreshSecret), accessTTL: cfg.AccessTTL, refreshTTL: cfg.RefreshTTL},
+		spare:  spare,
+	}, nil
+}
+
+// Wait lets emails finish that are still being sent when the server stops.
+func (s *Service) Wait() { s.pending.Wait() }
+
+// The strict limits, all for 15 minutes. Those for one address are only a loose backstop.
+var (
+	signInsByAddress = platform.Rule{Name: "login-address", Max: 100, FailedOnly: true, Message: "Too many sign-in attempts from this network, please try again later."}
+	signUpsByAddress = platform.Rule{Name: "register-address", Max: 30, Message: "Too many sign-up attempts from this network, please try again later."}
+	codesByAddress   = platform.Rule{Name: "code-address", Max: 200, Message: "Too many attempts, please try again later."}
+	codesByEmail     = platform.Rule{Name: "code-email", Max: 10, Message: "Too many incorrect codes for this email, please try again later."}
+	emailsByAddress  = platform.Rule{Name: "send-address", Max: 60, Message: "Too many email requests, please try again later."}
+	emailsByEmail    = platform.Rule{Name: "send-email", Max: 5, Message: "Too many codes requested for this email, please try again later."}
+	// One budget for every request that checks the password of someone signed in, so that guesses
+	// can't be spread over them.
+	passwordGuesses = platform.Rule{Name: "password-user", Max: 5, FailedOnly: true, Message: "Too many incorrect password attempts, please try again later."}
+	deletionCodes   = platform.Rule{Name: "delete-code-user", Max: 10, Message: "Too many attempts, please try again later."}
+	changeRequests  = platform.Rule{Name: "email-request-user", Max: 5, Message: "Too many email requests, please try again later."}
+	changeCodes     = platform.Rule{Name: "email-code-user", Max: 10, Message: "Too many attempts, please try again later."}
+)
+
+// Routes adds this part's requests to the server.
+func (s *Service) Routes(web *platform.Web) {
+	const auth, users = "/api/v1/auth", "/api/v1/users"
+	web.Handle("POST "+auth+"/register", s.open(s.register, signUpsByAddress))
+	web.Handle("POST "+auth+"/login", s.open(s.login, signInsByAddress))
+	web.Handle("POST "+auth+"/verify-email", s.open(s.verifyEmail, codesByAddress, codesByEmail))
+	web.Handle("POST "+auth+"/verify-reset-otp", s.open(s.verifyResetCode, codesByAddress, codesByEmail))
+	web.Handle("POST "+auth+"/reset-password", s.open(s.resetPassword, codesByAddress, codesByEmail))
+	web.Handle("POST "+auth+"/resend-verification", s.open(s.resendVerification, emailsByAddress, emailsByEmail))
+	web.Handle("POST "+auth+"/forgot-password", s.open(s.forgotPassword("If the email exists, a password reset code has been sent."), emailsByAddress, emailsByEmail))
+	web.Handle("POST "+auth+"/resend-reset-otp", s.open(s.forgotPassword("If the email exists, a new password reset code has been sent."), emailsByAddress, emailsByEmail))
+	web.Handle("POST "+auth+"/refresh", s.open(s.refresh))
+	web.Handle("POST "+auth+"/logout", s.open(s.logout))
+
+	web.Handle("POST "+auth+"/logout-all", s.signedIn(s.logoutAll))
+	web.Handle("PUT "+auth+"/password", s.signedIn(s.changePassword, passwordGuesses))
+	web.Handle("GET "+auth+"/session", s.signedIn(s.session))
+	web.Handle("GET "+auth+"/sessions", s.signedIn(s.listSessions))
+	web.Handle("DELETE "+auth+"/sessions/{id}", s.signedIn(s.endSession))
+	web.Handle("POST "+auth+"/delete-account/initiate", s.signedIn(s.askToDelete, passwordGuesses))
+	web.Handle("POST "+auth+"/delete-account/confirm", s.signedIn(s.confirmDelete, deletionCodes))
+	web.Handle("POST "+users+"/email/request", s.signedIn(s.askToChangeEmail, passwordGuesses, changeRequests))
+	web.Handle("POST "+users+"/email/confirm", s.signedIn(s.confirmChangeEmail, changeCodes))
+}
+
+// call is one request to this part, with its body read.
+type call struct {
+	w       http.ResponseWriter
+	r       *http.Request
+	body    any
+	user    *User  // nil when the request needs no sign-in
+	session string // id of the session behind the access token
+}
+
+func (c *call) ctx() context.Context { return c.r.Context() }
+
+type handler func(c *call) error
+
+// open is for requests that need no sign-in. Limits with "email" in their name count the address in
+// the body, whether or not it has an account, so the limit itself gives nothing away.
+func (s *Service) open(h handler, rules ...platform.Rule) platform.Handler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		body, err := platform.ReadBody(w, r)
+		if err != nil {
+			return err
+		}
+		c := &call{w: w, r: r, body: body}
+		return s.counted(c, h, rules, func(rule platform.Rule) string {
+			if rule.Name == codesByEmail.Name || rule.Name == emailsByEmail.Name {
+				return emailIn(body)
+			}
+			return platform.AddressKey(r)
+		})
+	}
+}
+
+// signedIn is for requests that need a valid access token. Limits count the account.
+func (s *Service) signedIn(h handler, rules ...platform.Rule) platform.Handler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		body, err := platform.ReadBody(w, r)
+		if err != nil {
+			return err
+		}
+		user, session, err := s.authenticate(r)
+		if err != nil {
+			return err
+		}
+		c := &call{w: w, r: r, body: body, user: user, session: session}
+		return s.counted(c, h, rules, func(platform.Rule) string { return user.ID })
+	}
+}
+
+// counted applies the limits, runs the request, and takes back what doesn't count.
+func (s *Service) counted(c *call, h handler, rules []platform.Rule, who func(platform.Rule) string) error {
+	var counts []*platform.Count
+	for _, rule := range rules {
+		key := who(rule)
+		if key == "" {
+			continue
+		}
+		count, err := s.limits.Take(c.ctx(), c.w.Header(), rule, key)
+		if err != nil {
+			return err
+		}
+		counts = append(counts, count)
+	}
+	err := h(c)
+	status := platform.StatusOf(c.w)
+	if err != nil {
+		status = 500
+		if p, ok := err.(*platform.Problem); ok {
+			status = p.Status
+		}
+	}
+	for _, count := range counts {
+		count.Settle(c.ctx(), status)
+	}
+	return err
+}
+
+func emailIn(body any) string {
+	object, _ := body.(map[string]any)
+	text, _ := object["email"].(string)
+	return platform.Cut(platform.NormalEmail(text), 254)
+}
+
+// Identify gives the account and session behind a request, for the other parts.
+func (s *Service) Identify(r *http.Request) (userID string, err error) {
+	user, _, err := s.authenticate(r)
+	if err != nil {
+		return "", err
+	}
+	return user.ID, nil
+}
+
+// AccountOf reads the account from a valid access token without asking the database. Only for counting.
+func (s *Service) AccountOf(r *http.Request) string {
+	claims, err := s.tokens.readAccess(bearer(r))
+	if err != nil {
+		return ""
+	}
+	return claims.UserID
+}
+
+// CheckToken refuses a request whose access token is missing or false, without asking the database.
+func (s *Service) CheckToken(r *http.Request) error {
+	token := bearer(r)
+	if token == "" {
+		return errNoToken()
+	}
+	_, err := s.tokens.readAccess(token)
+	return err
+}

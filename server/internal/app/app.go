@@ -1,0 +1,117 @@
+// Package app puts the parts together. It is the only place that knows all of them.
+package app
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"muhasabah/server/internal/accounts"
+	"muhasabah/server/internal/mail"
+	"muhasabah/server/internal/oldserver"
+	"muhasabah/server/internal/platform"
+	"muhasabah/server/internal/vault"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// App is the whole server, ready to answer.
+type App struct {
+	Handler http.Handler
+	Jobs    *platform.Jobs
+	Mail    *mail.Service
+
+	log      *slog.Logger
+	accounts *accounts.Service
+	pools    []*pgxpool.Pool
+	stop     context.CancelFunc
+	loops    sync.WaitGroup
+}
+
+// New connects the parts. sender is how emails leave; nil means the service in the settings.
+func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail.Sender) (*App, error) {
+	a := &App{log: log}
+	open := func(address string, most int32) *pgxpool.Pool {
+		pool, err := platform.OpenDatabase(ctx, address, most)
+		if err != nil {
+			log.Error("database settings", "why", platform.SafeError(err))
+			return nil
+		}
+		a.pools = append(a.pools, pool)
+		return pool
+	}
+	accountsDB, vaultDB := open(cfg.Databases.Accounts, 8), open(cfg.Databases.Vault, 8)
+	catalogueDB, mailDB, platformDB := open(cfg.Databases.Catalogue, 2), open(cfg.Databases.Mail, 2), open(cfg.Databases.Platform, 6)
+	if len(a.pools) != 5 {
+		a.Close()
+		return nil, errSettings
+	}
+	for _, pool := range a.pools {
+		if err := platform.WaitForDatabase(ctx, pool); err != nil {
+			a.Close()
+			return nil, err
+		}
+	}
+
+	if sender == nil {
+		sender = mail.NewEmailJS(cfg.EmailJS)
+		if cfg.EmailOff {
+			sender = mail.Off{}
+		}
+	}
+	limits := platform.NewLimiter(platformDB, cfg.JWTSecret, cfg.StrictLimits)
+	a.Mail = mail.New(mailDB, log, sender)
+	locked := vault.New(cfg, vaultDB, log, limits, a.Mail.Wake)
+	people, err := accounts.New(cfg, accountsDB, log, limits, a.Mail, locked)
+	if err != nil {
+		a.Close()
+		return nil, err
+	}
+	a.accounts = people
+
+	web := &platform.Web{Config: cfg, Log: log, Mux: http.NewServeMux(),
+		General: platform.NewGeneralLimiter(cfg.LimitWindow, cfg.LimitSignedIn, cfg.LimitAddress, people.AccountOf)}
+	health(web, platformDB)
+	people.Routes(web)
+	if err := oldserver.Routes(web, people); err != nil {
+		a.Close()
+		return nil, err
+	}
+	web.Handle("/", func(w http.ResponseWriter, r *http.Request) error {
+		platform.NotFoundPage(w, r)
+		return nil
+	})
+	_ = catalogueDB
+	a.Handler = web
+
+	a.Jobs = &platform.Jobs{Log: log, List: []platform.Job{
+		{Name: "clean limits", Every: 20 * time.Hour, DB: platformDB, Run: limits.Clean},
+		{Name: "clean accounts", Every: 20 * time.Hour, DB: accountsDB, Run: people.Clean},
+	}}
+	return a, nil
+}
+
+// Start begins the work that isn't an answer to a request: notices and daily jobs.
+func (a *App) Start() {
+	ctx, stop := context.WithCancel(context.Background())
+	a.stop = stop
+	a.loops.Add(2)
+	go a.Mail.Loop(ctx, &a.loops)
+	go a.Jobs.Loop(ctx, &a.loops)
+}
+
+// Close lets running work finish and gives the connections back.
+func (a *App) Close() {
+	if a.accounts != nil {
+		a.accounts.Wait()
+	}
+	if a.stop != nil {
+		a.stop()
+	}
+	a.loops.Wait()
+	for _, pool := range a.pools {
+		pool.Close()
+	}
+}

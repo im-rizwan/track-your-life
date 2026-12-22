@@ -1,0 +1,533 @@
+package accounts
+
+import (
+	"context"
+	"crypto/subtle"
+	"net/http"
+	"strconv"
+	"time"
+
+	"muhasabah/server/internal/platform"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Everything that needs a code from an email: confirming an address, choosing a new password,
+// changing the address, deleting the account.
+
+const codeTTL = 10 * time.Minute
+
+// afterFailures is a reset code that nobody asked for. Its email has other words.
+const afterFailures = "PASSWORD_RESET_AFTER_FAILED_LOGINS"
+
+func newCode() string { return strconv.Itoa(100000 + platform.RandomBelow(900000)) }
+
+// storable is what is kept of a code: a hash, so that nobody can read it from the database. Only in
+// test mode it is the code itself, because the tests have no mailbox.
+func (s *Service) storable(ctx context.Context, code string) (string, error) {
+	if s.cfg.Test() {
+		return code, nil
+	}
+	return s.gate.hash(ctx, code, codeCost)
+}
+
+// findCode looks for a code that still works. It doesn't use it up.
+func (s *Service) findCode(ctx context.Context, userID, code, purpose string) (*storedCode, error) {
+	list, err := openCodes(ctx, s.db, userID, purpose)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		match := s.cfg.Test() && subtle.ConstantTimeCompare([]byte(list[i].token), []byte(code)) == 1
+		if !s.cfg.Test() {
+			if match, err = s.gate.matches(ctx, list[i].token, code); err != nil {
+				return nil, err
+			}
+		}
+		if match {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *Service) send(ctx context.Context, to, code, purpose string) error {
+	if err := s.codes.SendCode(ctx, to, code, purpose); err != nil {
+		s.log.Error("an email with a code could not be sent", "purpose", purpose, "why", platform.SafeError(err))
+		return platform.NewProblem(503, "EMAIL_SERVICE_ERROR",
+			"Unable to send verification email. Please try again later or contact support if the issue persists.")
+	}
+	return nil
+}
+
+// sendAfterwards sends once the answer has gone out. Whoever waits for the answer can't tell from
+// the time it takes, or from a failure, whether an email was sent at all.
+func (s *Service) sendAfterwards(ctx context.Context, to, code, purpose string) {
+	s.pending.Go(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = s.send(ctx, to, code, purpose) // already logged
+	})
+}
+
+func errCode() error { return platform.Invalid("", "Invalid or expired OTP") }
+
+// askForCode handles the requests that answer the same whether or not the email has an account.
+// It does the same slow work either way.
+func (s *Service) askForCode(c *call, purpose string, wanted func(*User) bool, message, title string) error {
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return err
+	}
+	email := f.Email("email")
+	if err := f.Problem(); err != nil {
+		return err
+	}
+	user, err := userByEmail(c.ctx(), s.db, email)
+	if err != nil {
+		return err
+	}
+	if err := s.issueQuietly(c.ctx(), user, user != nil && wanted(user), purpose, purpose); err != nil {
+		return err
+	}
+	return platform.OK(c.w, map[string]string{"message": message}, title)
+}
+
+// issueQuietly makes a code, and stores and sends it only if it is really wanted.
+func (s *Service) issueQuietly(ctx context.Context, user *User, wanted bool, purpose, words string) error {
+	code := newCode()
+	stored, err := s.storable(ctx, code)
+	if err != nil {
+		return err
+	}
+	if !wanted {
+		return nil
+	}
+	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return replaceCode(ctx, tx, user.ID, purpose, stored, "")
+	})
+	if err != nil {
+		return err
+	}
+	s.sendAfterwards(ctx, user.Email, code, words)
+	return nil
+}
+
+func (s *Service) sendResetCode(ctx context.Context, user *User, wanted bool, words string) error {
+	return s.issueQuietly(ctx, user, wanted, forReset, words)
+}
+
+func (s *Service) resendVerification(c *call) error {
+	return s.askForCode(c, forVerifying, func(u *User) bool { return !u.IsEmailVerified },
+		"If the email exists and is not verified, a new verification code has been sent.", "Verification code sent")
+}
+
+func (s *Service) forgotPassword(message string) handler {
+	return func(c *call) error {
+		return s.askForCode(c, forReset, func(*User) bool { return true }, message, "Password reset code sent")
+	}
+}
+
+// emailAndCode reads the two fields that most of these requests have.
+func (s *Service) emailAndCode(c *call) (email, code string, err error) {
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return "", "", err
+	}
+	email, code = f.Email("email"), f.Code("otp")
+	return email, code, f.Problem()
+}
+
+func (s *Service) verifyEmail(c *call) error {
+	email, code, err := s.emailAndCode(c)
+	if err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	user, err := userByEmail(ctx, s.db, email)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return platform.Invalid("", "Invalid email or OTP")
+	}
+	if user.IsEmailVerified {
+		return platform.Conflict("", "Email already verified")
+	}
+	found, err := s.findCode(ctx, user.ID, code, forVerifying)
+	if err != nil {
+		return err
+	}
+	if found == nil {
+		return errCode()
+	}
+	var answer signedInAnswer
+	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if won, err := useCode(ctx, tx, found.id); err != nil {
+			return err
+		} else if !won {
+			return errCode()
+		}
+		if answer.User, err = markVerified(ctx, tx, user.ID); err != nil {
+			return err
+		}
+		if answer.User == nil { // deleted a moment ago
+			return errCode()
+		}
+		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return platform.OK(c.w, answer, "Email verified successfully")
+}
+
+// verifyResetCode is the first of two steps to a new password: it swaps the code for a reset token.
+func (s *Service) verifyResetCode(c *call) error {
+	email, code, err := s.emailAndCode(c)
+	if err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	user, err := userByEmail(ctx, s.db, email)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return errCode()
+	}
+	found, err := s.findCode(ctx, user.ID, code, forReset)
+	if err != nil {
+		return err
+	}
+	if found == nil {
+		return errCode()
+	}
+	if !user.IsActive { // only someone with a valid code gets this far, so it's safe to say why
+		return errDeactivated()
+	}
+	if won, err := useCode(ctx, s.db, found.id); err != nil {
+		return err
+	} else if !won {
+		return errCode()
+	}
+	token, err := s.tokens.signReset(user)
+	if err != nil {
+		return err
+	}
+	return platform.OK(c.w, map[string]any{"resetToken": token, "expiresInSeconds": int(resetTTL.Seconds())}, "Code verified")
+}
+
+// resetPassword takes a reset token, or, from older apps, the email and the code themselves.
+func (s *Service) resetPassword(c *call) error {
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return err
+	}
+	var token, email, code string
+	if f.Has("resetToken") {
+		token = f.Text("resetToken", 1, 2048, "Too small: expected string to have >=1 characters")
+	}
+	if f.Has("email") {
+		email = f.Email("email")
+	}
+	if f.Has("otp") {
+		code = f.Code("otp")
+	}
+	password := f.NewPassword("newPassword")
+	if f.TypesOK() && !f.Has("resetToken") && (email == "" || code == "") {
+		f.Add("", "Provide either resetToken, or both email and otp")
+	}
+	if err := f.Problem(); err != nil {
+		return err
+	}
+
+	ctx := c.ctx()
+	var user *User
+	var found *storedCode
+	if token != "" {
+		user, err = s.userOfResetToken(ctx, token)
+	} else {
+		user, found, err = s.userOfCode(ctx, email, code)
+	}
+	if err != nil {
+		return err
+	}
+	if !user.IsActive {
+		return errDeactivated()
+	}
+	hash, err := s.gate.hash(ctx, password, passwordCost)
+	if err != nil {
+		return err
+	}
+	var answer signedInAnswer
+	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if found != nil {
+			if won, err := useCode(ctx, tx, found.id); err != nil {
+				return err
+			} else if !won {
+				return errCode()
+			}
+		}
+		// Whoever has the code controls the mailbox, so the address counts as confirmed.
+		if answer.User, err = setPassword(ctx, tx, user, hash, true); err != nil {
+			return err
+		}
+		if answer.User == nil { // the same token twice at the same moment
+			return errResetToken()
+		}
+		if err := forgetFailures(ctx, tx, user.ID); err != nil {
+			return err
+		}
+		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return platform.OK(c.w, answer, "Password reset successful")
+}
+
+func (s *Service) userOfResetToken(ctx context.Context, token string) (*User, error) {
+	claims, err := s.tokens.readReset(token)
+	if err != nil {
+		return nil, err
+	}
+	user, err := userByID(ctx, s.db, claims.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || fingerprint(user.password) != claims.Fingerprint {
+		return nil, errResetToken()
+	}
+	return user, nil
+}
+
+func (s *Service) userOfCode(ctx context.Context, email, code string) (*User, *storedCode, error) {
+	user, err := userByEmail(ctx, s.db, email)
+	if err != nil {
+		return nil, nil, err
+	}
+	if user == nil {
+		return nil, nil, platform.Invalid("", "Invalid email or OTP")
+	}
+	found, err := s.findCode(ctx, user.ID, code, forReset)
+	if err != nil {
+		return nil, nil, err
+	}
+	if found == nil {
+		return nil, nil, errCode()
+	}
+	return user, found, nil
+}
+
+// changePassword is for someone who is signed in. Every other device is signed out.
+func (s *Service) changePassword(c *call) error {
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return err
+	}
+	current, next := f.Text("currentPassword", 1, 1024, "Current password is required"), f.NewPassword("newPassword")
+	if err := f.Problem(); err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	wrong := platform.Forbidden("INVALID_PASSWORD", "Current password is incorrect")
+	if right, err := s.gate.matches(ctx, c.user.password, current); err != nil {
+		return err
+	} else if !right {
+		return wrong
+	}
+	if current == next {
+		return platform.Invalid("PASSWORD_UNCHANGED", "New password must be different from the current password")
+	}
+	hash, err := s.gate.hash(ctx, next, passwordCost)
+	if err != nil {
+		return err
+	}
+	var answer signedInAnswer
+	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if answer.User, err = setPassword(ctx, tx, c.user, hash, false); err != nil {
+			return err
+		}
+		if answer.User == nil { // changed on another device a moment ago
+			return wrong
+		}
+		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return platform.OK(c.w, answer, "Password changed successfully")
+}
+
+// --- Changing the email ---
+
+// askToChangeEmail needs the password, because the new address will get every later reset code.
+// The password is checked first, so nobody without it learns whether an address has an account.
+func (s *Service) askToChangeEmail(c *call) error {
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return err
+	}
+	email, password := f.Email("newEmail"), f.Text("password", 1, 1024, "Password is required")
+	if err := f.Problem(); err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	if right, err := s.gate.matches(ctx, c.user.password, password); err != nil {
+		return err
+	} else if !right {
+		return platform.Forbidden("INVALID_PASSWORD", "Incorrect password")
+	}
+	if other, err := userByEmail(ctx, s.db, email); err != nil {
+		return err
+	} else if other != nil {
+		return errEmailTaken()
+	}
+	if err := s.issue(ctx, c.user.ID, email, forChange, email); err != nil {
+		return err
+	}
+	return platform.OK(c.w, map[string]string{"message": "Verification code sent to new email address."}, "Verification code sent")
+}
+
+func errEmailTaken() error { return platform.Conflict("", "Email already in use") }
+
+// issue makes, stores and sends a code for someone signed in, and says so when it can't be sent.
+func (s *Service) issue(ctx context.Context, userID, to, purpose, newEmail string) error {
+	code := newCode()
+	stored, err := s.storable(ctx, code)
+	if err != nil {
+		return err
+	}
+	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return replaceCode(ctx, tx, userID, purpose, stored, newEmail)
+	})
+	if err != nil {
+		return err
+	}
+	return s.send(ctx, to, code, purpose)
+}
+
+func (s *Service) readCode(c *call) (string, error) {
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return "", err
+	}
+	return f.Code("otp"), f.Problem()
+}
+
+func (s *Service) confirmChangeEmail(c *call) error {
+	code, err := s.readCode(c)
+	if err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	found, err := s.findCode(ctx, c.user.ID, code, forChange)
+	if err != nil {
+		return err
+	}
+	if found == nil || found.newEmail == "" {
+		return errCode()
+	}
+	if other, err := userByEmail(ctx, s.db, found.newEmail); err != nil {
+		return err
+	} else if other != nil {
+		return errEmailTaken()
+	}
+	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if won, err := useCode(ctx, tx, found.id); err != nil {
+			return err
+		} else if !won {
+			return errCode()
+		}
+		if err := setEmail(ctx, tx, c.user.ID, found.newEmail); err != nil {
+			return err
+		}
+		// The old address is told, in the same step, in case it wasn't its owner who did this.
+		_, err := tx.Exec(ctx, `INSERT INTO mail.outbox (user_id, to_address, kind) VALUES ($1, $2, 'email_changed')`, c.user.ID, c.user.Email)
+		return err
+	})
+	if platform.IsDuplicate(err) {
+		return errEmailTaken()
+	}
+	if err != nil {
+		return err
+	}
+	s.codes.Wake()
+	return platform.OK(c.w, map[string]string{"message": "Email updated successfully."}, "Email updated successfully")
+}
+
+// --- Deleting the account ---
+
+func (s *Service) askToDelete(c *call) error {
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return err
+	}
+	password := f.Text("password", 1, 1024, "Password is required")
+	if v := f.Value("confirmation"); f.Has("confirmation") { // older apps send it. It is checked for its type and ignored
+		if _, ok := v.(string); !ok {
+			f.Text("confirmation", 0, 0, "")
+		}
+	}
+	if err := f.Problem(); err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	if right, err := s.gate.matches(ctx, c.user.password, password); err != nil {
+		return err
+	} else if !right {
+		return platform.Forbidden("INVALID_PASSWORD", "Invalid password") // 403: 401 would mean "signed out"
+	}
+	if err := s.issue(ctx, c.user.ID, c.user.Email, forDeletion, ""); err != nil {
+		return err
+	}
+	return platform.OK(c.w, map[string]string{
+		"message": "Account deletion OTP sent to your email. Please verify to complete deletion.",
+	}, "Account deletion initiated")
+}
+
+// confirmDelete deletes everything at once, except when there is a vault and this device can't show
+// that it has the key. Then it happens in seven days, so that someone who only got into the mailbox
+// can't erase a history that its owner could still save.
+func (s *Service) confirmDelete(c *call) error {
+	code, err := s.readCode(c)
+	if err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	found, err := s.findCode(ctx, c.user.ID, code, forDeletion)
+	if err != nil {
+		return err
+	}
+	if found == nil {
+		return errCode()
+	}
+	now, err := s.vault.MayDeleteAccount(ctx, c.user.ID, c.r.Header.Get("Vault-Write-Token"))
+	if err != nil {
+		return err
+	}
+	if won, err := useCode(ctx, s.db, found.id); err != nil {
+		return err
+	} else if !won {
+		return errCode()
+	}
+	if !now {
+		due, err := s.vault.DeleteAccountLater(ctx, c.user.ID)
+		if err != nil {
+			return err
+		}
+		return platform.Answer(c.w, http.StatusAccepted, map[string]any{
+			"message":    "Your account will be deleted in seven days. A device that holds your key can stop it until then.",
+			"removalDue": platform.Time(due),
+		}, "Account deletion is waiting")
+	}
+	if err := deleteUser(ctx, s.db, c.user.ID); err != nil {
+		return err
+	}
+	s.codes.Wake()
+	return platform.OK(c.w, map[string]string{"message": "Account deleted successfully."}, "Account deleted successfully")
+}

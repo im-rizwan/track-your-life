@@ -11,6 +11,15 @@ import psycopg2
 from utils.api_client import MuhasabahClient
 from utils.auth_helpers import create_verified_user, get_auth_headers
 
+# ── Optional settings for a run (all unset in CI) ─────────────────────────
+#
+# TEST_DATABASE_URL  use this running database instead of starting one in Docker.
+#                    Its name must end in "_test", so a real one can't be used by mistake.
+# TEST_PORT          port for the Node.js server (default: PORT in .env.test).
+# TEST_GO_SERVER     path of the built Go server. The tests then talk to it, and it
+#                    passes what it doesn't answer itself on to the Node.js server.
+# TEST_GO_MIGRATE    path of the Go server's migrate command, run after Prisma's.
+
 # ── Paths ─────────────────────────────────────────────────────────────────
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +37,11 @@ def _load_env_test() -> dict:
             if line and not line.startswith("#") and "=" in line:
                 key, val = line.split("=", 1)
                 env[key.strip()] = val.strip()
+    if os.environ.get("TEST_DATABASE_URL"):
+        env["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
+        assert env["DATABASE_URL"].endswith("_test"), "not a test database"
+    if os.environ.get("TEST_PORT"):
+        env["PORT"] = os.environ["TEST_PORT"]
     return env
 
 
@@ -69,6 +83,10 @@ def test_env():
 @pytest.fixture(scope="session")
 def postgres_container():
     """Start PostgreSQL 16 container via docker-compose, tear down after session."""
+    if os.environ.get("TEST_DATABASE_URL"):
+        yield
+        return
+
     subprocess.run(
         ["docker", "compose", "-f", DOCKER_COMPOSE_FILE, "up", "-d", "--wait"],
         check=True, cwd=TESTS_DIR,
@@ -125,7 +143,7 @@ def app_process(postgres_container, test_env):
 
     # Start the app. Its output goes to a file: a pipe that nobody reads fills
     # up after about 64 KB, and the app then stalls partway through a long run.
-    log_path = os.path.join(TESTS_DIR, "app-under-test.log")
+    log_path = os.path.join(TESTS_DIR, f"app-under-test-{test_env.get('PORT', '3001')}.log")
     log_file = open(log_path, "w")
     proc = subprocess.Popen(
         ["npx", "tsx", "src/server.ts"],
@@ -152,9 +170,42 @@ def app_process(postgres_container, test_env):
 
 
 @pytest.fixture(scope="session")
-def api_client(app_process, test_env) -> MuhasabahClient:
+def go_process(app_process, test_env):
+    """Start the Go server in front of the Node.js one, when TEST_GO_SERVER is set."""
+    binary = os.environ.get("TEST_GO_SERVER")
+    if not binary:
+        yield None
+        return
+
+    port = int(test_env.get("PORT", "3001")) + 1
+    env = {
+        **os.environ, **test_env,
+        "MODE": "test",
+        "PORT": str(port),
+        "OLD_SERVER_URL": f"http://localhost:{port - 1}",
+        "TRUSTED_PROXIES": "1",
+    }
+    subprocess.run([os.environ["TEST_GO_MIGRATE"]], env=env, check=True)
+
+    log_path = os.path.join(TESTS_DIR, f"go-under-test-{port}.log")
+    with open(log_path, "w") as log_file:
+        proc = subprocess.Popen(
+            [binary], env=env, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        try:
+            _wait_for_health(f"http://localhost:{port}/health", timeout=30)
+        except TimeoutError:
+            _stop_app(proc)
+            with open(log_path) as f:
+                raise RuntimeError(f"The Go server failed to start.\noutput: {f.read()}")
+        yield port
+        _stop_app(proc)
+
+
+@pytest.fixture(scope="session")
+def api_client(app_process, go_process, test_env) -> MuhasabahClient:
     """HTTP client pointed at the running test app."""
-    port = test_env.get("PORT", "3001")
+    port = go_process or test_env.get("PORT", "3001")
     return MuhasabahClient(f"http://localhost:{port}")
 
 
