@@ -10,20 +10,26 @@ export const daySummarySchema = z.object({
 export type DaySummaryQuery = z.infer<typeof daySummarySchema>['query'];
 
 const MAX_RANGE_DAYS = 366;
-const dayString = (name: string) => calendarDateSchema(name);
+
+/** Both dates, end on or after start, at most 366 days. */
+const validRange = (q: { startDate: string; endDate: string }): boolean => q.endDate >= q.startDate;
+const shortEnough = (q: { startDate: string; endDate: string }): boolean =>
+  (Date.parse(q.endDate) - Date.parse(q.startDate)) / 86_400_000 + 1 <= MAX_RANGE_DAYS;
+const backwards = { message: 'endDate must be on or after startDate', path: ['endDate'] };
+const tooLong = { message: `The range can be at most ${MAX_RANGE_DAYS} days`, path: ['endDate'] };
+const range = {
+  startDate: calendarDateSchema('startDate'),
+  endDate: calendarDateSchema('endDate'),
+};
 
 export const daysSummarySchema = z.object({
-  query: z
-    .object({ startDate: dayString('startDate'), endDate: dayString('endDate') })
-    .refine((q) => q.endDate >= q.startDate, {
-      message: 'endDate must be on or after startDate',
-      path: ['endDate'],
-    })
-    .refine(
-      (q) => (Date.parse(q.endDate) - Date.parse(q.startDate)) / 86_400_000 + 1 <= MAX_RANGE_DAYS,
-      { message: `The range can be at most ${MAX_RANGE_DAYS} days`, path: ['endDate'] }
-    ),
+  query: z.object(range).refine(validRange, backwards).refine(shortEnough, tooLong),
 });
 
-/** The same range rules as the day counts: both dates, end on or after start, at most 366 days. */
-export const rangeInsightsSchema = daysSummarySchema;
+/** The same range rules as the day counts, and the person's own date for the routine's counts. */
+export const rangeInsightsSchema = z.object({
+  query: z
+    .object({ ...range, today: calendarDateSchema('today').optional() })
+    .refine(validRange, backwards)
+    .refine(shortEnough, tooLong),
+});

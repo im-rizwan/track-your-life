@@ -869,7 +869,11 @@ export class TrackingService {
   }
 
   /** Calendars and report totals for the Rhythm views (see insights.ts for what counts). */
-  getRangeInsights(userId: string, startDate: string, endDate: string) {
-    return findRangeInsights(userId, startDate, endDate);
+  getRangeInsights(userId: string, startDate: string, endDate: string, today?: string) {
+    return findRangeInsights(userId, startDate, endDate, today ?? null);
+  }
+
+  async getFirstDay(userId: string) {
+    return { date: await this.repo.findFirstDay(userId) };
   }
 }

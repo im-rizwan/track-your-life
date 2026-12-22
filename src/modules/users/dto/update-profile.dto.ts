@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { DISPLAY_NAME_PATTERN, ageSchema } from '../../../core/utils/common-schemas';
+import {
+  DISPLAY_NAME_PATTERN,
+  ageSchema,
+  birthDateSchema,
+} from '../../../core/utils/common-schemas';
 
 export const updateProfileSchema = z.object({
   body: z
@@ -16,6 +20,8 @@ export const updateProfileSchema = z.object({
         .transform((val) => val.replace(/\s+/g, ' '))
         .optional(),
       age: ageSchema.nullable().optional(),
+      birthDate: birthDateSchema.nullable().optional(),
+      timeAhead: z.boolean().optional(),
       city: z
         .string()
         .trim()

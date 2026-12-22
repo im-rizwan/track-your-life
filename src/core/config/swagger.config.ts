@@ -159,6 +159,18 @@ const swaggerDefinition = {
               'Optional. New values must be 13 or older; an account saved before that rule may still hold a lower age.',
             example: 25,
           },
+          birthDate: {
+            type: 'string',
+            format: 'date-time',
+            nullable: true,
+            description:
+              'Midnight UTC of the date of birth. Asked for only when someone turns on "The time ahead"',
+          },
+          timeAhead: {
+            type: 'boolean',
+            description: 'The person turned on "The time ahead" (off by default)',
+            example: false,
+          },
           city: { type: 'string', nullable: true, example: 'London' },
           country: { type: 'string', nullable: true, example: 'United Kingdom' },
           latitude: { type: 'number', nullable: true, example: 51.5074 },
@@ -226,6 +238,177 @@ const swaggerDefinition = {
           },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      RoutineStep: {
+        type: 'object',
+        required: ['id', 'name', 'count', 'refId'],
+        properties: {
+          id: { type: 'string', description: 'Made by the client; unique within the list' },
+          name: { type: 'string', maxLength: 80 },
+          count: { type: 'integer', minimum: 1 },
+          refId: {
+            type: 'string',
+            nullable: true,
+            description: 'The dhikr type it stands for; null when it is only words',
+          },
+        },
+      },
+      RoutineSpan: {
+        type: 'object',
+        description:
+          'What a routine item asks for between two dates, both included. endDate null means still going. A span whose endDate is before its startDate covers no day: it remembers the size of an item paused on the day it began.',
+        required: ['startDate', 'endDate', 'unit', 'target', 'days', 'prayers', 'steps'],
+        properties: {
+          startDate: { type: 'string', format: 'date' },
+          endDate: { type: 'string', format: 'date', nullable: true },
+          unit: { $ref: '#/components/schemas/RoutineUnit' },
+          target: { type: 'integer', minimum: 1 },
+          days: {
+            type: 'array',
+            description: 'Days of the week, 0 (Sunday) to 6 (Saturday)',
+            items: { type: 'integer', minimum: 0, maximum: 6 },
+          },
+          prayers: {
+            type: 'array',
+            items: { type: 'string', enum: ['FAJR', 'ZUHR', 'ASR', 'MAGHRIB', 'ISHA'] },
+          },
+          steps: { type: 'array', items: { $ref: '#/components/schemas/RoutineStep' } },
+        },
+      },
+      RoutineUnit: {
+        type: 'string',
+        enum: ['PRAYERS', 'VERSES', 'PAGES', 'MINUTES', 'COUNT', 'RAKAHS', 'STEPS', 'TIMES'],
+      },
+      RoutineKind: {
+        type: 'string',
+        enum: [
+          'PRAYERS',
+          'QURAN',
+          'DHIKR',
+          'OTHER_PRAYER',
+          'FASTING',
+          'CHARITY',
+          'STUDY',
+          'MOVEMENT',
+          'CUSTOM',
+        ],
+      },
+      RoutineItem: {
+        type: 'object',
+        required: [
+          'id',
+          'kind',
+          'name',
+          'refId',
+          'part',
+          'sortOrder',
+          'archivedAt',
+          'createdAt',
+          'spans',
+        ],
+        properties: {
+          id: { type: 'string' },
+          kind: { $ref: '#/components/schemas/RoutineKind' },
+          name: { type: 'string' },
+          refId: {
+            type: 'string',
+            nullable: true,
+            description:
+              'The list item it stands for (a dhikr, fasting, charity or other-prayer type, a study subject or a fitness activity); null means any',
+          },
+          part: { type: 'string', enum: ['MORNING', 'DAY', 'EVENING', 'ANY'] },
+          sortOrder: { type: 'integer' },
+          archivedAt: { type: 'string', format: 'date-time', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' },
+          spans: {
+            type: 'array',
+            description: 'Oldest first; never overlapping',
+            items: { $ref: '#/components/schemas/RoutineSpan' },
+          },
+        },
+      },
+      RoutineEntry: {
+        type: 'object',
+        required: ['itemId', 'date', 'amount', 'steps'],
+        properties: {
+          itemId: { type: 'string' },
+          date: { type: 'string', format: 'date' },
+          amount: { type: 'integer', minimum: 0 },
+          steps: {
+            type: 'array',
+            description: 'Ids of the steps ticked',
+            items: { type: 'string' },
+          },
+        },
+      },
+      GoalStep: {
+        type: 'object',
+        required: ['id', 'title', 'doneOn'],
+        properties: {
+          id: { type: 'string', description: 'Made by the client; unique within the goal' },
+          title: { type: 'string', maxLength: 120 },
+          doneOn: { type: 'string', format: 'date', nullable: true },
+        },
+      },
+      Goal: {
+        type: 'object',
+        required: [
+          'id',
+          'kind',
+          'title',
+          'itemId',
+          'unit',
+          'target',
+          'startDate',
+          'endDate',
+          'endedOn',
+          'steps',
+          'createdAt',
+          'value',
+          'reachedOn',
+          'milestones',
+        ],
+        properties: {
+          id: { type: 'string' },
+          kind: {
+            type: 'string',
+            enum: ['KEEP', 'REACH', 'STEPS'],
+            description:
+              "KEEP: keep a routine item on target days. REACH: a total in the item's unit. STEPS: the person's own milestones.",
+          },
+          title: { type: 'string' },
+          itemId: { type: 'string', nullable: true },
+          unit: {
+            nullable: true,
+            allOf: [{ $ref: '#/components/schemas/RoutineUnit' }],
+            description: 'REACH only',
+          },
+          target: { type: 'integer' },
+          startDate: { type: 'string', format: 'date' },
+          endDate: { type: 'string', format: 'date', nullable: true },
+          endedOn: {
+            type: 'string',
+            format: 'date',
+            nullable: true,
+            description: 'The day it was let go; null while it stands',
+          },
+          steps: { type: 'array', items: { $ref: '#/components/schemas/GoalStep' } },
+          createdAt: { type: 'string', format: 'date-time' },
+          value: { type: 'integer', description: 'How far it has come, from what was logged' },
+          reachedOn: { type: 'string', format: 'date', nullable: true },
+          milestones: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['at', 'title', 'reachedOn'],
+              properties: {
+                at: { type: 'integer' },
+                title: { type: 'string', nullable: true },
+                reachedOn: { type: 'string', format: 'date', nullable: true },
+              },
+            },
+          },
         },
       },
       PaginatedResponse: {
@@ -324,6 +507,10 @@ const swaggerDefinition = {
     },
     { name: 'Tracking - Tasks', description: 'Log and manage daily task records' },
     { name: 'Tracking - Intentions', description: 'Log and manage intention tracking records' },
+    {
+      name: 'Routine',
+      description: 'What someone chose to do regularly, the days they ticked, and their goals',
+    },
     {
       name: 'Tracking - Summary',
       description: 'Everything logged on one day, across all tracking lists',

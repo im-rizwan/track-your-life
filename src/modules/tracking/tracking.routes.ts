@@ -123,6 +123,10 @@ const idParamSchema = z.object({ params: z.object({ id: cuidSchema }) });
  *                     fitrahPractices: { type: array, items: { type: object } }
  *                     tasks: { type: array, items: { type: object } }
  *                     intentions: { type: array, items: { type: object } }
+ *                     routine:
+ *                       type: array
+ *                       description: What was ticked in the routine that day.
+ *                       items: { $ref: '#/components/schemas/RoutineEntry' }
  *       401: { description: Unauthorized }
  *       422: { description: Missing or invalid date }
  */
@@ -175,12 +179,39 @@ router.get('/summary', authenticate, validate(daySummarySchema), controller.getD
  *                               Entries per area that day. Keys are dailyPrayers,
  *                               otherPrayers, quran, dhikr, fasting, charity,
  *                               islamicStudy, skills, fitness, nutrition, sleep,
- *                               fitrahPractices and tasks; areas with none are left out.
+ *                               fitrahPractices, tasks and routine (things ticked in the
+ *                               routine); areas with none are left out.
  *                             additionalProperties: { type: integer }
  *       401: { description: Unauthorized }
  *       422: { description: Missing or invalid dates, endDate before startDate, or more than 366 days }
  */
 router.get('/summary/days', authenticate, validate(daysSummarySchema), controller.getDaysSummary);
+
+/**
+ * @openapi
+ * /v1/tracking/summary/first-day:
+ *   get:
+ *     tags: [Tracking - Summary]
+ *     summary: The earliest day with an entry
+ *     description: How far back the Rhythm views can go; null before anything is logged.
+ *     security: [{ BearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: First day retrieved
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   required: [date]
+ *                   properties:
+ *                     date: { type: string, format: date, nullable: true }
+ *       401: { description: Unauthorized }
+ */
+router.get('/summary/first-day', authenticate, controller.getFirstDay);
 
 /**
  * @openapi
@@ -197,7 +228,7 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *       (a Friday's Zuhr and Jumu'ah, or two Fajr rows), the one changed
  *       last that isn't MISSED is counted. Health is sleep,
  *       movement (fitness logged in minutes), food and fitrah. days lists only
- *       days with something counted, oldest first; lists are largest first.
+ *       days with something counted or a routine item planned, oldest first; lists are largest first.
  *       skills holds every skill not archived that existed by the end of the
  *       range (made by then or with an entry dated by then), and any skill,
  *       archived or not, with entries in the range. intentions holds every hold whose range overlaps
@@ -212,6 +243,13 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *         name: endDate
  *         required: true
  *         schema: { type: string, format: date, example: '2026-12-31' }
+ *       - in: query
+ *         name: today
+ *         required: false
+ *         description: >-
+ *           The person's own date. A routine item's day still under way counts as
+ *           planned only once it is kept. Left out, every day in the range counts.
+ *         schema: { type: string, format: date, example: '2026-12-22' }
  *     responses:
  *       200:
  *         description: Range insights retrieved
@@ -223,7 +261,7 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *                 success: { type: boolean, example: true }
  *                 data:
  *                   type: object
- *                   required: [startDate, endDate, days, prayers, quran, dhikr, fasting, charity, study, skills, health, tasks, intentions]
+ *                   required: [startDate, endDate, days, prayers, quran, dhikr, fasting, charity, study, skills, health, tasks, routine, intentions]
  *                   properties:
  *                     startDate: { type: string, format: date }
  *                     endDate: { type: string, format: date }
@@ -231,7 +269,7 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *                       type: array
  *                       items:
  *                         type: object
- *                         required: [date, areas, prayers, quranVerses, tasksDone]
+ *                         required: [date, areas, prayers, quranVerses, tasksDone, routinePlanned, routineKept]
  *                         properties:
  *                           date: { type: string, format: date }
  *                           areas:
@@ -241,6 +279,8 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *                           prayers: { type: integer, description: 'How many of the five daily prayers were logged (0 to 5)' }
  *                           quranVerses: { type: integer }
  *                           tasksDone: { type: integer }
+ *                           routinePlanned: { type: integer, description: Routine items planned that day }
+ *                           routineKept: { type: integer, description: 'Of those, how many were kept' }
  *                     prayers:
  *                       type: object
  *                       required: [logged, days, byPrayer, byStatus, byLocation, byRating, other]
@@ -384,6 +424,29 @@ router.get('/summary/days', authenticate, validate(daysSummarySchema), controlle
  *                       required: [done]
  *                       properties:
  *                         done: { type: integer }
+ *                     routine:
+ *                       type: object
+ *                       description: What was kept beside what was planned, for the items the person chose.
+ *                       required: [planned, kept, items]
+ *                       properties:
+ *                         planned: { type: integer }
+ *                         kept: { type: integer }
+ *                         items:
+ *                           type: array
+ *                           description: Items with a day planned or anything done in the range, in the routine's order.
+ *                           items:
+ *                             type: object
+ *                             required: [id, name, kind, unit, planned, kept, amount, keptDays, partDays]
+ *                             properties:
+ *                               id: { type: string }
+ *                               name: { type: string }
+ *                               kind: { $ref: '#/components/schemas/RoutineKind' }
+ *                               unit: { $ref: '#/components/schemas/RoutineUnit' }
+ *                               planned: { type: integer }
+ *                               kept: { type: integer, description: Planned days that were kept }
+ *                               amount: { type: integer, description: 'Everything done in the range, logs elsewhere included' }
+ *                               keptDays: { type: array, items: { type: string, format: date }, description: 'Every day kept, planned or not' }
+ *                               partDays: { type: array, items: { type: string, format: date }, description: Days begun but not all the way }
  *                     intentions:
  *                       type: array
  *                       items:

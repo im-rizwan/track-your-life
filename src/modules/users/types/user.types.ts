@@ -17,6 +17,8 @@ export interface UpdateUserData {
   password?: string;
   displayName?: string;
   age?: number | null;
+  birthDate?: Date | null;
+  timeAhead?: boolean;
   city?: string;
   country?: string;
   latitude?: number | null;

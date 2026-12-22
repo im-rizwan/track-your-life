@@ -178,6 +178,17 @@ components:
             Optional. New values must be 13 or older; an account saved before
             that rule may still hold a lower age.
           example: 25
+        birthDate:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            Midnight UTC of the date of birth. Asked for only when someone turns
+            on "The time ahead"
+        timeAhead:
+          type: boolean
+          description: The person turned on "The time ahead" (off by default)
+          example: false
         city:
           type: string
           nullable: true
@@ -266,6 +277,269 @@ components:
         updatedAt:
           type: string
           format: date-time
+    RoutineStep:
+      type: object
+      required:
+        - id
+        - name
+        - count
+        - refId
+      properties:
+        id:
+          type: string
+          description: Made by the client; unique within the list
+        name:
+          type: string
+          maxLength: 80
+        count:
+          type: integer
+          minimum: 1
+        refId:
+          type: string
+          nullable: true
+          description: The dhikr type it stands for; null when it is only words
+    RoutineSpan:
+      type: object
+      description: >-
+        What a routine item asks for between two dates, both included. endDate
+        null means still going. A span whose endDate is before its startDate
+        covers no day: it remembers the size of an item paused on the day it
+        began.
+      required:
+        - startDate
+        - endDate
+        - unit
+        - target
+        - days
+        - prayers
+        - steps
+      properties:
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+          nullable: true
+        unit:
+          $ref: '#/components/schemas/RoutineUnit'
+        target:
+          type: integer
+          minimum: 1
+        days:
+          type: array
+          description: Days of the week, 0 (Sunday) to 6 (Saturday)
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        prayers:
+          type: array
+          items:
+            type: string
+            enum:
+              - FAJR
+              - ZUHR
+              - ASR
+              - MAGHRIB
+              - ISHA
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutineStep'
+    RoutineUnit:
+      type: string
+      enum:
+        - PRAYERS
+        - VERSES
+        - PAGES
+        - MINUTES
+        - COUNT
+        - RAKAHS
+        - STEPS
+        - TIMES
+    RoutineKind:
+      type: string
+      enum:
+        - PRAYERS
+        - QURAN
+        - DHIKR
+        - OTHER_PRAYER
+        - FASTING
+        - CHARITY
+        - STUDY
+        - MOVEMENT
+        - CUSTOM
+    RoutineItem:
+      type: object
+      required:
+        - id
+        - kind
+        - name
+        - refId
+        - part
+        - sortOrder
+        - archivedAt
+        - createdAt
+        - spans
+      properties:
+        id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/RoutineKind'
+        name:
+          type: string
+        refId:
+          type: string
+          nullable: true
+          description: >-
+            The list item it stands for (a dhikr, fasting, charity or
+            other-prayer type, a study subject or a fitness activity); null
+            means any
+        part:
+          type: string
+          enum:
+            - MORNING
+            - DAY
+            - EVENING
+            - ANY
+        sortOrder:
+          type: integer
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        spans:
+          type: array
+          description: Oldest first; never overlapping
+          items:
+            $ref: '#/components/schemas/RoutineSpan'
+    RoutineEntry:
+      type: object
+      required:
+        - itemId
+        - date
+        - amount
+        - steps
+      properties:
+        itemId:
+          type: string
+        date:
+          type: string
+          format: date
+        amount:
+          type: integer
+          minimum: 0
+        steps:
+          type: array
+          description: Ids of the steps ticked
+          items:
+            type: string
+    GoalStep:
+      type: object
+      required:
+        - id
+        - title
+        - doneOn
+      properties:
+        id:
+          type: string
+          description: Made by the client; unique within the goal
+        title:
+          type: string
+          maxLength: 120
+        doneOn:
+          type: string
+          format: date
+          nullable: true
+    Goal:
+      type: object
+      required:
+        - id
+        - kind
+        - title
+        - itemId
+        - unit
+        - target
+        - startDate
+        - endDate
+        - endedOn
+        - steps
+        - createdAt
+        - value
+        - reachedOn
+        - milestones
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - KEEP
+            - REACH
+            - STEPS
+          description: >-
+            KEEP: keep a routine item on target days. REACH: a total in the
+            item's unit. STEPS: the person's own milestones.
+        title:
+          type: string
+        itemId:
+          type: string
+          nullable: true
+        unit:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RoutineUnit'
+          description: REACH only
+        target:
+          type: integer
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+          nullable: true
+        endedOn:
+          type: string
+          format: date
+          nullable: true
+          description: The day it was let go; null while it stands
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoalStep'
+        createdAt:
+          type: string
+          format: date-time
+        value:
+          type: integer
+          description: How far it has come, from what was logged
+        reachedOn:
+          type: string
+          format: date
+          nullable: true
+        milestones:
+          type: array
+          items:
+            type: object
+            required:
+              - at
+              - title
+              - reachedOn
+            properties:
+              at:
+                type: integer
+              title:
+                type: string
+                nullable: true
+              reachedOn:
+                type: string
+                format: date
+                nullable: true
     PaginatedResponse:
       type: object
       properties:
@@ -356,6 +630,8 @@ tags:
     description: Log and manage daily task records
   - name: Tracking - Intentions
     description: Log and manage intention tracking records
+  - name: Routine
+    description: What someone chose to do regularly, the days they ticked, and their goals
   - name: Tracking - Summary
     description: Everything logged on one day, across all tracking lists
 paths:
@@ -4395,6 +4671,888 @@ paths:
           description: Countries retrieved
         '401':
           description: Unauthorized
+  /v1/routine/items:
+    get:
+      tags:
+        - Routine
+      summary: List the routine
+      description: >-
+        Every item with the plan it had on each stretch of days, archived ones
+        too, in the order they show.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoutineItem'
+        '401':
+          description: Unauthorized
+    post:
+      tags:
+        - Routine
+      summary: Add to the routine
+      description: >-
+        Asks for an amount in a unit that fits the kind: PRAYERS in PRAYERS;
+        QURAN in PAGES, VERSES, MINUTES or TIMES; DHIKR in COUNT, STEPS or
+        TIMES; OTHER_PRAYER in RAKAHS or TIMES; FASTING and CHARITY in TIMES;
+        STUDY and MOVEMENT in MINUTES or TIMES; CUSTOM in TIMES, MINUTES, COUNT
+        or PAGES.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - kind
+                - name
+                - startDate
+                - unit
+                - target
+              properties:
+                kind:
+                  $ref: '#/components/schemas/RoutineKind'
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                refId:
+                  type: string
+                  nullable: true
+                part:
+                  type: string
+                  enum:
+                    - MORNING
+                    - DAY
+                    - EVENING
+                    - ANY
+                startDate:
+                  type: string
+                  format: date
+                unit:
+                  $ref: '#/components/schemas/RoutineUnit'
+                target:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  description: Worked out for PRAYERS and STEPS
+                days:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 0
+                    maximum: 6
+                  description: Days of the week, 0 (Sunday) to 6; every day when left out
+                prayers:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - FAJR
+                      - ZUHR
+                      - ASR
+                      - MAGHRIB
+                      - ISHA
+                  description: PRAYERS only
+                steps:
+                  type: array
+                  maxItems: 20
+                  items:
+                    $ref: '#/components/schemas/RoutineStep'
+                  description: STEPS only
+      responses:
+        '201':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineItem'
+        '400':
+          description: >-
+            No prayer or step chosen (ROUTINE_PRAYERS_REQUIRED,
+            ROUTINE_STEPS_REQUIRED), an unknown list item
+            (ROUTINE_REF_NOT_FOUND) or a full routine (ROUTINE_FULL)
+        '401':
+          description: Unauthorized
+        '409':
+          description: The five prayers are already there (ROUTINE_PRAYERS_EXIST)
+        '422':
+          description: Validation error
+  /v1/routine/order:
+    put:
+      tags:
+        - Routine
+      summary: Save the order
+      description: >-
+        Items left out keep their place after the ones named; ids that aren't
+        yours are passed over.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - ids
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoutineItem'
+        '401':
+          description: Unauthorized
+        '422':
+          description: Validation error
+  /v1/routine/items/{id}:
+    put:
+      tags:
+        - Routine
+      summary: Rename an item or move its part of the day
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                refId:
+                  type: string
+                  nullable: true
+                part:
+                  type: string
+                  enum:
+                    - MORNING
+                    - DAY
+                    - EVENING
+                    - ANY
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineItem'
+        '400':
+          description: An unknown list item (ROUTINE_REF_NOT_FOUND)
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+    delete:
+      tags:
+        - Routine
+      summary: Delete an item added by mistake
+      description: Only an item with no days ticked and no goals; archive any other.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Done
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '409':
+          description: It has days or goals on it (ITEM_IN_USE)
+        '422':
+          description: Validation error
+  /v1/routine/items/{id}/plan:
+    put:
+      tags:
+        - Routine
+      summary: Change its size or days from a day on
+      description: >-
+        Days before from keep the plan they had, so growing or shrinking never
+        changes how the past is counted. Sending it again changes nothing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - from
+                - unit
+                - target
+              properties:
+                from:
+                  type: string
+                  format: date
+                unit:
+                  $ref: '#/components/schemas/RoutineUnit'
+                target:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  description: Worked out for PRAYERS and STEPS
+                days:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 0
+                    maximum: 6
+                  description: Days of the week, 0 (Sunday) to 6; every day when left out
+                prayers:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - FAJR
+                      - ZUHR
+                      - ASR
+                      - MAGHRIB
+                      - ISHA
+                  description: PRAYERS only
+                steps:
+                  type: array
+                  maxItems: 20
+                  items:
+                    $ref: '#/components/schemas/RoutineStep'
+                  description: STEPS only
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineItem'
+        '400':
+          description: >-
+            A unit that does not fit the kind (ROUTINE_UNIT_MISMATCH), no prayer
+            or step chosen, or an unknown list item
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+  /v1/routine/items/{id}/pause:
+    post:
+      tags:
+        - Routine
+      summary: Pause an item from a day on
+      description: The days so far are kept, and no day from then on is planned.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - from
+              properties:
+                from:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineItem'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+  /v1/routine/items/{id}/resume:
+    post:
+      tags:
+        - Routine
+      summary: Take a paused item up again, at the size it had
+      description: Changes nothing when the item isn't paused.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - from
+              properties:
+                from:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineItem'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+  /v1/routine/items/{id}/archive:
+    post:
+      tags:
+        - Routine
+      summary: Take an item out of the routine
+      description: Its days and goals are kept.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - from
+              properties:
+                from:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineItem'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+  /v1/routine/items/{id}/unarchive:
+    post:
+      tags:
+        - Routine
+      summary: Bring an item back into the routine
+      description: It starts again from the day given, at the size it had.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - from
+              properties:
+                from:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineItem'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '409':
+          description: The five prayers are already in the routine (ROUTINE_PRAYERS_EXIST)
+        '422':
+          description: Validation error
+  /v1/routine/items/{id}/days/{date}:
+    put:
+      tags:
+        - Routine
+      summary: Tick an item on a day
+      description: >-
+        Sets the day as a whole, so sending it again changes nothing. amount is
+        on top of what was logged elsewhere (a Quran or dhikr log counts by
+        itself). An amount of 0 with no steps clears the day.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: date
+          required: true
+          schema:
+            type: string
+            format: date
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000
+                steps:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/RoutineEntry'
+        '400':
+          description: The five prayers are logged as prayers (ROUTINE_PRAYERS_ARE_LOGGED)
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+    delete:
+      tags:
+        - Routine
+      summary: Clear an item's day
+      description: Clearing a day that holds nothing succeeds too.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: date
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '204':
+          description: Done
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+  /v1/routine/goals:
+    get:
+      tags:
+        - Routine
+      summary: List goals
+      description: >-
+        Newest first, each with how far it has come and the day each milestone
+        was reached, worked out from what was logged.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Goal'
+        '401':
+          description: Unauthorized
+    post:
+      tags:
+        - Routine
+      summary: Set a goal
+      description: KEEP and REACH need itemId and target; STEPS needs steps.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - kind
+                - title
+                - startDate
+              properties:
+                kind:
+                  type: string
+                  enum:
+                    - KEEP
+                    - REACH
+                    - STEPS
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                itemId:
+                  type: string
+                target:
+                  type: integer
+                  minimum: 1
+                startDate:
+                  type: string
+                  format: date
+                endDate:
+                  type: string
+                  format: date
+                  nullable: true
+                steps:
+                  type: array
+                  maxItems: 30
+                  items:
+                    $ref: '#/components/schemas/GoalStep'
+      responses:
+        '201':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Goal'
+        '400':
+          description: >-
+            A total of something that isn't counted (GOAL_NEEDS_AMOUNT) or too
+            many goals (GOALS_FULL)
+        '401':
+          description: Unauthorized
+        '404':
+          description: The routine item was not found
+        '422':
+          description: Validation error
+  /v1/routine/goals/{id}:
+    put:
+      tags:
+        - Routine
+      summary: Change a goal
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                target:
+                  type: integer
+                  minimum: 1
+                endDate:
+                  type: string
+                  format: date
+                  nullable: true
+                steps:
+                  type: array
+                  maxItems: 30
+                  items:
+                    $ref: '#/components/schemas/GoalStep'
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Goal'
+        '400':
+          description: >-
+            The end date is before the start (GOAL_ENDS_BEFORE_START) or leaves
+            too few days (GOAL_TOO_FEW_DAYS)
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+    delete:
+      tags:
+        - Routine
+      summary: Delete a goal
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Done
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+  /v1/routine/goals/{id}/end:
+    put:
+      tags:
+        - Routine
+      summary: Let a goal go, or take it up again
+      description: A day lets it go; null takes it up again.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - endedOn
+              properties:
+                endedOn:
+                  type: string
+                  format: date
+                  nullable: true
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Goal'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
+  /v1/routine/goals/{id}/steps/{stepId}:
+    put:
+      tags:
+        - Routine
+      summary: Tick one of your own milestones, or clear it
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: stepId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - doneOn
+              properties:
+                doneOn:
+                  type: string
+                  format: date
+                  nullable: true
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Goal'
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found, or someone else's
+        '422':
+          description: Validation error
   /v1/tracking/summary:
     get:
       tags:
@@ -4488,6 +5646,11 @@ paths:
                         type: array
                         items:
                           type: object
+                      routine:
+                        type: array
+                        description: What was ticked in the routine that day.
+                        items:
+                          $ref: '#/components/schemas/RoutineEntry'
         '401':
           description: Unauthorized
         '422':
@@ -4555,8 +5718,9 @@ paths:
                                 Entries per area that day. Keys are
                                 dailyPrayers, otherPrayers, quran, dhikr,
                                 fasting, charity, islamicStudy, skills, fitness,
-                                nutrition, sleep, fitrahPractices and tasks;
-                                areas with none are left out.
+                                nutrition, sleep, fitrahPractices, tasks and
+                                routine (things ticked in the routine); areas
+                                with none are left out.
                               additionalProperties:
                                 type: integer
         '401':
@@ -4565,6 +5729,36 @@ paths:
           description: Missing or invalid dates
           endDate before startDate: null
           or more than 366 days: null
+  /v1/tracking/summary/first-day:
+    get:
+      tags:
+        - Tracking - Summary
+      summary: The earliest day with an entry
+      description: How far back the Rhythm views can go; null before anything is logged.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: First day retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    required:
+                      - date
+                    properties:
+                      date:
+                        type: string
+                        format: date
+                        nullable: true
+        '401':
+          description: Unauthorized
   /v1/tracking/summary/insights:
     get:
       tags:
@@ -4578,12 +5772,13 @@ paths:
         per day and slot: where older data holds two rows in one slot (a
         Friday's Zuhr and Jumu'ah, or two Fajr rows), the one changed last that
         isn't MISSED is counted. Health is sleep, movement (fitness logged in
-        minutes), food and fitrah. days lists only days with something counted,
-        oldest first; lists are largest first. skills holds every skill not
-        archived that existed by the end of the range (made by then or with an
-        entry dated by then), and any skill, archived or not, with entries in
-        the range. intentions holds every hold whose range overlaps it, as the
-        intentions list filter does. The range can be at most 366 days.
+        minutes), food and fitrah. days lists only days with something counted
+        or a routine item planned, oldest first; lists are largest first. skills
+        holds every skill not archived that existed by the end of the range
+        (made by then or with an entry dated by then), and any skill, archived
+        or not, with entries in the range. intentions holds every hold whose
+        range overlaps it, as the intentions list filter does. The range can be
+        at most 366 days.
       security:
         - BearerAuth: []
       parameters:
@@ -4601,6 +5796,17 @@ paths:
             type: string
             format: date
             example: '2026-12-31'
+        - in: query
+          name: today
+          required: false
+          description: >-
+            The person's own date. A routine item's day still under way counts
+            as planned only once it is kept. Left out, every day in the range
+            counts.
+          schema:
+            type: string
+            format: date
+            example: '2026-12-22'
       responses:
         '200':
           description: Range insights retrieved
@@ -4627,6 +5833,7 @@ paths:
                       - skills
                       - health
                       - tasks
+                      - routine
                       - intentions
                     properties:
                       startDate:
@@ -4645,6 +5852,8 @@ paths:
                             - prayers
                             - quranVerses
                             - tasksDone
+                            - routinePlanned
+                            - routineKept
                           properties:
                             date:
                               type: string
@@ -4673,6 +5882,12 @@ paths:
                               type: integer
                             tasksDone:
                               type: integer
+                            routinePlanned:
+                              type: integer
+                              description: Routine items planned that day
+                            routineKept:
+                              type: integer
+                              description: Of those, how many were kept
                       prayers:
                         type: object
                         required:
@@ -5074,6 +6289,68 @@ paths:
                         properties:
                           done:
                             type: integer
+                      routine:
+                        type: object
+                        description: >-
+                          What was kept beside what was planned, for the items
+                          the person chose.
+                        required:
+                          - planned
+                          - kept
+                          - items
+                        properties:
+                          planned:
+                            type: integer
+                          kept:
+                            type: integer
+                          items:
+                            type: array
+                            description: >-
+                              Items with a day planned or anything done in the
+                              range, in the routine's order.
+                            items:
+                              type: object
+                              required:
+                                - id
+                                - name
+                                - kind
+                                - unit
+                                - planned
+                                - kept
+                                - amount
+                                - keptDays
+                                - partDays
+                              properties:
+                                id:
+                                  type: string
+                                name:
+                                  type: string
+                                kind:
+                                  $ref: '#/components/schemas/RoutineKind'
+                                unit:
+                                  $ref: '#/components/schemas/RoutineUnit'
+                                planned:
+                                  type: integer
+                                kept:
+                                  type: integer
+                                  description: Planned days that were kept
+                                amount:
+                                  type: integer
+                                  description: >-
+                                    Everything done in the range, logs elsewhere
+                                    included
+                                keptDays:
+                                  type: array
+                                  items:
+                                    type: string
+                                    format: date
+                                  description: Every day kept, planned or not
+                                partDays:
+                                  type: array
+                                  items:
+                                    type: string
+                                    format: date
+                                  description: Days begun but not all the way
                       intentions:
                         type: array
                         items:
@@ -7624,6 +8901,17 @@ paths:
                     Optional. Must be 13 or older. Send null to clear it. A
                     stored age is not re-checked when other fields are saved
                     without it.
+                birthDate:
+                  type: string
+                  format: date
+                  nullable: true
+                  example: '1996-04-12'
+                  description: >-
+                    Optional, YYYY-MM-DD; the same ages as age. Used only for
+                    "The time ahead". Send null to clear it.
+                timeAhead:
+                  type: boolean
+                  description: Turns "The time ahead" on or off (off by default)
                 city:
                   type: string
                   minLength: 2
