@@ -105,16 +105,26 @@ func PlayBack(ctx context.Context, restored, present *pgx.Conn, o Options) (note
 		if time.Since(copied) > platform.JournalKept && present != nil {
 			return fmt.Errorf("this is from %s, older than the journal goes back (8 days). Deleted accounts would come back", copied.Format("2 January"))
 		}
+		here, err := livesOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		earlier := here.next(copied, nil, time.Now())
 		if present == nil {
 			notes = append(notes, "Without the present database, accounts deleted since the copy are back, and earlier passwords work again.")
 		} else {
-			said, err := join(ctx, tx, present, copied, o.GoOn)
+			there, err := livesOf(ctx, present)
 			if err != nil {
 				return err
 			}
+			said, err := join(ctx, tx, present, here, there, copied, o.GoOn)
+			if err != nil {
+				return err
+			}
+			earlier = here.next(copied, &there, time.Now())
 			notes = append(notes, said...)
 		}
-		if err := afterwards(ctx, tx, copied); err != nil {
+		if err := afterwards(ctx, tx, earlier); err != nil {
 			return err
 		}
 		counted, err := compare(ctx, tx, present)
@@ -125,21 +135,21 @@ func PlayBack(ctx context.Context, restored, present *pgx.Conn, o Options) (note
 }
 
 // join takes over from the present database what a restore must not undo.
-func join(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time, goOn bool) (notes []string, err error) {
-	common, err := together(ctx, tx, present, copied)
+func join(ctx context.Context, tx pgx.Tx, present *pgx.Conn, here, there lives, copied time.Time, goOn bool) (notes []string, err error) {
+	entries, deeds, err := together(ctx, tx, here, there, copied)
 	if err != nil {
 		return nil, err
 	}
-	here, err := look(ctx, tx)
+	old, err := look(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	there, err := look(ctx, present)
+	now, err := look(ctx, present)
 	if err != nil {
 		return nil, err
 	}
-	r := decide(here, there, common)
-	if common.Before(copied) { // this one lived on after they parted
+	r := decide(old, now, deeds, time.Now())
+	if entries.Before(copied) { // this one lived on after they parted
 		if len(r.hidden) > 0 && !goOn {
 			return nil, errHidden(r.hidden)
 		}
@@ -156,21 +166,18 @@ func join(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time, g
 	}
 	notes = append(notes, r.notes...)
 
-	// The wraps lead from key to key, down to these records. A key from a browser has none, and there it ends.
+	// The wraps lead from key to key, down to these records. One is needed for each key in between. A key from a browser
+	// has none, and there it ends.
 	var stranded int
 	if err := tx.QueryRow(ctx, `SELECT count(DISTINCT r.user_id) FROM vault.record r JOIN vault.vault v USING (user_id)
-		WHERE r.key_number < v.key_number AND EXISTS (SELECT 1 FROM jsonb_array_elements(v.earlier_wraps) w
-			WHERE (w->>'key_number')::int > r.key_number AND w->>'previous_wrap' IS NULL)`).Scan(&stranded); err != nil {
+		WHERE r.key_number < v.key_number AND v.key_number - r.key_number > (SELECT count(*) FROM jsonb_array_elements(coalesce(v.earlier_wraps, '[]')) w
+			WHERE (w->>'key_number')::int > r.key_number AND w->>'previous_wrap' IS NOT NULL)`).Scan(&stranded); err != nil {
 		return nil, err
 	}
 	if stranded > 0 {
-		notes = append(notes, fmt.Sprintf("%d accounts hold records from before a key that was made in a browser. Only a device that still has them can send them again.", stranded))
+		notes = append(notes, fmt.Sprintf("%d accounts hold records that their present key doesn't lead to, mostly from before a key that was made in a browser. Only a device that still has them can send them again.", stranded))
 	}
-	var generation string
-	if err := present.QueryRow(ctx, `SELECT generation::text FROM platform.meta`).Scan(&generation); err != nil {
-		return nil, err
-	}
-	_, err = tx.Exec(ctx, `UPDATE platform.meta SET joined_with = $1::uuid`, generation)
+	_, err = tx.Exec(ctx, `UPDATE platform.meta SET joined_with = $1::uuid`, there.name)
 	return notes, err
 }
 
@@ -185,11 +192,15 @@ func nobodyConnected(ctx context.Context, db *pgx.Conn) error {
 }
 
 // afterwards is needed after every restore, whatever the journal says.
-func afterwards(ctx context.Context, tx pgx.Tx, copied time.Time) error {
-	// Devices see another generation, read everything again and send what is missing.
-	if _, err := tx.Exec(ctx, `INSERT INTO platform.earlier_life (generation, until) SELECT generation, $1 FROM platform.meta
-		ON CONFLICT (generation) DO UPDATE SET until = excluded.until`, copied); err != nil {
+func afterwards(ctx context.Context, tx pgx.Tx, earlier map[string]lived) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM platform.earlier_life`); err != nil {
 		return err
+	}
+	for name, x := range earlier {
+		if _, err := tx.Exec(ctx, `INSERT INTO platform.earlier_life (generation, began, until, joined)
+			VALUES ($1::uuid, $2, nullif($3::timestamptz, '0001-01-01Z'), nullif($4::timestamptz, '0001-01-01Z'))`, name, x.began, x.until, x.joined); err != nil {
+			return err
+		}
 	}
 	for _, sql := range []string{
 		// Everything that waits starts its 14 days again, with a new notice: its owner may have stopped it.
@@ -206,7 +217,8 @@ func afterwards(ctx context.Context, tx pgx.Tx, copied time.Time) error {
 			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM vault.removal`,
 		// Numbers given out after the copy must not be given out again.
 		`UPDATE vault.vault SET last_revision = last_revision + 1000000`,
-		`UPDATE platform.meta SET generation = gen_random_uuid(), copied_at = NULL`,
+		// Devices see another generation, read everything again and send what is missing.
+		`UPDATE platform.meta SET generation = gen_random_uuid(), began = now(), copied_at = NULL`,
 		// Everyone signs in again.
 		`UPDATE accounts.account SET token_version = token_version + 1`,
 		`DELETE FROM accounts.session`,

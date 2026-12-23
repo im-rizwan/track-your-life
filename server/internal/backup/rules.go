@@ -56,6 +56,7 @@ type person struct {
 	CreatedAt           time.Time
 	VaultID             *string
 	WriteTokenHash      []byte
+	Keys                json.RawMessage // the vault as a vault_put line has it
 }
 
 // wish is something that waits 14 days.
@@ -115,8 +116,9 @@ func (r *result) say(n int, format string, names []string) {
 	r.notes = append(r.notes, text)
 }
 
-// decide works out the rules above. It changes nothing. common is the last moment that both have in common.
-func decide(here, there *side, common time.Time) *result {
+// decide works out the rules above. It changes nothing. common is the last moment up to which both
+// know what people did.
+func decide(here, there *side, common, now time.Time) *result {
 	r := &result{changed: map[string]*person{}, vaults: map[string]line{}, holds: map[string]time.Time{}}
 	lines := oneHistory(here.lines, there.lines)
 	newest := map[string]line{} // by kind and account
@@ -153,6 +155,22 @@ func decide(here, there *side, common time.Time) *result {
 		}
 	}
 	slices.SortFunc(r.come, func(a, b *person) int { return a.CreatedAt.Compare(b.CreatedAt) })
+
+	// A vault that the copy doesn't have may be older than the journal: its owner was left out once, and forgotten here.
+	removed := map[string]bool{}
+	for _, x := range lines {
+		if x.Kind == "vault_removed" {
+			removed[x.User+" "+x.text("vault_id")] = true
+		}
+	}
+	for id, p := range there.people {
+		old := here.people[id]
+		if _, ok := newest["vault_put "+id]; ok || p.VaultID == nil || removed[id+" "+*p.VaultID] || old != nil && old.VaultID != nil {
+			continue
+		}
+		x := line{User: id, Kind: "vault_put", State: p.Keys, CreatedAt: now, present: true}
+		lines, newest["vault_put "+id] = append(lines, x), x
+	}
 
 	// 2. Password
 	passwords := 0
@@ -265,7 +283,7 @@ func decide(here, there *side, common time.Time) *result {
 			}
 		}
 	}
-	held := func(id string) bool { return r.holds[id].After(time.Now()) }
+	held := func(id string) bool { return r.holds[id].After(now) }
 
 	// 7. Waiting
 	removals, addresses := map[string]wish{}, map[string]wish{}

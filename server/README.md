@@ -125,7 +125,7 @@ TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-�
 
 The whole of it, with every detail and in the order in which it happens, stands at the top of `internal/backup/rules.go`. Its tests play thousands of made-up lives with copies in every order.
 
-**A line that begins with `CHECK`** is about people whom the command can't help alone. It gives their addresses, so that you can write to them.
+**A line that begins with `CHECK`** is about people whom the command can't help alone. It gives their addresses, so that you can write to them. **Do that the same day:** nobody else tells them.
 
 **If a wrong copy was already brought back and people have used it,** bring the right one back the same way, with the database they use now as `PRESENT_DATABASE_URL`. The same table holds. But if somebody made a new key or a new vault on the wrong copy, `restore` stops and names them: their devices take in nothing that is locked with an earlier key, so entries that only the right copy has would be lost or never be shown. It says what to do.
 
@@ -146,7 +146,7 @@ DATABASE_URL=… go run ./cmd/backup put-back their@address 3   # bring back the
 
 The one just before the present key comes back at once, beside what is there. Any other has to take the present one's place, with its old recovery code. Whoever asks might be someone who saw that old code. So this waits 14 days, an email tells the person, and any of their devices can stop it. The command says what they have to do next. Nobody can look into it first, because it is locked.
 
-A copy older than 8 days is refused, because deleted accounts would come back. So is a right copy more than 8 days newer than the wrong one. Copies are kept for 7 days, so neither should happen.
+**Two kinds of copy are refused,** because the journal goes back only 8 days and deleted accounts could come back without a word. One is a copy that is older than that. The other is a copy from a time when a wrong copy was in use, if what it doesn't know is longer ago than that. The command then says from which day on a copy would do. An ordinary copy of the last 7 days is never refused.
 
 ## When something is wrong
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -42,64 +43,145 @@ func asOf(ctx context.Context, tx pgx.Tx, backTo time.Time) (time.Time, error) {
 	return backTo, nil
 }
 
-// lives gives a database's present generation, and up to when it holds each of its earlier ones.
-func lives(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}) (generation string, until map[string]time.Time, err error) {
-	if err := db.QueryRow(ctx, `SELECT generation::text FROM platform.meta`).Scan(&generation); err != nil {
-		return "", nil, err
-	}
-	rows, err := db.Query(ctx, `SELECT generation::text, until FROM platform.earlier_life`)
-	if err != nil {
-		return "", nil, err
-	}
-	until = map[string]time.Time{}
-	var g string
-	var t time.Time
-	_, err = pgx.ForEachRow(rows, []any{&g, &t}, func() error { until[g] = t; return nil })
-	return generation, until, err
+// lives is a database's present generation, and what it knows of the ones before.
+type lives struct {
+	name    string
+	began   time.Time
+	earlier map[string]lived
 }
 
-// together gives the last moment that both databases have in common. In an ordinary restore that is the moment
-// of the copy.
-func together(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time) (common time.Time, err error) {
-	generation, here, err := lives(ctx, tx)
+// lived is one of them. until and joined may be zero, but never both.
+type lived struct {
+	began  time.Time
+	until  time.Time // everything up to then is here, the entries too
+	joined time.Time // and what people did up to then. A restore took that over from the other database
+}
+
+func (x lived) known() time.Time {
+	if x.joined.After(x.until) {
+		return x.joined
+	}
+	return x.until
+}
+
+func livesOf(ctx context.Context, db interface {
+	reader
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (l lives, err error) {
+	l.earlier = map[string]lived{}
+	if err := db.QueryRow(ctx, `SELECT generation::text, began FROM platform.meta`).Scan(&l.name, &l.began); err != nil {
+		return l, err
+	}
+	rows, err := db.Query(ctx, `SELECT generation::text, began, coalesce(until, '0001-01-01Z'), coalesce(joined, '0001-01-01Z') FROM platform.earlier_life`)
 	if err != nil {
-		return common, err
+		return l, err
 	}
-	there, other, err := lives(ctx, present)
-	if err != nil {
-		return common, err
+	var name string
+	var x lived
+	_, err = pgx.ForEachRow(rows, []any{&name, &x.began, &x.until, &x.joined}, func() error { l.earlier[name] = x; return nil })
+	return l, err
+}
+
+// all also has the present generation, as it was at that moment.
+func (l lives) all(at time.Time) map[string]lived {
+	m := maps.Clone(l.earlier)
+	m[l.name] = lived{began: l.began, until: at}
+	return m
+}
+
+// next gives what the restored database knows of its earlier lives. there is nil if the present one is lost.
+func (l lives) next(copied time.Time, there *lives, now time.Time) map[string]lived {
+	m := l.all(copied)
+	if there == nil {
+		return m
 	}
-	var done bool
-	if err := tx.QueryRow(ctx, `SELECT coalesce(joined_with = $1::uuid, false) FROM platform.meta`, there).Scan(&done); err != nil {
-		return common, err
+	for name, x := range there.all(now) {
+		y, ok := m[name]
+		if !ok {
+			y.began = x.began
+		}
+		if x.known().After(y.known()) {
+			y.joined = x.known()
+		}
+		m[name] = y
 	}
-	if done {
-		return common, errors.New("this database has been made ready with that present one already. Again, it would undo what has happened since")
+	return m
+}
+
+// lastCommon gives the last moment up to which both hold the entries, and the last up to which both know what
+// people did. In an ordinary restore each is the moment of the copy.
+func lastCommon(here, there map[string]lived) (entries, deeds time.Time) {
+	earlier := func(a, b time.Time) time.Time {
+		if a.Before(b) {
+			return a
+		}
+		return b
 	}
-	here[generation], other[there] = copied, time.Now()
-	for g, t := range here {
-		if u, ok := other[g]; ok {
-			if u.Before(t) {
-				t = u
+	for name, x := range here {
+		if y, ok := there[name]; ok {
+			if t := earlier(x.until, y.until); t.After(entries) {
+				entries = t
 			}
-			if t.After(common) {
-				common = t
+			if t := earlier(x.known(), y.known()); t.After(deeds) {
+				deeds = t
 			}
 		}
 	}
-	if common.IsZero() {
-		return common, errors.New("these two have never been one database. Is PRESENT_DATABASE_URL right?")
-	}
-	// Until then both journals together say everything. Copies are kept for 7 days, so it can't be longer ago.
-	if copied.Sub(common) > platform.JournalKept {
-		return common, fmt.Errorf("the present database was brought back from %s, more than 8 days before this copy, and the journal doesn't go back that far. "+
-			"Deleted accounts could come back. Stay with the present one, or give the word lost for it", common.Format("2 January"))
-	}
-	return common, nil
+	return entries, deeds
 }
+
+// forgotten looks for something that one database knows, that the other doesn't, and that is older than the
+// journal goes back. Then nothing says any more that somebody deleted their account, and a restore would bring it
+// back. kept is the first day that the journal of `knows` still has. It gives the moment from which something is missing.
+func forgotten(knows, other map[string]lived, kept time.Time) (from time.Time, is bool) {
+	for name, x := range knows {
+		since := x.began // it knows nothing at all of that life
+		if y, ok := other[name]; ok {
+			if !x.known().After(y.known()) {
+				continue
+			}
+			since = y.known()
+		}
+		if since.Before(kept) && (!is || since.Before(from)) {
+			from, is = since, true
+		}
+	}
+	return from, is
+}
+
+// together compares the two databases' lives. It refuses when the journals can't say everything that is needed.
+func together(ctx context.Context, tx pgx.Tx, here, there lives, copied time.Time) (entries, deeds time.Time, err error) {
+	var done bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce(joined_with = $1::uuid, false) FROM platform.meta`, there.name).Scan(&done); err != nil {
+		return entries, deeds, err
+	}
+	if done {
+		return entries, deeds, errors.New("this database has been made ready with that present one already. Again, it would undo what has happened since")
+	}
+	now := time.Now()
+	entries, deeds = lastCommon(here.all(copied), there.all(now))
+	if entries.IsZero() {
+		return entries, deeds, errors.New("these two have never been one database. Is PRESENT_DATABASE_URL right?")
+	}
+	return entries, deeds, checkForgotten(here, there, copied, now)
+}
+
+func checkForgotten(here, there lives, copied, now time.Time) error {
+	if from, is := forgotten(there.all(now), here.all(copied), now.Add(-platform.JournalKept)); is {
+		return fmt.Errorf(`stopped, and nothing is changed. A wrong copy was brought back once, and this one is from that time. It
+doesn't know what people did from %s on, and that is longer ago than the journal goes back (8 days). Deleted accounts
+and old passwords could come back without a word. Take a copy that was made after %s, when the present
+database was brought back`, day(from), day(there.began))
+	}
+	if from, is := forgotten(here.all(copied), there.all(now), copied.Add(-platform.JournalKept)); is {
+		return fmt.Errorf(`stopped, and nothing is changed. The present database doesn't know what people did from %s on, and that is
+more than 8 days before this copy, longer than its journal goes back. Deleted accounts could come back without a word.
+Stay with the present database`, day(from))
+	}
+	return nil
+}
+
+func day(t time.Time) string { return t.UTC().Format("2 January at 15:04 UTC") }
 
 // errHidden names whoever has another key or another vault in the present database, made after the two parted.
 // Then entries that only this copy has could be lost without a word.

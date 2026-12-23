@@ -93,6 +93,7 @@ func TestSigningUpWithAnAddressThatHasAnAccount(t *testing.T) {
 	w.login(p.email, goodPassword).is(200)
 	w.login(p.email, strangers).is(401, "INVALID_CREDENTIALS")
 	w.auth("resend-verification", object{"email": p.email, "signUp": number}).is(200)
+	w.app.Settle()
 	if len(w.mail.to(p.email)) != 1 {
 		t.Fatal("a code for an account that is confirmed")
 	}
@@ -156,11 +157,13 @@ func TestGoingOnWithASignUp(t *testing.T) {
 		t.Fatal("the number itself is stored")
 	}
 	w.auth("resend-verification", object{"email": email, "signUp": old}).is(200)
+	w.app.Settle()
 	if len(w.mail.to(email)) != 1 {
 		t.Fatal("the old number still counts")
 	}
 	w.auth("resend-verification", object{"email": email}).is(422)
 	w.auth("resend-verification", object{"email": email, "signUp": number}).is(200)
+	w.app.Settle()
 	second := w.mail.to(email)[1].Code
 	w.confirm(email, number, code).is(422) // a new code takes the place of the one before
 	w.confirm(email, number, second).is(200)
@@ -174,6 +177,7 @@ func TestGoingOnWithASignUp(t *testing.T) {
 	number = w.login(email, goodPassword).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"].(string)
 	w.auth("resend-verification", object{"email": email, "signUp": old}).is(200)
 	w.auth("resend-verification", object{"email": email, "signUp": number}).is(200)
+	w.app.Settle()
 	list := w.mail.to(email)
 	if len(list) != 2 {
 		t.Fatal(len(list), "emails")

@@ -640,6 +640,9 @@ func TestAnOrdinaryRestoreLosesNobody(t *testing.T) {
 	w.sql(`INSERT INTO mail.outbox (user_id, to_address, kind, next_try_at) VALUES ($1, 'before@example.com', 'email_changed', now() + interval '1 day')`, a.id)
 	w.sql(`INSERT INTO mail.sent (day, sign_ups, codes) VALUES (current_date - 1, 7, 8)`)
 
+	// Somebody new whose vault is older than the journal: the vault itself is taken over.
+	w.sql(`DELETE FROM platform.journal WHERE kind = 'vault_put' AND user_id = $1`, comes.id)
+
 	r := putInto(t, copied)
 	notes, err := r.playBack(w, false)
 	must(t, err)
@@ -703,6 +706,79 @@ func TestADroppedWishIsNamed(t *testing.T) {
 			t.Errorf("it doesn't say %q: %s", part, said)
 		}
 	}
+}
+
+// past moves everything that a restore looks at back in time, as if so many days had gone by. The daily job has
+// cleaned the journal then.
+func (w *world) past(days int, inUse bool) {
+	w.t.Helper()
+	db, err := pgx.Connect(context.Background(), databaseURL(w.name))
+	must(w.t, err)
+	defer db.Close(context.Background())
+	for _, sql := range []string{
+		`UPDATE platform.journal SET created_at = created_at - $1 * interval '1 day'`,
+		`UPDATE platform.meta SET began = began - $1 * interval '1 day', copied_at = copied_at - $1 * interval '1 day'`,
+		`UPDATE platform.earlier_life SET began = began - $1 * interval '1 day', until = until - $1 * interval '1 day', joined = joined - $1 * interval '1 day'`,
+	} {
+		_, err := db.Exec(context.Background(), sql, days)
+		must(w.t, err)
+	}
+	if inUse {
+		_, err := db.Exec(context.Background(), `DELETE FROM platform.journal WHERE created_at < now() - $1::interval`, platform.JournalKept)
+		must(w.t, err)
+	}
+}
+
+// A wrong copy came back, and then the right one. Two weeks later somebody takes a copy from the time in between.
+// It doesn't know that somebody left before it all began, and the journal has forgotten it.
+func TestAThirdRestoreMuchLater(t *testing.T) {
+	w := start(t)
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	leaves, stays := w.person(), w.person()
+	early := w.openCopy(pair)
+	leaves.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": leaves.askToDelete()}).is(200)
+	stays.changePassword(goodPassword, "Newer@12345")
+	late := w.openCopy(pair)
+
+	wrong := putInto(t, early)
+	_, err = wrong.playBack(nil, false)
+	must(t, err)
+	wrong.begin()
+	between := wrong.openCopy(pair)
+	right := putInto(t, late)
+	_, err = right.playBack(wrong, false)
+	must(t, err)
+	right.begin()
+	newest := right.openCopy(pair)
+	right.stop()
+	right.db.Close()
+
+	// On the same day the journal still knows everything.
+	again := putInto(t, between)
+	_, err = again.playBack(right, false)
+	must(t, err)
+	again.begin()
+	again.login(leaves.email, goodPassword).is(401)
+	again.login(stays.email, "Newer@12345").is(200)
+
+	right.past(9, true)
+	third := putInto(t, between)
+	third.past(9, false)
+	third.past(-2, false) // the copy is from two days after it all began, so it isn't too old by itself
+	if _, err = third.playBack(right, false); err == nil || !strings.Contains(err.Error(), "A wrong copy was brought back once") {
+		t.Fatal("it doesn't see what the journal has forgotten: ", err)
+	}
+	// A copy of the present life is an ordinary one.
+	ordinary := putInto(t, newest)
+	ordinary.past(7, false)
+	db, err := pgx.Connect(context.Background(), databaseURL(ordinary.name))
+	must(t, err)
+	_, err = db.Exec(context.Background(), `UPDATE platform.earlier_life e SET began = e.began - interval '2 days', until = e.until - interval '2 days', joined = e.joined - interval '2 days'`)
+	must(t, err)
+	db.Close(context.Background())
+	_, err = ordinary.playBack(right, false)
+	must(t, err)
 }
 
 // Somebody erased their vault and began another, and then, on the wrong copy, got a new key for the old one.
@@ -920,4 +996,26 @@ func copyKey(t *testing.T) string {
 	pair, err := age.GenerateX25519Identity()
 	must(t, err)
 	return pair.Recipient().String()
+}
+
+// A copy may be eight days old. So the journal needs the way back from every key made since, whatever the hour.
+func TestTheWayBackLastsAsLongAsACopy(t *testing.T) {
+	w := start(t)
+	p, _, k := w.withVault()
+	k2 := newKey(2)
+	_, a := p.changeKey(k, k2, wrap(), nil)
+	a.is(200)
+	kept := func(days int, next key) int {
+		w.sql(`UPDATE platform.journal SET state = jsonb_set(state, '{wraps}', (SELECT jsonb_agg(jsonb_set(x, '{since}', to_jsonb((now() AT TIME ZONE 'UTC')::date - $1::int))) FROM jsonb_array_elements(state->'wraps') x)) WHERE kind = 'vault_put'`, days)
+		_, a := p.changeKey(k2, next, wrap(), nil)
+		a.is(200)
+		k2 = next
+		return one[int](w, `SELECT jsonb_array_length(state->'wraps') FROM platform.journal WHERE kind = 'vault_put'`)
+	}
+	if n := kept(8, newKey(3)); n != 3 {
+		t.Error("a step that a copy may still need is gone: ", n)
+	}
+	if n := kept(9, newKey(4)); n != 1 {
+		t.Error("steps that no copy needs are still there: ", n)
+	}
 }

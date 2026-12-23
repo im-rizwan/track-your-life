@@ -2,6 +2,7 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"muhasabah/server/internal/platform"
 )
 
 // Random people do random things in a database that is only in memory. Copies are made, and brought back in every
@@ -21,33 +24,45 @@ type life struct {
 	*side
 	did []deed // everything that happened, also before the copy that this life began with
 
-	name   string               // as platform.meta and platform.earlier_life have it
-	until  map[string]time.Time // up to when it holds each earlier life
+	lives
 	copied time.Time
 }
 
 // again is the life that a copy begins when it is brought back.
-func (g *game) again(c *life) *life {
+func (g *game) again(c *life, present *life) *life {
 	l := c.copy(c.copied)
-	l.until[l.name], l.name = l.copied, g.name("life")
+	var there *lives
+	if present != nil {
+		there = &present.lives
+	}
+	l.lives = lives{g.name("life"), g.now(), c.next(c.copied, there, g.clock)}
 	return l
 }
 
-func common(old, present *life, now time.Time) (last time.Time) {
-	here, there := maps.Clone(old.until), maps.Clone(present.until)
-	here[old.name], there[present.name] = old.copied, now
-	for name, t := range here {
-		if u, ok := there[name]; ok {
-			if u.Before(t) {
-				t = u
-			}
-			if t.After(last) {
-				last = t
-			}
-		}
-	}
-	return last
+func common(old, present *life, now time.Time) time.Time {
+	_, deeds := lastCommon(old.all(old.copied), present.all(now))
+	return deeds
 }
+
+// days lets some pass. The daily job cleans the journal of the database that is in use, and no copy.
+func (g *game) days(l *life) {
+	if uint64(g.r.IntN(4)) < g.seed%4 { // in some games none pass, in others many
+		g.clock = g.clock.Add(time.Duration(g.r.IntN(80)) * time.Hour)
+		g.story = append(g.story, g.clock.Format("2 January 15:04"))
+	}
+	kept := g.clock.Add(-platform.JournalKept)
+	l.lines = slices.DeleteFunc(slices.Clone(l.lines), func(x line) bool { return x.CreatedAt.Before(kept) })
+}
+
+// refuses is what PlayBack asks before it does anything.
+func (g *game) refuses(old, present *life) error {
+	if g.clock.Sub(old.copied) > platform.JournalKept {
+		return errTooOld
+	}
+	return checkForgotten(old.lives, present.lives, old.copied, g.clock)
+}
+
+var errTooOld = errors.New("too old")
 
 type deed struct {
 	at               time.Time
@@ -70,7 +85,7 @@ func (g *game) name(kind string) string {
 }
 
 func (l *life) copy(at time.Time) *life {
-	c := &life{&side{people: map[string]*person{}, lines: slices.Clone(l.lines), holds: maps.Clone(l.holds), removal: maps.Clone(l.removal), address: maps.Clone(l.address)}, slices.Clone(l.did), l.name, maps.Clone(l.until), at}
+	c := &life{&side{people: map[string]*person{}, lines: slices.Clone(l.lines), holds: maps.Clone(l.holds), removal: maps.Clone(l.removal), address: maps.Clone(l.address)}, slices.Clone(l.did), l.lives, at}
 	for id, p := range l.people {
 		q := *p
 		c.people[id] = &q
@@ -134,6 +149,7 @@ func (g *game) act(l *life) {
 	put := func(vault string, token string, number int) {
 		p.VaultID, p.WriteTokenHash = &vault, []byte(token)
 		l.note(at, id, "vault_put", map[string]any{"vault_id": vault, "key_number": number, "write_token_hash": []byte(token)})
+		p.Keys = l.lines[len(l.lines)-1].State
 		did(id, "vault", vault+" "+token)
 	}
 	erase := func() {
@@ -216,8 +232,8 @@ func (g *game) act(l *life) {
 
 // restore does in memory what apply does in a database.
 func (g *game) restore(old, present *life) (*life, *result) {
-	c := g.again(old)
-	r := decide(old.side, present.side, common(old, present, g.now()))
+	c := g.again(old, present)
+	r := decide(old.side, present.side, common(old, present, g.now()), g.clock)
 	for _, id := range r.delete {
 		delete(c.people, id)
 		delete(c.holds, id)
@@ -239,7 +255,7 @@ func (g *game) restore(old, present *life) (*life, *result) {
 		}
 		_ = json.Unmarshal(x.State, &state)
 		vault := x.text("vault_id")
-		c.people[id].VaultID, c.people[id].WriteTokenHash = &vault, state.Token
+		c.people[id].VaultID, c.people[id].WriteTokenHash, c.people[id].Keys = &vault, state.Token, x.State
 	}
 	c.removal, c.address = map[string]wish{}, map[string]wish{}
 	for _, w := range r.removal {
@@ -318,7 +334,7 @@ func (g *game) wrong(format string, args ...any) {
 
 func newGame(t *testing.T, seed uint64) (*game, *life) {
 	g := &game{t: t, seed: seed, r: rand.New(rand.NewPCG(seed, 1)), clock: time.Now().Add(-24 * time.Hour)}
-	return g, &life{side: &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}}, name: "the first", until: map[string]time.Time{}}
+	return g, &life{side: &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}}, lives: lives{"the first", g.clock, map[string]lived{}}}
 }
 
 // GAMES=100000 for a long run.
@@ -334,19 +350,24 @@ func TestAnOrdinaryRestoreChangesNothing(t *testing.T) {
 	for seed := range uint64(games) {
 		g, l := newGame(t, seed)
 		copies := []*life{l.copy(g.now())}
-		for range 3 {
+		for range 4 {
 			for range 2 + g.r.IntN(4) {
 				for range g.r.IntN(12) {
 					g.act(l)
 				}
+				g.days(l)
 				copies = append(copies, l.copy(g.now()))
 				g.story = append(g.story, fmt.Sprint("copy ", len(copies)-1))
 			}
 			for range g.r.IntN(12) {
 				g.act(l)
 			}
+			g.days(l)
 			g.ordinary(l, copies)
 			n := g.r.IntN(len(copies))
+			if g.refuses(copies[n], l) != nil {
+				continue
+			}
 			g.story = append(g.story, fmt.Sprint("restore ", n))
 			l, _ = g.restore(copies[n], l)
 		}
@@ -357,17 +378,16 @@ func TestAnOrdinaryRestoreChangesNothing(t *testing.T) {
 func (g *game) ordinary(l *life, copies []*life) {
 	want := l.picture()
 	for n, c := range copies {
+		if err := g.refuses(c, l); err == errTooOld {
+			continue
+		} else if err != nil {
+			g.wrong("copy %d is refused: %v", n, err)
+		}
 		back, r := g.restore(c, l)
 		if got := back.picture(); !maps.Equal(got, want) {
 			g.wrong("copy %d\n got %v\nwant %v\n", n, got, want)
 		}
-		// A copy from before an earlier restore may name somebody who did know: only the generations tell, and
-		// those say what a database holds of the entries.
-		notes := strings.Join(r.notes, "\n")
-		if c.name != l.name {
-			notes = strings.Replace(notes, "CHECK", "", strings.Count(notes, "don't hold"))
-		}
-		if strings.Contains(notes, "CHECK") {
+		if notes := strings.Join(r.notes, "\n"); strings.Contains(notes, "CHECK") {
 			g.wrong("copy %d: %s", n, notes)
 		}
 	}
@@ -382,6 +402,7 @@ func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
 			for range g.r.IntN(14) {
 				g.act(l)
 			}
+			g.days(l)
 		}
 		some(l)
 		first := l.copy(g.now())
@@ -391,9 +412,15 @@ func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
 		some(l)
 		late := l.copy(g.now())
 		g.story = append(g.story, "late copy, and the early one comes back")
-		wrong := g.again(early)
+		wrong := g.again(early, nil)
 		some(wrong)
 		g.story = append(g.story, "the late one comes back")
+		if err := g.refuses(late, wrong); err != nil {
+			if err != errTooOld && late.copied.Sub(early.copied) < platform.JournalKept {
+				g.wrong("the right copy is refused: %v", err)
+			}
+			continue
+		}
 		right, r := g.restore(late, wrong)
 		notes := strings.Join(r.notes, "\n")
 		g.check(right, late, wrong, notes)
@@ -407,6 +434,9 @@ func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
 		some(right)
 		g.ordinary(right, []*life{later})
 		for _, c := range []*life{first, early, late} {
+			if g.refuses(c, right) != nil {
+				continue
+			}
 			if back, _ := g.restore(c, right); !maps.Equal(back.picture(), right.picture()) {
 				g.wrong("an old copy after it\n got %v\nwant %v", back.picture(), right.picture())
 			}
@@ -420,10 +450,14 @@ func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
 
 // Copies of any life come back in any order, with the present database or without it.
 func TestAnyCopyAfterAnyOther(t *testing.T) {
+	taken, refused := 0, map[bool]int{}
+	defer func() {
+		t.Logf("%d copies were taken, %d were too old, %d refused", taken, refused[true], refused[false])
+	}()
 	for seed := range uint64(4 * games) {
 		g, l := newGame(t, seed)
 		copies := []*life{}
-		for range 8 {
+		for range 10 {
 			for range g.r.IntN(10) {
 				g.act(l)
 			}
@@ -432,12 +466,18 @@ func TestAnyCopyAfterAnyOther(t *testing.T) {
 			for range g.r.IntN(5) {
 				g.act(l)
 			}
+			g.days(l)
 			n := g.r.IntN(len(copies))
 			switch g.r.IntN(3) {
 			case 0:
 				g.story = append(g.story, fmt.Sprint("lost, and copy ", n))
-				l = g.again(copies[n])
+				l = g.again(copies[n], nil)
 			case 1:
+				if err := g.refuses(copies[n], l); err != nil {
+					refused[err == errTooOld]++
+					continue
+				}
+				taken++
 				g.story = append(g.story, fmt.Sprint("copy ", n, " comes back"))
 				right, r := g.restore(copies[n], l)
 				g.check(right, copies[n], l, strings.Join(r.notes, "\n"))
@@ -505,7 +545,7 @@ func (g *game) check(right, late, wrong *life, notes string) {
 		if got != want {
 			g.wrong("%s has the vault %q and not %q", id, got, want)
 		}
-		if q := wrong.people[id]; q != nil && q.VaultID == nil && got != "" && last(id, "erases").at.After(common(late, wrong, g.clock)) && last(id, "erases").at.After(last(id, "vault").at) && !isNamed(p.Email) {
+		if q := wrong.people[id]; q != nil && q.VaultID == nil && got != "" && last(id, "erases").who != "" && !slices.Contains(late.did, last(id, "erases")) && last(id, "erases").at.After(last(id, "vault").at) && !isNamed(p.Email) {
 			g.wrong("%s erased everything, has a vault again, and nothing says so\n%s", id, notes)
 		}
 		if held := last(id, "stops").who != ""; held && (right.removal[id].User != "" || right.address[id].User != "") {

@@ -27,10 +27,21 @@ func look(ctx context.Context, db reader) (*side, error) {
 		return err
 	}
 	var p person
-	if err := each(`SELECT a.id, a.email, a.password, a.email_verified, a.active, a.token_version, a.created_at, v.vault_id::text, v.write_token_hash
+	var keys *string
+	if err := each(`SELECT a.id, a.email, a.password, a.email_verified, a.active, a.token_version, a.created_at, v.vault_id::text, v.write_token_hash,
+				CASE WHEN v.vault_id IS NOT NULL THEN jsonb_build_object('vault_id', v.vault_id, 'version', v.version, 'key_number', v.key_number,
+					'recovery_wrap', encode(v.recovery_wrap, 'base64'), 'previous_wrap', encode(v.previous_wrap, 'base64'), 'write_token_hash', encode(v.write_token_hash, 'base64'),
+					'previous_token_hash', encode(v.previous_token_hash, 'base64'), 'last_next', encode(v.last_next, 'base64'), 'wraps', v.earlier_wraps)::text END
 			FROM accounts.account a LEFT JOIN vault.vault v ON v.user_id = a.id`,
-		[]any{&p.ID, &p.Email, &p.Password, &p.Confirmed, &p.Active, &p.TokenVersion, &p.CreatedAt, &p.VaultID, &p.WriteTokenHash},
-		func() { q := p; q.WriteTokenHash = slices.Clone(p.WriteTokenHash); s.people[p.ID] = &q }); err != nil {
+		[]any{&p.ID, &p.Email, &p.Password, &p.Confirmed, &p.Active, &p.TokenVersion, &p.CreatedAt, &p.VaultID, &p.WriteTokenHash, &keys},
+		func() {
+			q := p
+			q.WriteTokenHash = slices.Clone(p.WriteTokenHash)
+			if keys != nil {
+				q.Keys = []byte(*keys)
+			}
+			s.people[p.ID] = &q
+		}); err != nil {
 		return nil, err
 	}
 	var x line
