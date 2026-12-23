@@ -47,7 +47,7 @@ func TestEachPartOpensOnlyItsTables(t *testing.T) {
 		"accounts_app":  {"accounts.account", "accounts.code", "accounts.email_change", "accounts.failed_sign_in", "accounts.session", "platform.job_run"},
 		"vault_app":     {"platform.job_run", "platform.meta", "vault.gone", "vault.now", "vault.now_older", "vault.older", "vault.record", "vault.removal", "vault.transfer", "vault.vault"},
 		"catalogue_app": {"catalogue.app_info", "catalogue.notice"},
-		"mail_app":      {"mail.outbox", "platform.job_run"},
+		"mail_app":      {"mail.outbox", "mail.sent", "platform.job_run"},
 		"platform_app":  {"platform.job_run", "platform.meta", "platform.rate_limit"},
 	}
 	for _, user := range platform.PartUsers {

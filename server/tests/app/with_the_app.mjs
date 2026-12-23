@@ -4,6 +4,7 @@
 //
 // The server must run in test mode, where the code of an email can be read in the database. It needs psql.
 import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID, webcrypto } from 'node:crypto';
 
 const [address, database] = process.argv.slice(2);
@@ -97,6 +98,15 @@ async function live(p, days, entries) {
   check('a new device misses something', fresh.ids() === all && !r.gaps && !r.broken);
   return { all, last };
 }
+
+// A browser sends only the headers that the server allows. Read from the app's own source, comments and all.
+const sent = new Set(['Content-Type', 'Authorization']);
+for (const file of readdirSync(`${process.env.APP}/src/api`, { recursive: true }).filter((f) => /\.ts$/.test(f) && !/__tests__|generated/.test(f)))
+  for (const [, name] of readFileSync(`${process.env.APP}/src/api/${file}`, 'utf8').matchAll(/['"`]((?:Vault|X|If|Idempotency)-[A-Za-z-]+)['"`]/g)) sent.add(name);
+const allowed = (await fetch(`${address}/api/v2/records`, { method: 'OPTIONS', headers: { Origin: 'https://example.com' } })).headers.get('access-control-allow-headers').toLowerCase().split(',');
+check('the app\'s headers were not found', sent.has('Vault-Now'));
+for (const name of sent) check(`a browser may not send ${name}`, allowed.includes(name.toLowerCase()));
+console.log(`a browser may send everything the app does: ${[...sent].join(', ')}`);
 
 const DAYS = 100;
 const busy = await Person.make(), quiet = await Person.make();

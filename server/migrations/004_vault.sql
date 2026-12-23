@@ -63,7 +63,7 @@ CREATE TABLE vault.older (
   box        bytea    NOT NULL,
   FOREIGN KEY (user_id, id) REFERENCES vault.record(user_id, id) ON DELETE CASCADE
 );
-CREATE INDEX ON vault.older (user_id, id);
+CREATE INDEX older_in_order ON vault.older (user_id, id, nth);
 CREATE INDEX ON vault.older (week);
 ALTER TABLE vault.older ALTER COLUMN box SET STORAGE EXTERNAL;
 
@@ -88,7 +88,7 @@ CREATE TABLE vault.now_older (
   key_number int      NOT NULL,
   box        bytea    NOT NULL
 );
-CREATE INDEX ON vault.now_older (user_id);
+CREATE INDEX now_older_in_order ON vault.now_older (user_id, nth);
 CREATE INDEX ON vault.now_older (week);
 ALTER TABLE vault.now_older ALTER COLUMN box SET STORAGE EXTERNAL;
 

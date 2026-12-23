@@ -22,6 +22,12 @@ const codeTTL = 10 * time.Minute
 // afterFailures is a reset code that nobody asked for. Its email has other words.
 const afterFailures = "PASSWORD_RESET_AFTER_FAILED_LOGINS"
 
+// Two emails without a code, for an address that already has an account.
+const (
+	alreadyThere = "SIGN_UP_AGAIN"
+	alreadyTaken = "EMAIL_CHANGE_TAKEN"
+)
+
 func newCode() string { return strconv.Itoa(100000 + platform.RandomBelow(900000)) }
 
 // storable is what is kept of a code. There are only 900,000 codes, so a plain hash could be tried out
@@ -76,6 +82,9 @@ func (s *Service) askForCode(c *call, purpose string, wanted func(*User) bool, m
 	}
 	email := f.Email("email")
 	if err := f.Problem(); err != nil {
+		return err
+	}
+	if err := s.codes.Room(c.ctx(), purpose); err != nil {
 		return err
 	}
 	user, err := userByEmail(c.ctx(), s.db, email)
@@ -135,25 +144,15 @@ func (s *Service) verifyEmail(c *call) error {
 		return err
 	}
 	ctx := c.ctx()
-	user, err := userByEmail(ctx, s.db, email)
+	user, found, err := s.userOfCode(ctx, email, code, forVerifying)
 	if err != nil {
 		return err
-	}
-	if user == nil {
-		return platform.Invalid("", "Invalid email or OTP")
-	}
-	if user.IsEmailVerified {
-		return platform.Conflict("", "Email already verified")
-	}
-	found, err := s.findCode(ctx, user.ID, code, forVerifying)
-	if err != nil {
-		return err
-	}
-	if found == nil {
-		return errCode()
 	}
 	var answer signedInAnswer
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := lockUserByEmail(ctx, tx, email); err != nil { // before the code, as in register
+			return err
+		}
 		if won, err := useCode(ctx, tx, found.id); err != nil {
 			return err
 		} else if !won {
@@ -181,19 +180,9 @@ func (s *Service) verifyResetCode(c *call) error {
 		return err
 	}
 	ctx := c.ctx()
-	user, err := userByEmail(ctx, s.db, email)
+	user, found, err := s.userOfCode(ctx, email, code, forReset)
 	if err != nil {
 		return err
-	}
-	if user == nil {
-		return errCode()
-	}
-	found, err := s.findCode(ctx, user.ID, code, forReset)
-	if err != nil {
-		return err
-	}
-	if found == nil {
-		return errCode()
 	}
 	if !user.IsActive { // only someone with a valid code gets this far, so it's safe to say why
 		return errDeactivated()
@@ -240,7 +229,7 @@ func (s *Service) resetPassword(c *call) error {
 	if token != "" {
 		user, err = s.userOfResetToken(ctx, token)
 	} else {
-		user, found, err = s.userOfCode(ctx, email, code)
+		user, found, err = s.userOfCode(ctx, email, code, forReset)
 	}
 	if err != nil {
 		return err
@@ -295,19 +284,22 @@ func (s *Service) userOfResetToken(ctx context.Context, token string) (*User, er
 	return user, nil
 }
 
-func (s *Service) userOfCode(ctx context.Context, email, code string) (*User, *storedCode, error) {
+// userOfCode finds who a code from an email belongs to. An unknown address, one that is confirmed already
+// and a wrong code all get the same answer, after the same work.
+func (s *Service) userOfCode(ctx context.Context, email, code, purpose string) (*User, *storedCode, error) {
 	user, err := userByEmail(ctx, s.db, email)
 	if err != nil {
 		return nil, nil, err
 	}
-	if user == nil {
-		return nil, nil, platform.Invalid("", "Invalid email or OTP")
+	id := ""
+	if user != nil {
+		id = user.ID
 	}
-	found, err := s.findCode(ctx, user.ID, code, forReset)
+	found, err := s.findCode(ctx, id, code, purpose)
 	if err != nil {
 		return nil, nil, err
 	}
-	if found == nil {
+	if user == nil || found == nil {
 		return nil, nil, errCode()
 	}
 	return user, found, nil
@@ -373,18 +365,40 @@ func (s *Service) askToChangeEmail(c *call) error {
 	} else if !right {
 		return platform.Forbidden("INVALID_PASSWORD", "Incorrect password")
 	}
-	if other, err := userByEmail(ctx, s.db, email); err != nil {
-		return err
-	} else if other != nil {
-		return errEmailTaken()
+	if email == c.user.Email {
+		return errEmailTaken() // their own, so it's no news to them
 	}
-	if err := s.issue(ctx, c.user.ID, email, forChange, email); err != nil {
+	if err := s.codes.Room(ctx, forChange); err != nil {
+		return err
+	}
+	// Anyone can make an account and ask here about other addresses. So this too answers the same for
+	// all, and the address itself is told.
+	other, err := userByEmail(ctx, s.db, email)
+	if err != nil {
+		return err
+	}
+	if other != nil {
+		if err := s.issueNothing(ctx, forChange); err != nil {
+			return err
+		}
+		err = s.send(ctx, email, "", alreadyTaken)
+	} else {
+		err = s.issue(ctx, c.user.ID, email, forChange, email)
+	}
+	if err != nil {
 		return err
 	}
 	return platform.OK(c.w, map[string]string{"message": "Verification code sent to new email address."}, "Verification code sent")
 }
 
 func errEmailTaken() error { return platform.Conflict("", "Email already in use") }
+
+// issueNothing does the work of making a code and stores none.
+func (s *Service) issueNothing(ctx context.Context, purpose string) error {
+	return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return replaceCode(ctx, tx, "", purpose, s.storable("", purpose, newCode()), "")
+	})
+}
 
 // issue makes, stores and sends a code for someone signed in, and says so when it can't be sent.
 func (s *Service) issue(ctx context.Context, userID, to, purpose, newEmail string) error {
@@ -480,6 +494,9 @@ func (s *Service) askToDelete(c *call) error {
 		return err
 	} else if !right {
 		return platform.Forbidden("INVALID_PASSWORD", "Invalid password") // 403: 401 would mean "signed out"
+	}
+	if err := s.codes.Room(ctx, forDeletion); err != nil {
+		return err
 	}
 	if err := s.issue(ctx, c.user.ID, c.user.Email, forDeletion, ""); err != nil {
 		return err

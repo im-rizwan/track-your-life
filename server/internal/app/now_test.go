@@ -260,7 +260,7 @@ func TestNoTimesBesideTheRecords(t *testing.T) {
 	// A device renews its sign-in every quarter of an hour while it is used.
 	d := w.send("POST", "/api/v1/auth/login", object{"email": p.email, "password": goodPassword}, nil).is(200).data()
 	w.send("POST", "/api/v1/auth/refresh", object{"refreshToken": d["tokens"].(object)["refreshToken"]}, nil).is(200)
-	if !one[bool](w, `SELECT bool_and(expires_at AT TIME ZONE 'UTC' = date_trunc('day', expires_at AT TIME ZONE 'UTC')) FROM accounts.session WHERE ip_address IS NOT NULL`) {
+	if !one[bool](w, `SELECT bool_and(expires_at AT TIME ZONE 'UTC' = date_trunc('day', expires_at AT TIME ZONE 'UTC')) FROM accounts.session WHERE user_agent IS NOT NULL`) {
 		t.Error("the end of a session shows when it was last renewed")
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +209,82 @@ func TestRestore(t *testing.T) {
 	late.typesPassword()
 	late.send("POST", "/api/v2/vault/removal", nil, lateKey.header()).is(200)
 	r.runJobs()
+}
+
+// A copy holds no dates beside boxes. The order of its rows must not give the time away either: Postgres
+// writes them as they lie in the file, and the one that was saved last lies last.
+func TestACopyDoesNotShowWhoSavedFirst(t *testing.T) {
+	w := start(t)
+	ctx := context.Background()
+	type saver struct {
+		*person
+		k     key
+		ids   []string
+		bases []int
+		tag   any
+	}
+	people := []*saver{}
+	for range 8 {
+		p, _, k := w.withVault()
+		s := &saver{person: p, k: k}
+		for range 5 {
+			s.ids, s.bases = append(s.ids, newID()), append(s.bases, 0)
+		}
+		p.typesPassword()
+		p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, k.header()).is(201)
+		people = append(people, s)
+	}
+	for day := range 5 {
+		for i := range people { // another order each day
+			s := people[(i*3+day)%len(people)]
+			s.tag = s.putNow(s.k, s.tag, box(4096)).tag()
+			changes := []object{}
+			for j, id := range s.ids {
+				changes = append(changes, change(id, s.bases[j], s.k, box(4096)))
+			}
+			for j, r := range s.save(s.k, changes...).results() {
+				s.bases[j] = int(r["revision"].(float64))
+			}
+		}
+		w.aDayLater()
+	}
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	var locked, copied bytes.Buffer
+	must(t, backup.Copy(ctx, databaseURL(w.name), pair.Recipient().String(), &locked))
+	must(t, backup.Unlock(&locked, pair.String(), &copied))
+	cmd := exec.Command("pg_restore", "--file=-")
+	cmd.Stdin = &copied
+	plain, err := cmd.Output()
+	must(t, err)
+
+	// Every row begins with the account, then the id or the number. In order of those they say nothing.
+	rows := map[string][]string{}
+	table := ""
+	for line := range strings.Lines(string(plain)) {
+		if name, ok := strings.CutPrefix(line, "COPY "); ok {
+			table, _, _ = strings.Cut(name, " ")
+		} else if line == "\\.\n" {
+			table = ""
+		} else if table != "" {
+			cells := strings.Split(line, "\t")
+			rows[table] = append(rows[table], strings.Join(cells[:min(3, len(cells))], " "))
+		}
+	}
+	for name, first := range map[string]int{"vault.vault": 1, "vault.record": 2, "vault.older": 3, "vault.now": 1, "vault.now_older": 2} {
+		keys := []string{}
+		for _, row := range rows[name] {
+			keys = append(keys, strings.Join(strings.Fields(row)[:first], " "))
+		}
+		if len(keys) < 8 || !slices.IsSorted(keys) {
+			t.Errorf("%s: %d rows, in the order in which they were saved", name, len(keys))
+		}
+	}
+	for _, name := range []string{"vault.transfer", "accounts.session", "accounts.code"} {
+		if len(rows[name]) != 0 {
+			t.Error(name, "is in the copy")
+		}
+	}
 }
 
 func TestPlayBackRefusesARunningServer(t *testing.T) {

@@ -24,6 +24,8 @@ func errProveByEmail() error {
 		"Too many incorrect passwords. We've emailed a code so you can verify it's you and choose a new password.")
 }
 
+// register answers the same whether or not the address has an account. An account here says something about
+// a person's religion, so a stranger must not be able to find out. The address itself is told by email.
 func (s *Service) register(c *call) error {
 	f, err := platform.ReadFields(c.body)
 	if err != nil {
@@ -34,31 +36,45 @@ func (s *Service) register(c *call) error {
 		return err
 	}
 	ctx := c.ctx()
-	taken := platform.Conflict("", "User with this email already exists")
-	if user, err := userByEmail(ctx, s.db, email); err != nil {
+	if err := s.codes.Room(ctx, forVerifying); err != nil {
 		return err
-	} else if user != nil {
-		return taken
 	}
 	hash, err := s.gate.hash(ctx, password)
 	if err != nil {
 		return err
 	}
-	code := newCode()
-	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		id, err := addUser(ctx, tx, email, hash)
+	code, words := newCode(), forVerifying
+	signUp := func(tx pgx.Tx) error {
+		// Under a lock: someone who confirms the address at this moment must not get another password.
+		user, err := lockUserByEmail(ctx, tx, email)
 		if err != nil {
 			return err
 		}
+		id := ""
+		switch {
+		case user == nil:
+			if id, err = addUser(ctx, tx, email, hash); err != nil {
+				return err
+			}
+		case !user.IsEmailVerified:
+			// Somebody began before and didn't finish. Whoever has the mailbox now decides on the password.
+			id = user.ID
+			if _, err := setPassword(ctx, tx, user, hash, false); err != nil {
+				return err
+			}
+		default:
+			code, words = "", alreadyThere
+		}
 		return replaceCode(ctx, tx, id, forVerifying, s.storable(id, forVerifying, code), "")
-	})
-	if platform.IsDuplicate(err) { // two sign-ups at the same moment
-		return taken
+	}
+	err = platform.InTransaction(ctx, s.db, signUp)
+	if platform.IsDuplicate(err) { // two sign-ups at the same moment: the second finds the first
+		err = platform.InTransaction(ctx, s.db, signUp)
 	}
 	if err != nil {
 		return err
 	}
-	if err := s.send(ctx, email, code, forVerifying); err != nil {
+	if err := s.send(ctx, email, code, words); err != nil {
 		return err
 	}
 	return platform.Answer(c.w, http.StatusCreated, map[string]string{
@@ -145,7 +161,7 @@ func (s *Service) wrongPassword(c *call, user *User, who string) error {
 		if err != nil {
 			return err
 		}
-		send = !sent
+		send = !sent && s.codes.Room(ctx, forReset) == nil
 	}
 	if err := s.sendResetCode(ctx, user, send, afterFailures); err != nil {
 		// The answer must not change because of it: it would show that there is an account.

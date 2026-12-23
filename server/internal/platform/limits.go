@@ -27,6 +27,7 @@ type Rule struct {
 	Max        int
 	Message    string
 	FailedOnly bool // requests that succeed don't use it up
+	Day        bool // for a whole day, and not for 15 minutes
 }
 
 // Limiter counts strict limits.
@@ -49,6 +50,13 @@ func (l *Limiter) hash(rule Rule, who string) []byte {
 	return mac.Sum(nil)
 }
 
+func (r Rule) window() time.Duration {
+	if r.Day {
+		return 24 * time.Hour
+	}
+	return strictWindow
+}
+
 // Count is one counted request. It can be taken back if the request succeeds.
 type Count struct {
 	limiter *Limiter
@@ -64,7 +72,7 @@ func (l *Limiter) Take(ctx context.Context, h http.Header, rule Rule, who string
 	if !l.strict {
 		most = 10000
 	}
-	c := &Count{l, l.hash(rule, who), time.Now().UTC().Truncate(strictWindow), rule}
+	c := &Count{l, l.hash(rule, who), time.Now().UTC().Truncate(rule.window()), rule}
 	var used int
 	err := l.db.QueryRow(ctx, `
 		INSERT INTO platform.rate_limit AS r (key_hash, window_start, used) VALUES ($1, $2, 1)
@@ -73,8 +81,8 @@ func (l *Limiter) Take(ctx context.Context, h http.Header, rule Rule, who string
 	if err != nil {
 		return nil, fmt.Errorf("count a limit: %w", err)
 	}
-	reset := time.Until(c.window.Add(strictWindow))
-	setLimitHeaders(h, most, used, strictWindow, reset)
+	reset := time.Until(c.window.Add(rule.window()))
+	setLimitHeaders(h, most, used, rule.window(), reset)
 	if used > most {
 		return nil, tooMany(rule.Message, reset)
 	}
@@ -93,7 +101,7 @@ func (c *Count) Settle(ctx context.Context, status int) {
 
 // Clean removes counts that no longer matter.
 func (l *Limiter) Clean(ctx context.Context) error {
-	_, err := l.db.Exec(ctx, `DELETE FROM platform.rate_limit WHERE window_start < now() - interval '1 hour'`)
+	_, err := l.db.Exec(ctx, `DELETE FROM platform.rate_limit WHERE window_start < now() - interval '25 hours'`)
 	return err
 }
 

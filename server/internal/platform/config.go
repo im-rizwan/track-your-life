@@ -37,8 +37,9 @@ type Config struct {
 
 	DatabaseMaxBytes int64 // the size at which the database stops taking entries (Neon's free plan: 1 GB)
 
-	EmailOff bool // codes and notices are not sent. Never in live mode
-	EmailJS  EmailJS
+	EmailsPerMonth int  // what the email service's plan allows, 0 for no limit
+	EmailOff       bool // codes and notices are not sent. Never in live mode
+	EmailJS        EmailJS
 }
 
 // Databases has one address for each part. Each signs in with its own user.
@@ -71,6 +72,7 @@ func LoadConfig() (Config, error) {
 		PasswordChecks:   r.number("PASSWORD_CHECKS", 2),
 		VaultMaxBytes:    int64(r.number("VAULT_MAX_MB", 20)) << 20,
 		DatabaseMaxBytes: int64(r.number("DATABASE_MAX_MB", 1024)) << 20,
+		EmailsPerMonth:   r.number("EMAILS_PER_MONTH", 200), // EmailJS's free plan
 		EmailOff:         r.text("DISABLE_EMAIL", "false") == "true",
 		EmailJS: EmailJS{
 			ServiceID:  r.text("EMAILJS_SERVICE_ID", ""),
@@ -80,6 +82,10 @@ func LoadConfig() (Config, error) {
 		},
 	}
 	c.StrictLimits = r.text("STRICT_LIMITS", strconv.FormatBool(c.Mode != "test")) == "true"
+
+	if !c.StrictLimits {
+		c.EmailsPerMonth = 0
+	}
 
 	switch c.Mode {
 	case "test":

@@ -37,11 +37,12 @@ type Service struct {
 	db     *pgxpool.Pool
 	log    *slog.Logger
 	sender Sender
+	month  int // emails that the plan allows, 0 for no limit
 	wake   chan struct{}
 }
 
-func New(db *pgxpool.Pool, log *slog.Logger, sender Sender) *Service {
-	return &Service{db: db, log: log, sender: sender, wake: make(chan struct{}, 1)}
+func New(db *pgxpool.Pool, log *slog.Logger, sender Sender, month int) *Service {
+	return &Service{db: db, log: log, sender: sender, month: month, wake: make(chan struct{}, 1)}
 }
 
 // The words of the emails with a code, by purpose.
@@ -54,6 +55,11 @@ var codeWords = map[string]struct{ subject, text string }{
 		"There were several sign-in attempts with an incorrect password on your account. If this wasn't you, your account is safe: just use the code below to verify it's you and choose a new password."},
 	"ACCOUNT_DELETION": {"Account Deletion Confirmation - Muhasabah",
 		"You requested to delete your account. Use the following code to confirm deletion:"},
+	// These two hold no code. Nobody else learns that the address has an account.
+	"SIGN_UP_AGAIN": {"You already have an account - Muhasabah",
+		"Someone tried to sign up for Muhasabah with this email address. It already has an account. If this was you, sign in, or choose \"Forgot password\" there. If it wasn't, you don't have to do anything. Nothing was changed."},
+	"EMAIL_CHANGE_TAKEN": {"This address already has an account - Muhasabah",
+		"Someone wanted to use this email address for another Muhasabah account. It already has one, so nothing was changed. If this was you, sign in with this address, or delete that account first."},
 	"EMAIL_CHANGE": {"Email Change Verification - Muhasabah",
 		"You requested to change your email address. Use the following code to verify your new email:"},
 }
@@ -63,6 +69,13 @@ func (s *Service) SendCode(ctx context.Context, to, code, purpose string) error 
 	words, ok := codeWords[purpose]
 	if !ok {
 		return fmt.Errorf("no words for an email about %s", purpose)
+	}
+	column := "codes"
+	if IsSignUp(purpose) {
+		column = "sign_ups"
+	}
+	if err := s.count(ctx, column); err != nil {
+		return err
 	}
 	return s.sender.Send(ctx, Letter{To: to, Subject: words.subject, Text: words.text, Code: code,
 		Purpose: strings.Replace(strings.ToLower(purpose), "_", " ", 1)})
@@ -223,7 +236,9 @@ func (s *Service) sendOne(ctx context.Context, tx pgx.Tx, n notice) error {
 	if to != nil { // otherwise the account is gone and there is nobody to write to
 		subject, text, err := n.words()
 		if err == nil {
-			err = s.sender.Send(ctx, Letter{To: *to, Subject: subject, Text: text})
+			if err = s.count(ctx, "notices"); err == nil {
+				err = s.sender.Send(ctx, Letter{To: *to, Subject: subject, Text: text})
+			}
 		}
 		problem = err
 	}

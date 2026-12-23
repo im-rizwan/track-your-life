@@ -32,7 +32,7 @@ paths:
       tags:
       - Accounts
       summary: Register a new user
-      description: Create a new user account and send email verification OTP
+      description: 'Answers 201 whether or not the address has an account, so that a stranger can''t find out who has one. A new address gets an account and a code by email. One that was never confirmed gets the new password and a new code. Someone who already has an account gets an email that says so, and nothing changes. The app says: look in your mailbox.'
       requestBody:
         required: true
         content:
@@ -72,12 +72,6 @@ paths:
                   message:
                     type: string
                     example: User registered successfully
-        '409':
-          description: User already exists
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '422':
           description: Validation error
           content:
@@ -91,7 +85,7 @@ paths:
         '413':
           $ref: '#/components/responses/TooLarge'
         '503':
-          description: '`EMAIL_SERVICE_ERROR` (the email could not be sent), or `TRY_AGAIN` with `Retry-After` (too
+          description: '`EMAIL_SERVICE_ERROR` (the email could not be sent), `EMAIL_LIMIT` (today''s emails are used up, with `Retry-After`), or `TRY_AGAIN` with `Retry-After` (too
             many passwords are being checked at once)'
           content:
             application/json:
@@ -104,7 +98,7 @@ paths:
       tags:
       - Accounts
       summary: Verify email with OTP
-      description: Verify user's email address using the OTP sent during registration
+      description: 'Confirms the address with the emailed code. An unknown address, one that is confirmed already and a wrong code all get the same 422.'
       requestBody:
         required: true
         content:
@@ -139,12 +133,6 @@ paths:
                   message:
                     type: string
                     example: Email verified successfully
-        '409':
-          description: Email already verified
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '422':
           description: Invalid or expired OTP
           content:
@@ -884,7 +872,7 @@ paths:
         '413':
           $ref: '#/components/responses/TooLarge'
         '503':
-          description: '`EMAIL_SERVICE_ERROR` (the email could not be sent), or `TRY_AGAIN` with `Retry-After` (too
+          description: '`EMAIL_SERVICE_ERROR` (the email could not be sent), `EMAIL_LIMIT` (today''s emails are used up, with `Retry-After`), or `TRY_AGAIN` with `Retry-After` (too
             many passwords are being checked at once)'
           content:
             application/json:
@@ -1037,9 +1025,7 @@ paths:
       tags:
       - Accounts
       summary: Request email change
-      description: Initiate an email change by sending a code to the NEW address. Requires the account's current
-        password. When the change is confirmed, a notice is emailed to the OLD address. Wrong passwords count against
-        the same 5-per-15-minutes budget as change password and delete account.
+      description: 'Sends a code to the new address. Needs the account''s password. Wrong passwords count against the same 5 in 15 minutes as changing the password and deleting the account. If the new address belongs to somebody, the answer is the same and that person gets an email. Only someone''s own present address gets 409.'
       security:
       - BearerAuth: []
       requestBody:
@@ -1093,7 +1079,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Email already in use
+          description: It is this account's own address already (`EMAIL_ALREADY_EXISTS`)
           content:
             application/json:
               schema:
@@ -2131,7 +2117,7 @@ components:
                         format: date-time
                         nullable: true
     MailFailed:
-      description: '`EMAIL_SERVICE_ERROR`: the email could not be sent'
+      description: '`EMAIL_SERVICE_ERROR`: the email could not be sent. `EMAIL_LIMIT`, with `Retry-After`: today''s emails are used up. The same for an address that has no account'
       content:
         application/json:
           schema:

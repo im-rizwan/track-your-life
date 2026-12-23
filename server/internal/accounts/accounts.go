@@ -30,6 +30,8 @@ type Vault interface {
 // Codes sends emails that hold a code. They go out during the request and are never stored.
 type Codes interface {
 	SendCode(ctx context.Context, to, code, purpose string) error
+	// Room says whether an email for this purpose may leave now, or gives the answer when it may not.
+	Room(ctx context.Context, purpose string) error
 	// Wake is called after a notice was left in the list, so that it goes out now.
 	Wake()
 }
@@ -63,11 +65,14 @@ func (s *Service) Wait() { s.pending.Wait() }
 // The strict limits, all for 15 minutes. Those for one address are only a loose backstop.
 var (
 	signInsByAddress = platform.Rule{Name: "login-address", Max: 100, FailedOnly: true, Message: "Too many sign-in attempts from this network, please try again later."}
-	signUpsByAddress = platform.Rule{Name: "register-address", Max: 30, Message: "Too many sign-up attempts from this network, please try again later."}
+	signUpsByAddress = platform.Rule{Name: "register-address", Max: 10, Message: "Too many sign-up attempts from this network, please try again later."}
 	codesByAddress   = platform.Rule{Name: "code-address", Max: 200, Message: "Too many attempts, please try again later."}
 	codesByEmail     = platform.Rule{Name: "code-email", Max: 10, Message: "Too many incorrect codes for this email, please try again later."}
 	emailsByAddress  = platform.Rule{Name: "send-address", Max: 60, Message: "Too many email requests, please try again later."}
 	emailsByEmail    = platform.Rule{Name: "send-email", Max: 5, Message: "Too many codes requested for this email, please try again later."}
+	// Anyone can ask for these emails, and a free plan has few. One network can't use up everyone's.
+	emailsByNetwork = platform.Rule{Name: "send-address-day", Max: 15, Day: true, Message: "Too many email requests from this network today, please try again tomorrow."}
+	emailsByUser    = platform.Rule{Name: "send-user-day", Max: 6, Day: true, Message: "Too many email requests today, please try again tomorrow."}
 	// One budget for every request that checks the password of someone signed in, so that guesses
 	// can't be spread over them.
 	passwordGuesses = platform.Rule{Name: "password-user", Max: 5, FailedOnly: true, Message: "Too many incorrect password attempts, please try again later."}
@@ -79,14 +84,14 @@ var (
 // Routes adds this part's requests to the server.
 func (s *Service) Routes(web *platform.Web) {
 	const auth, users = "/api/v1/auth", "/api/v1/users"
-	web.Handle("POST "+auth+"/register", s.open(s.register, signUpsByAddress))
+	web.Handle("POST "+auth+"/register", s.open(s.register, s.fewEmails(signUpsByAddress, emailsByEmail)...))
 	web.Handle("POST "+auth+"/login", s.open(s.login, signInsByAddress))
 	web.Handle("POST "+auth+"/verify-email", s.open(s.verifyEmail, codesByAddress, codesByEmail))
 	web.Handle("POST "+auth+"/verify-reset-otp", s.open(s.verifyResetCode, codesByAddress, codesByEmail))
 	web.Handle("POST "+auth+"/reset-password", s.open(s.resetPassword, codesByAddress, codesByEmail))
-	web.Handle("POST "+auth+"/resend-verification", s.open(s.resendVerification, emailsByAddress, emailsByEmail))
-	web.Handle("POST "+auth+"/forgot-password", s.open(s.forgotPassword("If the email exists, a password reset code has been sent."), emailsByAddress, emailsByEmail))
-	web.Handle("POST "+auth+"/resend-reset-otp", s.open(s.forgotPassword("If the email exists, a new password reset code has been sent."), emailsByAddress, emailsByEmail))
+	web.Handle("POST "+auth+"/resend-verification", s.open(s.resendVerification, s.fewEmails(emailsByAddress, emailsByEmail)...))
+	web.Handle("POST "+auth+"/forgot-password", s.open(s.forgotPassword("If the email exists, a password reset code has been sent."), s.fewEmails(emailsByAddress, emailsByEmail)...))
+	web.Handle("POST "+auth+"/resend-reset-otp", s.open(s.forgotPassword("If the email exists, a new password reset code has been sent."), s.fewEmails(emailsByAddress, emailsByEmail)...))
 	web.Handle("POST "+auth+"/refresh", s.open(s.refresh))
 	web.Handle("POST "+auth+"/logout", s.open(s.logout))
 
@@ -95,11 +100,20 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("GET "+auth+"/session", s.signedIn(s.session))
 	web.Handle("GET "+auth+"/sessions", s.signedIn(s.listSessions))
 	web.Handle("DELETE "+auth+"/sessions/{id}", s.signedIn(s.endSession))
-	web.Handle("POST "+auth+"/delete-account/initiate", s.signedIn(s.askToDelete, passwordGuesses))
+	web.Handle("POST "+auth+"/delete-account/initiate", s.signedIn(s.askToDelete, passwordGuesses, emailsByUser))
 	web.Handle("POST "+auth+"/delete-account/confirm", s.signedIn(s.confirmDelete, deletionCodes))
 	web.Handle("POST /api/v2/confirm", s.signedIn(s.confirm, passwordGuesses))
-	web.Handle("POST "+users+"/email/request", s.signedIn(s.askToChangeEmail, passwordGuesses, changeRequests))
+	web.Handle("POST "+users+"/email/request", s.signedIn(s.askToChangeEmail, passwordGuesses, changeRequests, emailsByUser))
 	web.Handle("POST "+users+"/email/confirm", s.signedIn(s.confirmChangeEmail, changeCodes))
+}
+
+// fewEmails adds the limit for one network while the email service has a small plan. With a larger one it
+// would only hurt the many who share an address.
+func (s *Service) fewEmails(rules ...platform.Rule) []platform.Rule {
+	if s.cfg.EmailsPerMonth == 0 {
+		return rules
+	}
+	return append([]platform.Rule{emailsByNetwork}, rules...)
 }
 
 // call is one request to this part, with its body read.

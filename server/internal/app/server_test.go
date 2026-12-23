@@ -192,10 +192,25 @@ func TestHealth(t *testing.T) {
 	w := start(t)
 	w.send("GET", "/health", nil, nil).is(200)
 	w.send("GET", "/api/v1/health/db", nil, nil).is(200)
+}
+
+// A browser asks which headers it may send, and leaves out the whole request if one is missing. These
+// are the ones that the app sends. tests/app/with_the_app.mjs reads them from the app itself.
+func TestWhatABrowserMaySend(t *testing.T) {
+	w := start(t)
 	a := w.send("OPTIONS", "/api/v2/records", nil, header{"Origin": "https://example.com"}).is(204)
-	for _, h := range []string{"Vault-Write-Token", "Vault-Id", "If-None-Match"} {
-		if !strings.Contains(a.header.Get("Access-Control-Allow-Headers"), h) {
+	may := strings.Split(a.header.Get("Access-Control-Allow-Headers"), ",")
+	for _, h := range []string{"Content-Type", "Authorization", "Vault-Write-Token", "Vault-Id", "Vault-After", "Vault-Now", "If-None-Match", "Idempotency-Key", "X-Request-ID"} {
+		if !slices.Contains(may, h) {
 			t.Error("the browser may not send", h)
+		}
+	}
+	if len(may) != 9 {
+		t.Error("more than the app needs:", may)
+	}
+	for _, m := range []string{"GET", "POST", "PUT", "DELETE"} {
+		if !strings.Contains(a.header.Get("Access-Control-Allow-Methods"), m) {
+			t.Error("the browser may not use", m)
 		}
 	}
 }

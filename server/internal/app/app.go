@@ -44,7 +44,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		return pool
 	}
 	accountsDB, vaultDB := open(cfg.Databases.Accounts, 8), open(cfg.Databases.Vault, 8)
-	catalogueDB, mailDB, platformDB := open(cfg.Databases.Catalogue, 2), open(cfg.Databases.Mail, 2), open(cfg.Databases.Platform, 6)
+	catalogueDB, mailDB, platformDB := open(cfg.Databases.Catalogue, 2), open(cfg.Databases.Mail, 4), open(cfg.Databases.Platform, 6)
 	if len(a.pools) != 5 {
 		a.Close()
 		return nil, errSettings
@@ -63,7 +63,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		}
 	}
 	limits := platform.NewLimiter(platformDB, cfg.JWTSecret, cfg.StrictLimits)
-	a.Mail = mail.New(mailDB, log, sender)
+	a.Mail = mail.New(mailDB, log, sender, cfg.EmailsPerMonth)
 	locked := vault.New(cfg, vaultDB, log, limits, a.Mail.Wake)
 	people := accounts.New(cfg, accountsDB, log, limits, a.Mail, locked)
 	a.accounts = people
@@ -93,6 +93,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 			return platform.WatchSize(ctx, platformDB, log, cfg.DatabaseMaxBytes)
 		}},
 		{Name: "clean journal", Every: 20 * time.Hour, DB: platformDB, Run: func(ctx context.Context) error { return platform.CleanJournal(ctx, platformDB) }},
+		{Name: "clean mail", Every: 20 * time.Hour, DB: mailDB, Run: a.Mail.Clean},
 		{Name: "clean accounts", Every: 20 * time.Hour, DB: accountsDB, Run: people.Clean},
 		{Name: "clean vault", Every: 20 * time.Hour, DB: vaultDB, Run: locked.Clean},
 		{Name: "waiting addresses", Every: 50 * time.Minute, DB: accountsDB, Run: people.ChangeWaitingEmails},
@@ -123,6 +124,9 @@ func (a *App) Close() {
 		pool.Close()
 	}
 }
+
+// Settle waits for emails that are sent after an answer went out. For tests.
+func (a *App) Settle() { a.accounts.Wait() }
 
 // Patterns lists the requests that this server knows, for a test that compares them with openapi.yaml.
 func (a *App) Patterns() []string { return a.web.Patterns }

@@ -71,6 +71,11 @@ func userByEmail(ctx context.Context, db database, email string) (*User, error) 
 	return scanUser(db.QueryRow(ctx, `SELECT `+userColumns+` FROM accounts.account WHERE email = $1`, email))
 }
 
+// lockUserByEmail also keeps others from changing the account until the transaction ends.
+func lockUserByEmail(ctx context.Context, tx pgx.Tx, email string) (*User, error) {
+	return scanUser(tx.QueryRow(ctx, `SELECT `+userColumns+` FROM accounts.account WHERE email = $1 FOR UPDATE`, email))
+}
+
 func userByID(ctx context.Context, db database, id string) (*User, error) {
 	return scanUser(db.QueryRow(ctx, `SELECT `+userColumns+` FROM accounts.account WHERE id = $1`, id))
 }
@@ -286,8 +291,8 @@ func hashToken(refresh string) []byte {
 }
 
 func addSession(ctx context.Context, db database, id, userID, refresh string, expires time.Time, meta platform.ClientMeta) error {
-	_, err := db.Exec(ctx, `INSERT INTO accounts.session (id, user_id, token_hash, expires_at, ip_address, user_agent, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, userID, hashToken(refresh), wholeDay(expires), meta.Address, meta.UserAgent, now())
+	_, err := db.Exec(ctx, `INSERT INTO accounts.session (id, user_id, token_hash, expires_at, user_agent, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`, id, userID, hashToken(refresh), wholeDay(expires), meta.UserAgent, now())
 	return err
 }
 
@@ -327,8 +332,8 @@ func wholeDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).A
 // old token, only one gets true.
 func swapToken(ctx context.Context, db database, old, refresh string, expires time.Time, meta platform.ClientMeta) (bool, error) {
 	tag, err := db.Exec(ctx, `UPDATE accounts.session SET token_hash = $2, expires_at = $3, last_used_on = (now() AT TIME ZONE 'UTC')::date,
-		user_agent = coalesce($4, user_agent), ip_address = coalesce($5, ip_address) WHERE token_hash = $1`,
-		hashToken(old), hashToken(refresh), wholeDay(expires), meta.UserAgent, meta.Address)
+		user_agent = coalesce($4, user_agent) WHERE token_hash = $1`,
+		hashToken(old), hashToken(refresh), wholeDay(expires), meta.UserAgent)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -348,14 +353,14 @@ type Session struct {
 	DeviceName string        `json:"deviceName"`
 	AppVersion *string       `json:"appVersion"`
 	UserAgent  *string       `json:"userAgent"`
-	IPAddress  *string       `json:"ipAddress"`
+	IPAddress  *string       `json:"ipAddress"` // always null: it isn't kept. The app expects the field
 	CreatedAt  platform.Time `json:"createdAt"`
 	LastUsedAt platform.Time `json:"lastUsedAt"` // only the day is known: its noon
 	Current    bool          `json:"current"`
 }
 
 func sessionsOf(ctx context.Context, db database, userID string) ([]Session, error) {
-	rows, err := db.Query(ctx, `SELECT id, user_agent, ip_address, created_at, least(greatest(last_used_on + interval '12 hours', created_at AT TIME ZONE 'UTC'), now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' FROM accounts.session
+	rows, err := db.Query(ctx, `SELECT id, user_agent, created_at, least(greatest(last_used_on + interval '12 hours', created_at AT TIME ZONE 'UTC'), now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' FROM accounts.session
 		WHERE user_id = $1 AND expires_at > $2 ORDER BY last_used_on DESC, created_at DESC`, userID, now())
 	if err != nil {
 		return nil, err
@@ -363,7 +368,7 @@ func sessionsOf(ctx context.Context, db database, userID string) ([]Session, err
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Session, error) {
 		var s Session
 		var created, used time.Time
-		err := row.Scan(&s.ID, &s.UserAgent, &s.IPAddress, &created, &used)
+		err := row.Scan(&s.ID, &s.UserAgent, &created, &used)
 		s.CreatedAt, s.LastUsedAt = platform.Time(created), platform.Time(used)
 		s.DeviceName, s.AppVersion = describeDevice(s.UserAgent)
 		return s, err

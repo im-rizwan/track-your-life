@@ -113,6 +113,9 @@ func (b vaultWrite) check() (w wanted, err error) {
 	return w, nil
 }
 
+// newKeys: each one sends an email, and nobody needs more in a day.
+var newKeys = platform.Rule{Name: "new-key-user", Max: 4, Day: true, Message: "Too many new keys today, please try again tomorrow."}
+
 // putVault has four uses: first setup, a new recovery code, a new account key, and the end of a key
 // change. Which one it is follows from `replaces` and `keyNumber`.
 func (s *Service) putVault(c *call) error {
@@ -222,6 +225,9 @@ func (s *Service) changeKeys(c *call, tx pgx.Tx, v *vaultRow, want wanted) (newK
 		}
 		if bytes.Equal(want.tokenHash, v.tokenHash) {
 			return false, platform.FieldProblem("writeTokenHash", "A new key has a new write token")
+		}
+		if _, err := s.limits.Take(ctx, c.w.Header(), newKeys, c.user); err != nil {
+			return false, err
 		}
 		_, err = tx.Exec(ctx, `UPDATE vault.vault SET version = version + 1, key_number = $2, recovery_wrap = $3, previous_wrap = $4,
 			previous_token_hash = write_token_hash, write_token_hash = $5 WHERE user_id = $1`,

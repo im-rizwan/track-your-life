@@ -63,6 +63,7 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `JWT_SECRET`, `JWT_REFRESH_SECRET` | Two different long random texts. Changing one signs everyone out |
 | `CORS_ORIGIN` | The web app's address |
 | `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
+| `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
 | `VAULT_MAX_MB` | Space for one account. 20 fits the free database |
 | `DATABASE_MAX_MB` | Size of the database plan. At 70% the log says so |
@@ -85,7 +86,9 @@ Secrets are only in the hosting company's settings. This repository is public.
 DATABASE_URL=… BACKUP_KEY=age1… go run ./cmd/backup copy muhasabah.age
 ```
 
-**Never keep a copy longer than four weeks.** Several old copies side by side show on which days somebody opened the app, which one copy no longer does. Seven nightly ones are enough.
+**Never keep a copy longer than four weeks.** Several copies side by side show on which of those days somebody opened the app. One alone doesn't. Seven nightly ones are enough.
+
+The command first puts five tables in order (`CLUSTER`). As they lie in the file, the last row is the one that was saved last, and a copy would show that. Each table is closed for a moment meanwhile and needs as much room again. A copy a night takes the whole size out of Neon's free 5 GB a month, so there it allows a database of about 150 MB.
 
 **To bring a copy back:** stop the server. Make a new, empty database. Then:
 
@@ -111,6 +114,7 @@ Logs are one line of JSON for each event. Every answer carries `X-Request-ID`, a
 | `the server can't start` with `database error 28P01` | A wrong database password | Run `migrate` with the password that the settings have |
 | `the database is filling up` | 70% of the plan is used | A larger plan, or a lower `VAULT_MAX_MB` |
 | `an email with a code could not be sent` | The email service refuses, often because its monthly number is used up | Look at its own page. Nobody can sign up until it works |
+| Answers with 503 `EMAIL_LIMIT` | The server has sent as many sign-ups or codes as fit in a day or a month, so that the plan lasts | It goes on the next day. If it happens often, a larger plan and a higher `EMAILS_PER_MONTH` |
 | `removals wait because their notice can't be sent` | Same cause. Nothing is erased before its notice has gone out | The same. They go on by themselves |
 | `job failed` | A daily clean-up didn't work | It is tried again within half an hour. The line says why |
 | `crash` | A mistake in the code. The person got a 500, everyone else noticed nothing | `where` names the file and line |
