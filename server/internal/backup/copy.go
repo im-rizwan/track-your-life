@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
@@ -45,6 +46,10 @@ func Copy(ctx context.Context, database, work, publicKey string, out io.Writer) 
 	}
 	defer os.Remove(open.Name())
 	defer open.Close()
+	made, err := timeOf(ctx, database)
+	if err != nil {
+		return err
+	}
 	args := []string{"--format=custom", "--compress=none", "--no-owner", "--lock-wait-timeout=30s"}
 	for _, table := range leftOut {
 		args = append(args, "--exclude-table-data="+table)
@@ -55,7 +60,7 @@ func Copy(ctx context.Context, database, work, publicKey string, out io.Writer) 
 	if err := Restore(ctx, work, open.Name()); err != nil {
 		return fmt.Errorf("the work database: %w", err)
 	}
-	if err := putInOrder(ctx, work); err != nil {
+	if err := putInOrder(ctx, work, made); err != nil {
 		return fmt.Errorf("the tables could not be put in order: %w", err)
 	}
 	locked, err := age.Encrypt(out, to)
@@ -68,7 +73,17 @@ func Copy(ctx context.Context, database, work, publicKey string, out io.Writer) 
 	return locked.Close() // writes the last piece; without it the copy can't be opened
 }
 
-func putInOrder(ctx context.Context, database string) error {
+func timeOf(ctx context.Context, database string) (t time.Time, err error) {
+	db, err := pgx.Connect(ctx, database)
+	if err != nil {
+		return t, err
+	}
+	defer db.Close(ctx)
+	return t, db.QueryRow(ctx, `SELECT now()`).Scan(&t)
+}
+
+// putInOrder also writes down in the copy when it was made.
+func putInOrder(ctx context.Context, database string, made time.Time) error {
 	db, err := pgx.Connect(ctx, database)
 	if err != nil {
 		return err
@@ -79,7 +94,8 @@ func putInOrder(ctx context.Context, database string) error {
 			return err
 		}
 	}
-	return nil
+	_, err = db.Exec(ctx, `UPDATE platform.meta SET copied_at = $1`, made)
+	return err
 }
 
 // Unlock opens a copy into a file. A copy that was cut short or changed is refused.

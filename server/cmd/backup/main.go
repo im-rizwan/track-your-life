@@ -11,6 +11,9 @@
 //	backup put-back EMAIL KEY  brings one of them back. KEY is the number that aside shows. Only when the
 //	                           person asks for it
 //
+// When a wrong copy was brought back first and the right one later, restore can stop and say whose entries could
+// be lost. GO_ON=entries-may-be-lost with play-back goes on all the same.
+//
 // PRESENT_DATABASE_URL is where the changes since the copy are read, such as deleted accounts. If that
 // database is gone, set it to the word lost.
 //
@@ -153,13 +156,13 @@ func playBack(ctx context.Context) error {
 		}
 		defer present.Close(ctx)
 	}
-	notes, err := backup.PlayBack(ctx, restored, present)
+	notes, err := backup.PlayBack(ctx, restored, present, os.Getenv("GO_ON") == "entries-may-be-lost")
 	if err != nil {
 		return err
 	}
 	for _, note := range notes {
 		fmt.Println(note)
 	}
-	fmt.Println("Ready. Run migrate next, for the passwords of the six users, and then start the server on it.")
+	fmt.Println("Ready. If the date and the numbers are right, run migrate next, for the passwords of the six users, and then start the server on it.")
 	return nil
 }

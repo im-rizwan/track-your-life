@@ -26,7 +26,15 @@ CREATE INDEX ON platform.rate_limit (window_start);
 CREATE TABLE platform.meta (
   one            boolean PRIMARY KEY DEFAULT true CHECK (one),
   generation     uuid NOT NULL DEFAULT gen_random_uuid(),
-  copy_wanted_at timestamptz   -- since then a copy should be made soon, see cmd/backup
+  copy_wanted_at timestamptz,  -- since then a copy should be made soon, see cmd/backup
+  copied_at      timestamptz   -- only in a copy: when it was made. The server doesn't start on it until `backup` has made it ready
+);
+
+-- What this database was before a restore brought it back, and up to when it still holds all of that. With it
+-- `backup restore` sees when somebody first brought back a wrong copy.
+CREATE TABLE platform.earlier_life (
+  generation uuid PRIMARY KEY,
+  until      timestamptz NOT NULL
 );
 INSERT INTO platform.meta DEFAULT VALUES;
 

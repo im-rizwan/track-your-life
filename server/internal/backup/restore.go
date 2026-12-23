@@ -88,15 +88,37 @@ type entry struct {
 // restored is the database that went back in time. present is the one it takes the place of, or the
 // branch that Neon keeps of it; nil if it is lost, and then what happened since the copy can't be
 // done again. It gives what a person should know about.
-func PlayBack(ctx context.Context, restored, present *pgx.Conn) (notes []string, err error) {
+//
+// It refuses when entries could be lost without a word, see checkLives. goOn is for whoever knows that and
+// wants it all the same.
+func PlayBack(ctx context.Context, restored, present *pgx.Conn, goOn bool) (notes []string, err error) {
 	if err := nobodyConnected(ctx, restored); err != nil {
 		return nil, err
 	}
 	err = pgx.BeginFunc(ctx, restored, func(tx pgx.Tx) error {
+		copied, exact, err := asOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if exact {
+			notes = append(notes, "This copy was made on "+copied.UTC().Format("2 January 2006 at 15:04")+" UTC.")
+			if time.Since(copied) > 26*time.Hour {
+				notes = append(notes, "CHECK: it is more than a day old. If there is a newer one, stop here, delete the new database and bring that one back.")
+			}
+		}
 		if present == nil {
 			notes = append(notes, "Without the present database, accounts deleted since the copy are back, and earlier passwords work again.")
-		} else if err := copyJournal(ctx, tx, present); err != nil {
-			return err
+		} else {
+			apart, err := checkLives(ctx, tx, present, copied, goOn)
+			if err != nil {
+				return err
+			}
+			if apart {
+				notes = append(notes, "The present database had itself been brought back from an earlier copy than this one. What happened in both is joined.")
+			}
+			if err := copyJournal(ctx, tx, present, copied, apart); err != nil {
+				return err
+			}
 		}
 		played, err := playAll(ctx, tx)
 		if err != nil {
@@ -108,7 +130,12 @@ func PlayBack(ctx context.Context, restored, present *pgx.Conn) (notes []string,
 			}
 		}
 		notes = append(notes, played...)
-		return afterwards(ctx, tx)
+		if err := afterwards(ctx, tx, copied); err != nil {
+			return err
+		}
+		counted, err := compare(ctx, tx, present)
+		notes = append(notes, counted...)
+		return err
 	})
 	return notes, err
 }
@@ -124,14 +151,11 @@ func nobodyConnected(ctx context.Context, db *pgx.Conn) error {
 }
 
 // copyJournal brings over the lines that the restored database doesn't have, and remembers which
-// they are in a temporary table.
-func copyJournal(ctx context.Context, tx pgx.Tx, present *pgx.Conn) error {
-	var lastJob *time.Time
-	if err := tx.QueryRow(ctx, `SELECT max(last_ok_at) FROM platform.job_run`).Scan(&lastJob); err != nil {
-		return err
-	}
-	if lastJob != nil && time.Since(*lastJob) > platform.JournalKept {
-		return fmt.Errorf("the copy is from about %s, older than the journal goes back (8 days). Deleted accounts would come back", lastJob.Format("2 January"))
+// they are in a temporary table. apart: both went on by themselves for a while, so each may have given the
+// same number to another line. Then those of the present one get new numbers and come last.
+func copyJournal(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time, apart bool) error {
+	if !copied.IsZero() && time.Since(copied) > platform.JournalKept {
+		return fmt.Errorf("the copy is from about %s, older than the journal goes back (8 days). Deleted accounts would come back", copied.Format("2 January"))
 	}
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE playing (id bigint PRIMARY KEY) ON COMMIT DROP`); err != nil {
 		return err
@@ -151,6 +175,15 @@ func copyJournal(ctx context.Context, tx pgx.Tx, present *pgx.Conn) error {
 		return err
 	}
 	for _, x := range lines {
+		if apart {
+			if _, err := tx.Exec(ctx, `WITH added AS (INSERT INTO platform.journal (id, user_id, kind, state, created_at) OVERRIDING SYSTEM VALUE
+				SELECT (SELECT max(id) + 1 FROM platform.journal), $2, $3, $4::text::jsonb, $5
+				WHERE NOT EXISTS (SELECT 1 FROM platform.journal WHERE id = $1 AND user_id = $2 AND kind = $3 AND created_at = $5) RETURNING id)
+				INSERT INTO playing SELECT id FROM added`, x.ID, x.User, x.Kind, x.State, x.CreatedAt); err != nil {
+				return err
+			}
+			continue
+		}
 		// Not "newer than the newest one here": of two changes at the same moment, the one with the
 		// lower number may have been saved later, and be missing.
 		if _, err := tx.Exec(ctx, `WITH added AS (INSERT INTO platform.journal (id, user_id, kind, state, created_at) OVERRIDING SYSTEM VALUE
@@ -263,7 +296,12 @@ func playAll(ctx context.Context, tx pgx.Tx) (notes []string, err error) {
 }
 
 // afterwards is needed after every restore, whatever the journal says.
-func afterwards(ctx context.Context, tx pgx.Tx) error {
+func afterwards(ctx context.Context, tx pgx.Tx, copied time.Time) error {
+	// Devices see another generation, read everything again and send what is missing.
+	if _, err := tx.Exec(ctx, `INSERT INTO platform.earlier_life (generation, until) SELECT generation, $1 FROM platform.meta
+		ON CONFLICT (generation) DO UPDATE SET until = excluded.until`, copied); err != nil {
+		return err
+	}
 	for _, sql := range []string{
 		// Of a vault's locked keys, a password and an email, only the newest line stays, as platform.note has it.
 		`DELETE FROM platform.journal j WHERE kind IN ('vault_put', 'password_changed', 'email_changed')
@@ -282,8 +320,7 @@ func afterwards(ctx context.Context, tx pgx.Tx) error {
 			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM vault.removal`,
 		// Numbers given out after the copy must not be given out again.
 		`UPDATE vault.vault SET last_revision = last_revision + 1000000`,
-		// Devices see another generation, read everything again and send what is missing.
-		`UPDATE platform.meta SET generation = gen_random_uuid()`,
+		`UPDATE platform.meta SET generation = gen_random_uuid(), copied_at = NULL`,
 		// Everyone signs in again.
 		`UPDATE accounts.account SET token_version = token_version + 1`,
 		`DELETE FROM accounts.session`,

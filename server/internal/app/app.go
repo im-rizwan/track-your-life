@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -54,6 +55,16 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 			a.Close()
 			return nil, err
 		}
+	}
+
+	// A copy that was only put into a database would bring back deleted accounts and old passwords.
+	var copied bool
+	if err := platformDB.QueryRow(ctx, `SELECT copied_at IS NOT NULL FROM platform.meta`).Scan(&copied); err != nil || copied {
+		a.Close()
+		if err == nil {
+			err = errors.New("this database is a copy that isn't ready. Run `backup play-back` first, see README.md")
+		}
+		return nil, err
 	}
 
 	if sender == nil {

@@ -187,19 +187,21 @@ func start(t *testing.T, settings ...setting) *world {
 
 var copying sync.Mutex
 
+func partsOf(name string) platform.Databases {
+	as := func(user string) string { return strings.Replace(databaseURL(name), "test_user", user, 1) }
+	return platform.Databases{Accounts: as("accounts_app"), Vault: as("vault_app"), Catalogue: as("catalogue_app"),
+		Mail: as("mail_app"), Platform: as("platform_app")}
+}
+
 // run starts the server on this database. Called again, it is a restart.
 func (w *world) run(settings ...setting) {
 	w.t.Helper()
-	as := func(user string) string {
-		return strings.Replace(databaseURL(w.name), "test_user", user, 1)
-	}
 	w.cfg = platform.Config{
 		Mode: "rehearsal", CORSOrigin: "*", JWTSecret: secret, RefreshSecret: refreshSecret,
 		AccessTTL: 15 * time.Minute, RefreshTTL: 7 * 24 * time.Hour,
 		LimitWindow: 15 * time.Minute, LimitSignedIn: 100000, LimitAddress: 100000, StrictLimits: true,
 		PasswordChecks: 2, VaultMaxBytes: 100 << 20, VaultNewBytes: 100 << 20, DatabaseMaxBytes: 1 << 30,
-		Databases: platform.Databases{Accounts: as("accounts_app"), Vault: as("vault_app"), Catalogue: as("catalogue_app"),
-			Mail: as("mail_app"), Platform: as("platform_app")},
+		Databases: partsOf(w.name),
 	}
 	for _, set := range settings {
 		set(&w.cfg)

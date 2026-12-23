@@ -95,15 +95,22 @@ A private repository, `muhasabah-backups`, does all this every night. Each copy 
 
 **After a new key** the server notes that a copy is wanted (`copy_wanted_at` in `platform.meta`). Until there is one, a restore would bring back boxes under the key before. The private repository looks for that note every three hours, and makes one more copy that day.
 
-**To bring a copy back:** stop the server. Make a new, empty database. Then:
+**To bring a copy back:**
+
+1. **Take the newest copy,** unless you know why not. Look at its date: a wrong one brought back first is what loses entries.
+2. Stop the server. Make a new, empty database.
+3. Run:
 
 ```bash
 TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-… go run ./cmd/backup restore muhasabah.age
 ```
 
+4. **Read what it says before you go on:** when the copy was made, and how many accounts, vaults and boxes there are now and were before. If something is wrong, delete the new database and begin again. As long as no server has started on it, nothing has happened.
+5. Run `migrate` for the six passwords, point the settings at the new database and start the server. Everyone signs in again, and phones send whatever the copy was missing by themselves.
+
 `PRESENT_DATABASE_URL` is the database as it is now. From there the command reads what a restore must not undo: deleted accounts, new passwords, new keys, stopped removals. If that database is lost, set it to the word `lost`. Those things since the copy are then undone, and you should tell people.
 
-Then run `migrate` for the six passwords, point the settings at the new database and start the server. Everyone signs in again, and phones send whatever the copy was missing by themselves.
+**If a wrong copy was already brought back and people have used it,** bring the right one back the same way, with the database they use now as `PRESENT_DATABASE_URL`. What happened in both is joined. But if somebody made a new key in between, `restore` stops and names them: their devices take in nothing that is locked with an earlier key, so entries that only the right copy has would be there and never be shown. It says what to do. The server doesn't start on a copy that `backup` hasn't made ready.
 
 **If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept. Never start the server before that.
 
@@ -125,6 +132,7 @@ Logs are one line of JSON for each event. Every answer carries `X-Request-ID`, a
 | What you see | What it is | What to do |
 | --- | --- | --- |
 | `the settings are not right` | A setting is missing or wrong | The same line names each one |
+| `this database is a copy that isn't ready` | `backup restore` stopped before its end | Read what it said, and run it to the end |
 | `the server can't start` with `database error 28P01` | A wrong database password | Run `migrate` with the password that the settings have |
 | `the database is filling up` | 70% of the plan is used | A larger plan, or a lower `VAULT_MAX_MB`. At 90% new people get 503 `SERVER_FULL`, so that everyone else can go on |
 | `an email with a code could not be sent` | The email service refuses, often because its monthly number is used up | Look at its own page. Nobody can sign up until it works |

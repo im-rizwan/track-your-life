@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"muhasabah/server/internal/app"
 	"muhasabah/server/internal/backup"
 
 	"filippo.io/age"
@@ -104,18 +106,7 @@ func TestRestore(t *testing.T) {
 	must(t, backup.Unlock(&copied, pair.String(), out))
 	must(t, out.Close())
 
-	r := &world{t: t, name: "go_" + short() + "_test", mail: &mailbox{}, logs: &syncBuffer{}}
-	admin, err := pgx.Connect(ctx, postgres)
-	must(t, err)
-	_, err = admin.Exec(ctx, `CREATE DATABASE `+r.name)
-	must(t, err)
-	admin.Close(ctx)
-	t.Cleanup(func() {
-		if admin, err := pgx.Connect(ctx, postgres); err == nil {
-			admin.Exec(ctx, `DROP DATABASE IF EXISTS `+r.name+` WITH (FORCE)`)
-			admin.Close(ctx)
-		}
-	})
+	r := empty(t)
 	started := time.Now()
 	must(t, backup.Restore(ctx, databaseURL(r.name), file))
 	if backup.Restore(ctx, databaseURL(r.name), file) == nil {
@@ -130,7 +121,7 @@ func TestRestore(t *testing.T) {
 	}
 	present, err := pgx.Connect(ctx, databaseURL(w.name))
 	must(t, err)
-	notes, err := backup.PlayBack(ctx, restored, present)
+	notes, err := backup.PlayBack(ctx, restored, present, false)
 	must(t, err)
 	t.Log(time.Since(started), notes)
 	if !slices.ContainsFunc(notes, func(s string) bool { return strings.HasPrefix(s, "1 accounts hold records") }) {
@@ -280,6 +271,161 @@ func TestRestore(t *testing.T) {
 	r.runJobs()
 }
 
+// openCopy makes a copy and opens it into a file.
+func (w *world) openCopy(pair *age.X25519Identity) string {
+	w.t.Helper()
+	var locked bytes.Buffer
+	must(w.t, w.copy(pair.Recipient().String(), &locked))
+	out, err := os.Create(filepath.Join(w.t.TempDir(), "copy"))
+	must(w.t, err)
+	must(w.t, backup.Unlock(&locked, pair.String(), out))
+	must(w.t, out.Close())
+	return out.Name()
+}
+
+// empty is a new database with nothing in it and no server.
+func empty(t *testing.T) *world {
+	t.Helper()
+	ctx := context.Background()
+	r := &world{t: t, name: "go_" + short() + "_test", mail: &mailbox{}, logs: &syncBuffer{}}
+	admin, err := pgx.Connect(ctx, postgres)
+	must(t, err)
+	_, err = admin.Exec(ctx, `CREATE DATABASE `+r.name)
+	must(t, err)
+	admin.Close(ctx)
+	t.Cleanup(func() {
+		if admin, err := pgx.Connect(ctx, postgres); err == nil {
+			admin.Exec(ctx, `DROP DATABASE IF EXISTS `+r.name+` WITH (FORCE)`)
+			admin.Close(ctx)
+		}
+	})
+	return r
+}
+
+// putInto brings a copy into a new database, without making it ready.
+func putInto(t *testing.T, file string) *world {
+	t.Helper()
+	r := empty(t)
+	must(t, backup.Restore(context.Background(), databaseURL(r.name), file))
+	return r
+}
+
+// playBack takes over what happened in present since, or nothing if that is lost. The world has no server yet.
+func (r *world) playBack(present *world, goOn bool) ([]string, error) {
+	r.t.Helper()
+	ctx := context.Background()
+	to, err := pgx.Connect(ctx, databaseURL(r.name))
+	must(r.t, err)
+	defer to.Close(ctx)
+	if present == nil {
+		return backup.PlayBack(ctx, to, nil, goOn)
+	}
+	from, err := pgx.Connect(ctx, databaseURL(present.name))
+	must(r.t, err)
+	defer from.Close(ctx)
+	return backup.PlayBack(ctx, to, from, goOn)
+}
+
+func (r *world) begin() *world {
+	r.t.Helper()
+	var err error
+	r.db, err = pgxpool.New(context.Background(), databaseURL(r.name))
+	must(r.t, err)
+	r.t.Cleanup(r.db.Close)
+	r.run()
+	return r
+}
+
+// An early copy was brought back by mistake, and people went on with it. Then the right one comes.
+func TestAWrongCopyFirst(t *testing.T) {
+	w := start(t)
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	p, vault, k := w.withVault()
+	leaves := w.person()
+	other, _, _ := w.withVault()
+	early := w.openCopy(pair)
+	between, box1 := newID(), box(4096)
+	p.save(k, change(between, 0, k, box1)).saved()
+	// A line of the journal that gets the same number as another one in the life after the early copy.
+	third := w.person()
+	third.send("PUT", "/api/v1/auth/password", object{"currentPassword": goodPassword, "newPassword": "Third@12345"}).is(200)
+	late := w.openCopy(pair)
+
+	// The server doesn't start on a copy that isn't ready.
+	wrong := putInto(t, early)
+	cfg := w.cfg
+	cfg.Databases = partsOf(wrong.name)
+	if _, err := app.New(context.Background(), cfg, slog.New(slog.DiscardHandler), wrong.mail); err == nil || !strings.Contains(err.Error(), "copy that isn't ready") {
+		t.Fatal("started on a copy: ", err)
+	}
+
+	notes, err := wrong.playBack(nil, false) // the first database is lost, or nobody would take a copy
+	must(t, err)
+	if !strings.Contains(notes[0], "This copy was made on") || !strings.Contains(notes[len(notes)-1], "3 accounts, 2 vaults, 0 boxes") {
+		t.Fatal(notes)
+	}
+	wrong.begin()
+	for _, x := range []*person{p, leaves, other} {
+		x.w = wrong
+		x.signIn()
+	}
+	// Life goes on there: somebody leaves, and somebody gets a new key.
+	leaves.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": leaves.askToDelete()}).is(200)
+
+	// Without a new key the right copy goes in, and what happened in both holds: also lines with the same number.
+	joined := putInto(t, late)
+	notes, err = joined.playBack(wrong, false)
+	must(t, err)
+	if !slices.ContainsFunc(notes, func(s string) bool { return strings.Contains(s, "itself been brought back") }) {
+		t.Fatal(notes)
+	}
+	joined.begin()
+	joined.login(leaves.email, goodPassword).is(401)
+	joined.login(third.email, "Third@12345").is(200)
+	p.w = joined
+	p.signIn()
+	if list, _ := p.all("0"); len(list) != 1 || list[0]["box"] != box1 {
+		t.Fatal("the entry from between isn't back")
+	}
+
+	// With a new key it stops, names whom it is about, and changes nothing.
+	k2 := newKey(2)
+	p.w = wrong
+	p.signIn()
+	_, a := p.changeKey(k, k2, wrap(), nil)
+	a.is(200)
+	again := putInto(t, late)
+	_, err = again.playBack(wrong, false)
+	if err == nil || !strings.Contains(err.Error(), p.email) || strings.Contains(err.Error(), other.email) || !strings.Contains(err.Error(), "GO_ON=") {
+		t.Fatal(err)
+	}
+	// Bringing back the early one once more loses nothing: all of it was there when the key was made.
+	_, err = putInto(t, early).playBack(wrong, false)
+	must(t, err)
+	// A later copy of the present life is an ordinary restore, also with a new key since.
+	newest := wrong.openCopy(pair)
+	_, a = p.changeKey(k2, newKey(3), wrap(), nil)
+	a.is(200)
+	ordinary := putInto(t, newest)
+	_, err = ordinary.playBack(wrong, false)
+	must(t, err)
+	// And from there, the right copy of the first life is still another one, though that life is two restores back.
+	ordinary.begin()
+	if _, err = putInto(t, late).playBack(ordinary, false); err == nil {
+		t.Fatal("it forgot where the present one came from")
+	}
+	// Whoever knows it can go on. The new key holds.
+	_, err = again.playBack(wrong, true)
+	must(t, err)
+	again.begin()
+	p.w = again
+	p.signIn()
+	if d := p.send("GET", "/api/v2/vault", nil).is(200).data(); d["keyNumber"] != 3.0 || d["vaultId"] != vault {
+		t.Fatal(d)
+	}
+}
+
 // A copy holds no dates beside boxes. The order of its rows must not give the time away either: Postgres
 // writes them as they lie in the file, and the one that was saved last lies last.
 func TestACopyDoesNotShowWhoSavedFirst(t *testing.T) {
@@ -368,7 +514,7 @@ func TestPlayBackRefusesARunningServer(t *testing.T) {
 	db, err := pgx.Connect(context.Background(), databaseURL(w.name))
 	must(t, err)
 	defer db.Close(context.Background())
-	if _, err := backup.PlayBack(context.Background(), db, nil); err == nil {
+	if _, err := backup.PlayBack(context.Background(), db, nil, false); err == nil {
 		t.Fatal("the server was still running")
 	}
 }
