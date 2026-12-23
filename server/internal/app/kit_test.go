@@ -153,6 +153,7 @@ type world struct {
 	mail *mailbox
 	logs *syncBuffer
 	cfg  platform.Config
+	stop func()
 }
 
 type setting func(*platform.Config)
@@ -208,7 +209,8 @@ func (w *world) run(settings ...setting) {
 	server := httptest.NewServer(w.app.Handler)
 	w.url = server.URL
 	running := w.app
-	w.t.Cleanup(func() { server.Close(); running.Close() })
+	w.stop = sync.OnceFunc(func() { server.Close(); running.Close() })
+	w.t.Cleanup(w.stop)
 }
 
 func must(t *testing.T, err error) {
@@ -233,6 +235,7 @@ func one[T any](w *world, text string, args ...any) (v T) {
 // aDayLater is a restart: the server forgets which boxes it copied in the last hours.
 func (w *world) aDayLater() {
 	w.t.Helper()
+	w.stop() // or its connections stay open
 	same := w.cfg
 	w.run(func(c *platform.Config) { *c = same })
 }
