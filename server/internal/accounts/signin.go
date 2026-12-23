@@ -40,21 +40,17 @@ func (s *Service) register(c *call) error {
 	} else if user != nil {
 		return taken
 	}
-	hash, err := s.gate.hash(ctx, password, passwordCost)
+	hash, err := s.gate.hash(ctx, password)
 	if err != nil {
 		return err
 	}
 	code := newCode()
-	stored, err := s.storable(ctx, code)
-	if err != nil {
-		return err
-	}
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
 		id, err := addUser(ctx, tx, email, hash)
 		if err != nil {
 			return err
 		}
-		return replaceCode(ctx, tx, id, forVerifying, stored, "")
+		return replaceCode(ctx, tx, id, forVerifying, s.storable(id, forVerifying, code), "")
 	})
 	if platform.IsDuplicate(err) { // two sign-ups at the same moment
 		return taken
@@ -86,13 +82,12 @@ func (s *Service) login(c *call) error {
 	if err != nil {
 		return err
 	}
-	var failed failures = s.unknownEmail(email)
-	hash := string(s.spare)
+	who, hash := s.countedFor(user, email), s.spare
 	if user != nil {
-		failed, hash = accountFailures{user.ID}, user.password
+		hash = user.password
 	}
 
-	if n, err := failed.recent(ctx, s.db); err != nil {
+	if n, err := failures(ctx, s.db, who); err != nil {
 		return err
 	} else if n >= mostFailures {
 		return errProveByEmail()
@@ -102,11 +97,11 @@ func (s *Service) login(c *call) error {
 		return err
 	}
 	if user == nil || !right {
-		return s.wrongPassword(c, user, failed)
+		return s.wrongPassword(c, user, who)
 	}
 	// Someone may send many guesses at the same moment, all counted as "no failures yet" above. Only
 	// a few are checked at a time, so by now the wrong ones are counted: look again.
-	if n, err := failed.recent(ctx, s.db); err != nil {
+	if n, err := failures(ctx, s.db, who); err != nil {
 		return err
 	} else if n >= mostFailures {
 		return errProveByEmail()
@@ -132,12 +127,12 @@ func (s *Service) login(c *call) error {
 }
 
 // wrongPassword counts a failure. user is nil for an unknown email.
-func (s *Service) wrongPassword(c *call, user *User, failed failures) error {
+func (s *Service) wrongPassword(c *call, user *User, who string) error {
 	ctx := c.ctx()
-	if err := failed.add(ctx, s.db, platform.Meta(c.r)); err != nil {
+	if err := addFailure(ctx, s.db, who); err != nil {
 		return err
 	}
-	n, err := failed.recent(ctx, s.db)
+	n, err := failures(ctx, s.db, who)
 	if err != nil {
 		return err
 	}
@@ -196,19 +191,13 @@ func (s *Service) authenticate(r *http.Request) (*User, string, error) {
 		return nil, "", platform.Unauthorized("", "Account is deactivated")
 	}
 	revoked := platform.Unauthorized("SESSION_REVOKED", "Session has been revoked")
-	version := 0
-	if claims.Version != nil {
-		version = *claims.Version
-	}
-	if version != user.tokenVersion {
+	if claims.Version == nil || *claims.Version != user.tokenVersion {
 		return nil, "", revoked
 	}
-	if claims.Session != "" { // tokens from before sessions had an id skip this check, as on the old server
-		if exists, err := sessionExists(ctx, s.db, claims.Session, user.ID); err != nil {
-			return nil, "", err
-		} else if !exists {
-			return nil, "", revoked
-		}
+	if exists, err := sessionExists(ctx, s.db, claims.Session, user.ID); err != nil {
+		return nil, "", err
+	} else if !exists {
+		return nil, "", revoked
 	}
 	return user, claims.Session, nil
 }

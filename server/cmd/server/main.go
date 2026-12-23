@@ -35,7 +35,7 @@ func main() {
 		Handler:           a.Handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      150 * time.Second, // the old server may need a minute to wake up
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       65 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}

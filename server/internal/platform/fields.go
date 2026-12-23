@@ -9,14 +9,14 @@ import (
 )
 
 // Fields checks the fields of a JSON object and collects every problem, so the app can show each
-// message under its field. The messages are the old server's, word for word.
+// message under its field. The app shows some of these messages, so they keep their words.
 type Fields struct {
 	object map[string]any
 	issues []Issue
 	kinds  bool // some field has the wrong type
 }
 
-// ReadFields starts checking a body. It refuses NUL characters first, as the old server does.
+// ReadFields starts checking a body. It refuses NUL characters first.
 func ReadFields(body any) (*Fields, error) {
 	if err := CheckNoNul(body); err != nil {
 		return nil, err
@@ -66,7 +66,7 @@ func (f *Fields) Problem() error {
 	return p
 }
 
-// kindOf names a JSON value's type the way the old server's messages do.
+// kindOf names a JSON value's type for a message.
 func kindOf(v any) string {
 	switch v.(type) {
 	case Missing:
@@ -185,7 +185,7 @@ func (f *Fields) NewPassword(name string) string {
 	if Length(s) < 8 {
 		f.add(name, "Password must be at least 8 characters")
 	}
-	// bcrypt ignores everything after 72 bytes, so two long passwords could count as the same one.
+	// The first version of the server took no longer ones, and the app says so too.
 	if len(s) > 72 {
 		f.add(name, "Password is too long (maximum 72 bytes; non-Latin characters count as 2-4 bytes each)")
 	}

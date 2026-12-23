@@ -35,7 +35,6 @@ func TestRestore(t *testing.T) {
 	newKeys, newKeysVault, oldKey := w.withVault()
 	locked := newID()
 	newKeys.save(oldKey, change(locked, 0, oldKey, box(4096))).saved()
-	moves, movesVault, movesKey := w.withVault()
 	password, email := w.person(), w.person()
 	late := w.person() // sets its vault up after the copy
 	w.runJobs()
@@ -60,8 +59,6 @@ func TestRestore(t *testing.T) {
 	finish := setup(newKeysVault, newKey2)
 	finish["replaces"] = 2
 	newKeys.send("PUT", "/api/v2/vault", finish, newKey2.header()).is(200)
-	moves.move("frozen", freezeA).is(200)
-	moves.move("moved", freezeA, movesKey.header()).is(200)
 	password.send("PUT", "/api/v1/auth/password", object{"currentPassword": goodPassword, "newPassword": "Fresh@12345"}).is(200)
 	newEmail := "new_" + email.email
 	email.send("POST", "/api/v1/users/email/request", object{"newEmail": newEmail, "password": goodPassword}).is(200)
@@ -103,7 +100,7 @@ func TestRestore(t *testing.T) {
 	restored, err := pgx.Connect(ctx, databaseURL(r.name))
 	must(t, err)
 	var n int
-	must(t, restored.QueryRow(ctx, `SELECT (SELECT count(*) FROM "RefreshToken") + (SELECT count(*) FROM "OtpToken")`).Scan(&n))
+	must(t, restored.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts.session) + (SELECT count(*) FROM accounts.code)`).Scan(&n))
 	if n != 0 {
 		t.Fatal("the copy holds sessions or codes")
 	}
@@ -121,7 +118,7 @@ func TestRestore(t *testing.T) {
 
 	// Everyone was signed out, and signs in again.
 	keeps.send("GET", "/api/v2/vault", nil).is(200) // still on the present server
-	for _, p := range []*person{keeps, deleted, removed, stops, waits, newKeys, moves, password, email, late} {
+	for _, p := range []*person{keeps, deleted, removed, stops, waits, newKeys, password, email, late} {
 		p.w = r
 		p.send("GET", "/api/v2/vault", nil).is(401)
 	}
@@ -133,7 +130,7 @@ func TestRestore(t *testing.T) {
 	login(password.email, "Fresh@12345").is(200)
 	login(email.email, goodPassword).is(401)
 	login(newEmail, goodPassword).is(200)
-	for _, p := range []*person{keeps, removed, stops, waits, newKeys, moves, late} {
+	for _, p := range []*person{keeps, removed, stops, waits, newKeys, late} {
 		login(p.email, goodPassword).is(200)
 		p.signIn()
 	}
@@ -183,9 +180,6 @@ func TestRestore(t *testing.T) {
 	newKeys.save(oldKey, change(newID(), 0, oldKey, box(4096))).is(403, "KEY_REPLACED")
 	newKeys.save(newKey2, change(locked, 1, newKey2, box(4096))).saved()
 
-	if moves.send("GET", "/api/v2/move", nil).is(200).data()["state"] != "moved" || movesVault == "" {
-		t.Error("the finished move was undone")
-	}
 	if late.send("GET", "/api/v2/vault", nil).is(200).data()["vaultId"] != lateVault {
 		t.Error("the vault from after the copy is missing")
 	}

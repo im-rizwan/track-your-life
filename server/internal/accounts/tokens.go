@@ -24,12 +24,12 @@ type tokens struct {
 	accessTTL, refreshTTL time.Duration
 }
 
-// claims are the same fields as the old server's.
+// claims are what a token says.
 type claims struct {
 	UserID  string `json:"userId"`
 	Email   string `json:"email,omitempty"`
 	Session string `json:"sid,omitempty"`
-	Version *int   `json:"tv,omitempty"` // "User".tokenVersion when it was made
+	Version *int   `json:"tv,omitempty"` // the account's token_version when it was made
 
 	Purpose     string `json:"purpose,omitempty"` // reset tokens only
 	Fingerprint string `json:"pv,omitempty"`      // reset tokens only: of the password being replaced

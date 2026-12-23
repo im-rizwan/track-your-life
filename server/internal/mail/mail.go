@@ -188,7 +188,7 @@ func (s *Service) sendSome(ctx context.Context) (int, error) {
 		}
 		rows, err := tx.Query(ctx, `
 			SELECT o.id, o.user_id, o.to_address, o.kind, o.params, o.attempts, u.email
-			FROM mail.outbox o LEFT JOIN "User" u ON u.id = o.user_id
+			FROM mail.outbox o LEFT JOIN accounts.account u ON u.id = o.user_id
 			WHERE o.next_try_at <= now() ORDER BY o.next_try_at LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, batch)
 		if err != nil {
 			return err

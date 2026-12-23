@@ -5,16 +5,15 @@ info:
   description: |-
     Built on 23 December 2026 in `server/` of `track-your-life`, on the branch `go-server`. **Nothing of it is live.** A test there compares the requests in this file with the ones that the server has.
 
-    The `/v1` requests are today's, at the same addresses with the same answers (changes are marked), copied from `track-your-life` at d94ec5c. The `/v2` requests are new.
+    The `/v1` requests are those of the first server, with the same answers, except that `user` no longer holds a name, age, birth date or place: those lie locked in the vault. The `/v2` requests are new. The server starts on an empty database.
 
     - **Answers** use today's envelope: `{ success, data, message? }`, or `{ success: false, error: { code, message, details? } }`.
     - **Limits:** today's, unchanged. Strict ones (codes, passwords, emails, sign-ups) are counted in the database, so two copies of the server share them. The general limit (600 requests in 15 minutes for one account, 1,500 for one address when signed out) is counted by each copy.
     - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v2/records/{id}/older`), not the address.
     - **`Idempotency-Key`** is accepted and ignored on the requests listed here, because repeating any of them is safe.
     - **Never kept by a browser or a phone:** answers about a person carry `Cache-Control: no-store` and no `ETag`.
-    - **While the old server runs,** the requests on a fixed list (`/v1/tracking`, `/v1/customization`, `/v1/routine`, `/v1/prayer-times`, `/v1/reference`, `/v1/users/profile`, `/v1/users/onboarding`) are passed on to it, only with a valid session, so that a stranger can't wake it. If it doesn't answer: 503 `OLD_SERVER_ASLEEP` with `Retry-After`. Nothing under `/v1/auth`, `/v1/users/email` or `/v1/health` ever is, whatever the capitals or slashes. Everything else gets 404.
-    - **Afterwards,** changes sent to those addresses get 503 `APP_TOO_OLD` with `Retry-After`, for good, because an old app throws an entry away on any 4xx. Reads get 410 `APP_TOO_OLD`.
-    - **The two `/v2/move` requests are temporary.** Without them there are 34.
+    - **Older versions of the app** sent readable entries to `/v1/tracking`, `/v1/customization`, `/v1/routine`, `/v1/prayer-times`, `/v1/reference`, `/v1/users/profile` and `/v1/users/onboarding`. Those are gone. Reads get 410 `APP_TOO_OLD`, changes get 503 `APP_TOO_OLD` with `Retry-After`. Nothing sent there is read or kept.
+    - **Nothing readable is taken.** `/v2` requests refuse a field that isn't described here, a box that plainly isn't locked, and a key that isn't wrapped (422).
 servers:
 - url: https://api.example.org/api
   description: Your own address, once there is one
@@ -23,7 +22,6 @@ tags:
 - name: Vault
 - name: Catalogue
 - name: Health
-- name: Move (temporary)
 paths:
   /v1/auth/register:
     post:
@@ -1756,7 +1754,7 @@ paths:
       tags:
       - Catalogue
       summary: Lists that are the same for everyone
-      description: 'Replaces the eight `/v1/reference` requests and the built-in items of the ten lists. Public
+      description: 'Surahs, countries, choices and the built-in items of the ten lists. Public
         and cached: the app sends `If-None-Match` and usually gets 304. Every item has a `key` that never changes.
         Entries hold the key, not a database id. May be kept for an hour without asking.'
       security: []
@@ -1850,8 +1848,7 @@ paths:
                       lists:
                         type: object
                         description: "`prayerLocation`, `otherPrayerType`, `dhikrType`, `fastingType`, `charityType`,
-                          `islamicStudySubject`, `studyMode`, `fitnessActivity`, `nutritionFood`, `fitrahPractice`. Items
-                          no longer offered come last, with `retired`"
+                          `islamicStudySubject`, `studyMode`, `fitnessActivity`, `nutritionFood`, `fitrahPractice`"
                         additionalProperties:
                           type: array
                           items:
@@ -1866,8 +1863,7 @@ paths:
       tags:
       - Catalogue
       summary: Oldest app version allowed, and notices
-      description: 'Read at every start. It has to be in an app version that people use **before** accounts move:
-        a version already installed can''t be taught to look.'
+      description: 'Read at every start.'
       security: []
       responses:
         '200':
@@ -1917,91 +1913,6 @@ paths:
                               type: string
                               format: date-time
                               nullable: true
-        '429':
-          $ref: '#/components/responses/RateLimited'
-  /v2/move:
-    get:
-      operationId: getMove
-      tags:
-      - Move (temporary)
-      summary: Where this account is in its move
-      security:
-      - BearerAuth: []
-      responses:
-        '200':
-          description: State
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    $ref: '#/components/schemas/Move'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-    put:
-      operationId: putMove
-      tags:
-      - Move (temporary)
-      summary: Freeze, finish or go back
-      description: |-
-        Goes away with the old server.
-
-        - `frozen`: the app chooses the `freezeId` and sends it. Sending the same one again gets the same answer, so a lost answer locks nobody out. The old server refuses new entries for this account (503 with `Retry-After`, code `ACCOUNT_MOVING`). Lasts one hour. The app then waits 60 seconds before it reads, so that no earlier request is still being saved. The old server's database user must be stopped after 30 seconds for this to be true. Another `freezeId` while frozen gets 409 `ALREADY_FROZEN`, so two devices can't move one account. A `freezeId` whose hour is over gets 409 `FREEZE_ENDED`: choose a new one.
-        - `moved`: needs the `freezeId` and the write token. If the hour is over, 409 `FREEZE_ENDED`: entries may have come in, so the app starts again from reading. From then on the old server answers 503 `ACCOUNT_MOVED`.
-        - `open` from `frozen`: needs the `freezeId`. It also empties the vault if it was made after the freeze began, so the next try starts clean. Then it needs the write token too, or freezing and giving up would erase a history without the key.
-        - `open` from `moved` (going back): needs the write token, and is refused with 409 `COPIES_DELETED` once the readable rows are gone. The app then writes entries made since the move back by the old requests.
-      security:
-      - BearerAuth: []
-      - BearerAuth: []
-        VaultWriteToken: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-              - to
-              properties:
-                to:
-                  type: string
-                  enum:
-                  - frozen
-                  - moved
-                  - open
-                freezeId:
-                  type: string
-                  format: uuid
-      responses:
-        '200':
-          description: New state
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    $ref: '#/components/schemas/Move'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/WriteTokenRefused'
-        '409':
-          description: '`ALREADY_FROZEN`, `FREEZE_ENDED`, `ALREADY_MOVED` or `COPIES_DELETED`'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '422':
-          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
 components:
@@ -2154,65 +2065,20 @@ components:
         that is not a letter or digit; spaces and Unicode are allowed).
     User:
       type: object
-      description: The signed-in user as returned by the API (never includes the password).
+      description: The signed-in account. It holds nothing else about the person. Name, age, birth date, place and
+        whether they have finished the introduction are the app's `profile` record, locked in the vault
       properties:
         id:
           type: string
-          example: clxxx123456789
+          format: uuid
         email:
           type: string
           format: email
           example: user@example.com
         isEmailVerified:
           type: boolean
-          example: true
-        isOnboarded:
-          type: boolean
-          description: True once onboarding has been completed
-          example: false
-        displayName:
-          type: string
-          nullable: true
-          example: Ā'ishah
-        age:
-          type: integer
-          nullable: true
-          description: Optional. New values must be 13 or older; an account saved before that rule may still hold
-            a lower age.
-          example: 25
-        birthDate:
-          type: string
-          format: date-time
-          nullable: true
-          description: Midnight UTC of the date of birth. Asked for only when someone turns on "The time ahead"
-        timeAhead:
-          type: boolean
-          description: The person turned on "The time ahead" (off by default)
-          example: false
-        city:
-          type: string
-          nullable: true
-          example: London
-        country:
-          type: string
-          nullable: true
-          example: United Kingdom
-        latitude:
-          type: number
-          nullable: true
-          example: 51.5074
-        longitude:
-          type: number
-          nullable: true
-          example: -0.1278
-        timezone:
-          type: string
-          nullable: true
-          description: IANA timezone, derived from the coordinates
-          example: Europe/London
         isActive:
           type: boolean
-          example: true
         lastLoginAt:
           type: string
           format: date-time
@@ -2220,8 +2086,7 @@ components:
         createdAt:
           type: string
           format: date-time
-          description: When the account was created. Use it as the account start date, for example to mark days
-            before the person joined.
+          description: When the account was created
         updatedAt:
           type: string
           format: date-time
@@ -2390,33 +2255,4 @@ components:
           type: string
           nullable: true
         requiresRakahCount:
-          type: boolean
-        retired:
-          type: boolean
-          description: Not offered any more. Old entries still show its name
-        formerIds:
-          type: array
-          items:
-            type: string
-          description: Ids of this item in today's database. Only needed while accounts move
-    Move:
-      type: object
-      required:
-      - state
-      properties:
-        state:
-          type: string
-          enum:
-          - open
-          - frozen
-          - moved
-        freezeId:
-          type: string
-          format: uuid
-          nullable: true
-        frozenUntil:
-          type: string
-          format: date-time
-          nullable: true
-        copiesDeleted:
           type: boolean

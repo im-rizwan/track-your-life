@@ -3,8 +3,6 @@ package app_test
 import (
 	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,101 +12,21 @@ import (
 	"muhasabah/server/internal/platform"
 )
 
-// Passing on, limits, logs, and the server as a whole.
+// Limits, logs, and the server as a whole.
 
-type oldRequest struct {
-	method, path string
-	header       http.Header
-	body         string
-}
-
-// oldServer stands in for the Node.js server and remembers what reached it.
-func oldServer(t *testing.T, answer http.HandlerFunc) (string, func() []oldRequest) {
-	var mu sync.Mutex
-	var seen []oldRequest
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		seen = append(seen, oldRequest{r.Method, r.RequestURI, r.Header.Clone(), string(body)})
-		mu.Unlock()
-		if answer != nil {
-			answer(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Idempotent-Replayed", "true")
-		w.Header().Set("RateLimit-Limit", "1")
-		w.WriteHeader(201)
-		io.WriteString(w, `{"success":true,"data":{"from":"old"}}`)
-	}))
-	t.Cleanup(s.Close)
-	return s.URL, func() []oldRequest {
-		mu.Lock()
-		defer mu.Unlock()
-		list := seen
-		seen = nil
-		return list
-	}
-}
-
-func TestPassingOn(t *testing.T) {
-	url, seen := oldServer(t, nil)
-	w := start(t, func(c *platform.Config) { c.OldServerURL, c.OldServerSecret, c.TrustedProxies = url, "between-us", 1 })
-	p := w.person()
-
-	a := p.send("POST", "/api/v1/tracking/prayers?date=2026-12-23&x=a%20b", object{"name": "fajr"}, header{
-		"Idempotency-Key": "k1", "X-Forwarded-For": "6.6.6.6, 203.0.113.9", "Vault-Write-Token": "secret", "Vault-Id": "secret", "X-Small-Server": "made up"}).is(201)
-	if a.data()["from"] != "old" || a.header.Get("Idempotent-Replayed") != "true" || a.header.Get("X-Request-ID") == "" {
-		t.Fatal(a.raw, a.header)
-	}
-	if len(a.header.Values("RateLimit-Limit")) != 1 || a.header.Get("RateLimit-Limit") == "1" {
-		t.Fatal("the old server's limit was shown")
-	}
-	got := seen()
-	if len(got) != 1 {
-		t.Fatal(len(got), "requests")
-	}
-	r := got[0]
-	if r.method != "POST" || r.path != "/api/v1/tracking/prayers?date=2026-12-23&x=a%20b" || r.body != `{"name":"fajr"}` ||
-		r.header.Get("Authorization") != "Bearer "+p.access || r.header.Get("Idempotency-Key") != "k1" {
-		t.Fatal(r)
-	}
-	// A made-up address in front is dropped, and the key stays here.
-	if f := r.header.Values("X-Forwarded-For"); len(f) != 1 || f[0] != "203.0.113.9" {
-		t.Fatal(f)
-	}
-	if r.header.Get("Vault-Write-Token")+r.header.Get("Vault-Id") != "" || r.header.Get("X-Small-Server") != "between-us" {
-		t.Fatal("wrong headers", r.header)
-	}
-
-	// Without a session nothing is passed on, so strangers can't keep the old server awake.
-	w.send("GET", "/api/v1/tracking/prayers", nil, nil).is(401)
-	w.send("GET", "/api/v1/tracking/prayers", nil, header{"Authorization": "Bearer x"}).is(401)
-	if n := len(seen()); n != 0 {
-		t.Fatal(n, "strangers got through")
-	}
-}
-
-// Odd spellings of an address must never reach the old server's own sign-in.
+// Odd spellings of an address must not lead anywhere unexpected.
 func TestOddSpellings(t *testing.T) {
-	url, seen := oldServer(t, nil)
-	w := start(t, func(c *platform.Config) { c.OldServerURL = url })
+	w := start(t)
 	p := w.person()
 	for _, path := range []string{
-		"/api/v1/AUTH/login/", "/api/v1/Auth/login", "/api/v1//auth/login", "/api//v1/auth/login", "//api/v1/auth/login",
-		"/api/v1/%61uth/login", "/api/v1/auth%2Flogin", "/api/v1/tracking/../auth/login", "/api/v1/tracking/%2e%2e/auth/login",
-		"/api/v1/tracking/..%2fauth/login", "/api/v1/tracking//x", "/api/v1/tracking/", "/api/v1/tracking;x/y", "/api/v1/Tracking/prayers",
-		"/api/v1/tracking%00", "/api/v1/tracking\\auth", "/API/v1/tracking", "/api/v1/users/email/request/", "/api/v1/users", "/api/v1/users/other",
-		"/api/v1/trackings", "/api/v1/tracking/a.b", "/api/v1/auth/login/", "/api/v1/auth/nothing", "/api/v2/../v1/tracking/x",
+		"/api/v1/AUTH/login/", "/api/v1/Auth/login", "/api/v1//auth/login", "/api//v1/auth/login", "//api/v1/auth/login", "/api/v1/auth%2Flogin",
+		"/api/v1/tracking/../auth/login", "/api/v1/tracking/%2e%2e/auth/login", "/api/v1/tracking/..%2fauth/login", "/api/v1/tracking\\auth", "/API/v1/tracking",
+		"/api/v1/users", "/api/v1/users/other", "/api/v1/trackings", "/api/v1/auth/login/", "/api/v1/auth/nothing", "/api/v2/../v1/tracking/x", "/api/v2/records/", "/api/v2//records",
+		"/debug/pprof/", "/debug/vars", "/admin", "/api/v2/admin", "/metrics", "/.env",
 	} {
 		for _, method := range []string{"GET", "POST"} {
-			status := rawRequest(t, w.url, method, path, "Bearer "+p.access)
-			// "%61uth" is a correct way to write "auth", so this server answers that one itself.
-			if status < 300 || status >= 500 {
+			if status := rawRequest(t, w.url, method, path, "Bearer "+p.access); status != 404 && status != 400 {
 				t.Errorf("%s %s: %d", method, path, status)
-			}
-			if list := seen(); len(list) != 0 {
-				t.Errorf("%s %s reached the old server as %s", method, path, list[0].path)
 			}
 		}
 	}
@@ -134,20 +52,23 @@ func rawRequest(t *testing.T, url, method, path, token string) int {
 	return n
 }
 
-func TestOldServerAsleepOrGone(t *testing.T) {
-	url, _ := oldServer(t, nil)
-	w := start(t, func(c *platform.Config) { c.OldServerURL = "http://127.0.0.1:1" })
+// Versions of the app from before entries were locked are told to update, and what they send is dropped.
+func TestOldAppsAreTooOld(t *testing.T) {
+	w := start(t)
 	p := w.person()
-	a := p.send("POST", "/api/v1/tracking/prayers", object{}).is(503, "OLD_SERVER_ASLEEP")
-	if a.header.Get("Retry-After") == "" {
-		t.Fatal("no Retry-After")
+	for _, path := range []string{"/tracking/prayers", "/tracking", "/customization/habits/1", "/routine/items", "/users/profile", "/users/onboarding", "/prayer-times", "/reference/surahs"} {
+		p.send("GET", "/api/v1"+path, nil).is(410, "APP_TOO_OLD")
+		for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+			if p.send(method, "/api/v1"+path, object{"notes": "felt ashamed 47110815"}).is(503, "APP_TOO_OLD").header.Get("Retry-After") == "" {
+				t.Fatal("no Retry-After")
+			}
+		}
 	}
-	_ = url
-	w.run()                                                                     // there is no old server any more
-	p.send("POST", "/api/v1/tracking/prayers", object{}).is(503, "APP_TOO_OLD") // an old app keeps its entry
-	p.send("DELETE", "/api/v1/customization/habits/1", nil).is(503, "APP_TOO_OLD")
-	p.send("GET", "/api/v1/tracking/summary", nil).is(410, "APP_TOO_OLD")
-	p.send("GET", "/api/v1/something", nil).is(404)
+	found := secrets{"entry": []byte("47110815")}
+	for table, text := range w.everything() {
+		found.lookIn(t, "table "+table, text)
+	}
+	found.lookIn(t, "the log", w.logs.text())
 }
 
 func TestStrictLimits(t *testing.T) {
@@ -196,10 +117,9 @@ func awayFromTheQuarter() {
 
 // Fifty people signing in at once must not slow down saving: the slow password check has a queue of its own.
 func TestSignInUnderPressure(t *testing.T) {
-	w := start(t)
+	w := start(t, func(c *platform.Config) { c.PasswordChecks = 1 })
 	p, _, k := w.withVault()
 	slow := w.person()
-	w.sql(`UPDATE "User" SET password = $1 WHERE id = $2`, slowHash, slow.id)
 	stop := make(chan struct{})
 	var signIns sync.WaitGroup
 	for range 50 {
@@ -227,11 +147,6 @@ func TestSignInUnderPressure(t *testing.T) {
 	}
 	t.Log("slowest save", worst)
 }
-
-// goodPassword as the live server stores it, with cost 12.
-var slowHash = func() string {
-	return hashWithCost(goodPassword, 12)
-}()
 
 func TestLogsHoldNothingPrivate(t *testing.T) {
 	w := start(t, func(c *platform.Config) { c.TrustedProxies = 1 })

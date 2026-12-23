@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Removing a vault or an account, and moving one.
+// Removing a vault or an account.
 
 // week makes a waiting removal eight days old, notice included.
 func (w *world) week() {
@@ -165,12 +165,12 @@ func TestDeletingAnAccountWithAVault(t *testing.T) {
 	p.send("POST", path, object{"otp": p.askToDelete()}).is(202)
 	w.sendMail()
 	w.runJobs()
-	if one[int](w, `SELECT count(*) FROM "User"`) != 1 {
+	if one[int](w, `SELECT count(*) FROM accounts.account`) != 1 {
 		t.Fatal("deleted too early")
 	}
 	w.week()
 	w.runJobs()
-	if one[int](w, `SELECT count(*) FROM "User"`) != 0 {
+	if one[int](w, `SELECT count(*) FROM accounts.account`) != 0 {
 		t.Fatal("not deleted after the wait")
 	}
 	w.sendMail()
@@ -207,7 +207,6 @@ func TestNothingIsLeftOfAnAccount(t *testing.T) {
 	p.save(k, change(id, 0, k, box(4096))).saved()
 	p.save(k, change(id, 1, k, box(4096))).saved()
 	p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, k.header()).is(201)
-	p.send("PUT", "/api/v2/move", object{"to": "frozen", "freezeId": "0b0e8a63-0b5b-4f0e-9a52-1c2f3d4e5f60"}).is(200)
 	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 	p.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": p.askToDelete()}, k.header()).is(200)
 	w.sendMail()
@@ -220,7 +219,7 @@ func TestNothingIsLeftOfAnAccount(t *testing.T) {
 	type column struct{ Table, Name string }
 	columns, err := pgx.CollectRows(rows, pgx.RowToStructByPos[column])
 	must(t, err)
-	if len(columns) < 100 {
+	if len(columns) < 60 {
 		t.Fatal("not all tables were looked at")
 	}
 	for _, c := range columns {
@@ -234,104 +233,5 @@ func TestNothingIsLeftOfAnAccount(t *testing.T) {
 	}
 	if one_(w) != 1 {
 		t.Error("the other account lost something")
-	}
-}
-
-// --- Moving ---
-
-const (
-	freezeA = "0b0e8a63-0b5b-4f0e-9a52-1c2f3d4e5f60"
-	freezeB = "9d1c1f0e-5d7a-4b8e-8f3e-2a1b0c9d8e7f"
-)
-
-func (p *person) move(to string, freeze any, more ...header) *answer {
-	p.w.t.Helper()
-	return p.send("PUT", "/api/v2/move", object{"to": to, "freezeId": freeze}, more...)
-}
-
-func TestMovingAnAccount(t *testing.T) {
-	w := start(t)
-	p := w.person()
-	if p.send("GET", "/api/v2/move", nil).is(200).data()["state"] != "open" {
-		t.Fatal("not open")
-	}
-	d := p.move("frozen", freezeA).is(200).data()
-	if d["state"] != "frozen" || d["freezeId"] != freezeA || d["frozenUntil"] == nil {
-		t.Fatal(d)
-	}
-	if p.move("frozen", freezeA).is(200).data()["frozenUntil"] != d["frozenUntil"] { // a lost answer
-		t.Fatal("asking again moved the time")
-	}
-	p.move("frozen", freezeB).is(409, "ALREADY_FROZEN") // the other device
-	p.move("open", freezeB).is(409, "ALREADY_FROZEN")
-	p.move("moved", freezeA).is(403) // no vault, no key
-
-	k := newKey(1)
-	p.send("PUT", "/api/v2/vault", setup("6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5", k)).is(201)
-	p.save(k, change(newID(), 0, k, box(4096))).saved()
-	p.move("moved", freezeB, k.header()).is(409, "ALREADY_FROZEN")
-	p.move("moved", freezeA, newKey(1).header()).is(403, "WRITE_TOKEN_WRONG")
-	for range 2 {
-		if p.move("moved", freezeA, k.header()).is(200).data()["state"] != "moved" {
-			t.Fatal("not moved")
-		}
-	}
-	p.move("frozen", freezeB).is(409, "ALREADY_MOVED")
-	p.move("moved", freezeB, k.header()).is(409, "ALREADY_MOVED")
-
-	// Going back needs the key, and works until the readable copies are gone.
-	p.move("open", nil).is(403, "WRITE_TOKEN_REQUIRED")
-	p.move("open", nil, k.header()).is(200)
-	if w.vaults() != 1 {
-		t.Fatal("going back erased the vault")
-	}
-	p.move("frozen", freezeB).is(200)
-	p.move("moved", freezeB, k.header()).is(200)
-	w.sql(`UPDATE move.account SET copies_deleted_at = now()`)
-	p.move("open", nil, k.header()).is(409, "COPIES_DELETED")
-	if p.send("GET", "/api/v2/move", nil).is(200).data()["copiesDeleted"] != true {
-		t.Fatal("must say that the copies are gone")
-	}
-	for _, bad := range []object{{}, {"to": "x"}, {"to": "frozen"}, {"to": "frozen", "freezeId": "x"}, {"to": "frozen", "freezeId": freezeA, "x": 1}} {
-		p.send("PUT", "/api/v2/move", bad).is(422)
-	}
-}
-
-func TestAMoveThatDoesNotFinish(t *testing.T) {
-	w := start(t)
-	p := w.person()
-	p.move("frozen", freezeA).is(200)
-	k := newKey(1)
-	p.send("PUT", "/api/v2/vault", setup("6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5", k)).is(201)
-	// The hour runs out.
-	w.sql(`UPDATE move.account SET frozen_until = now() - interval '1 second'`)
-	if p.send("GET", "/api/v2/move", nil).is(200).data()["state"] != "open" {
-		t.Fatal("a dead phone would lock the account")
-	}
-	p.move("moved", freezeA, k.header()).is(409, "FREEZE_ENDED")
-	p.move("frozen", freezeA).is(409, "FREEZE_ENDED")
-	// Given up properly: the half-filled vault goes, only with its key, and the same vault may come back.
-	p.move("open", freezeA).is(403, "WRITE_TOKEN_REQUIRED")
-	p.move("open", freezeA, k.header()).is(200)
-	if w.vaults() != 0 || p.send("GET", "/api/v2/vault", nil).is(404).problem()["lastRemovalAt"] != nil {
-		t.Fatal("a failed move isn't a removal on purpose")
-	}
-	p.send("PUT", "/api/v2/vault", setup("6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5", k)).is(201)
-	// A vault that was there before a freeze is never emptied by giving up, and needs no key for it.
-	p.save(k, change(newID(), 0, k, box(4096))).saved()
-	p.move("frozen", freezeB).is(200)
-	p.move("open", freezeB).is(200)
-	if w.vaults() != 1 || one_(w) != 1 {
-		t.Fatal("freezing and giving up erased a history")
-	}
-	// Two devices at once.
-	var won atomic.Int32
-	together(2, func(i int) {
-		if p.move("frozen", []string{freezeA, freezeB}[i]).status == 200 {
-			won.Add(1)
-		}
-	})
-	if won.Load() != 1 {
-		t.Fatal(won.Load(), "devices are moving the account")
 	}
 }

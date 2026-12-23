@@ -2,9 +2,8 @@ package accounts
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/json"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -14,8 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// All of this part's SQL is in this file. The tables belong to the old server's tool (Prisma), whose
-// times have no zone and are always UTC. It fills "id" and "updatedAt" itself, so we do that too.
+// All of this part's SQL is in this file.
 
 // database is a pool or a transaction.
 type database interface {
@@ -24,23 +22,14 @@ type database interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// User is a person as the app sees them. The order of the fields is the old server's.
+// User is a person as the app sees them. Their name, age and place are not here: the server doesn't
+// know them.
 type User struct {
 	ID              string         `json:"id"`
 	Email           string         `json:"email"`
 	IsEmailVerified bool           `json:"isEmailVerified"`
-	DisplayName     *string        `json:"displayName"`
-	Age             *int           `json:"age"`
-	BirthDate       *platform.Time `json:"birthDate"`
-	TimeAhead       bool           `json:"timeAhead"`
-	City            *string        `json:"city"`
-	Country         *string        `json:"country"`
-	IsOnboarded     bool           `json:"isOnboarded"`
-	Latitude        *float64       `json:"latitude"`
-	Longitude       *float64       `json:"longitude"`
-	Timezone        *string        `json:"timezone"`
-	LastLoginAt     *platform.Time `json:"lastLoginAt"`
 	IsActive        bool           `json:"isActive"`
+	LastLoginAt     *platform.Time `json:"lastLoginAt"`
 	CreatedAt       platform.Time  `json:"createdAt"`
 	UpdatedAt       platform.Time  `json:"updatedAt"`
 
@@ -59,49 +48,46 @@ type signedInAnswer struct {
 	Tokens Tokens `json:"tokens"`
 }
 
-const userColumns = `id, email, "isEmailVerified", "displayName", age, "birthDate", "timeAhead", city, country,
-	"isOnboarded", latitude, longitude, timezone, "lastLoginAt", "isActive", "createdAt", "updatedAt", password, "tokenVersion"`
+const userColumns = `id, email, email_verified, active, last_sign_in_at, created_at, updated_at, password, token_version`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
-	var birth, lastLogin *time.Time
+	var lastSignIn *time.Time
 	var created, updated time.Time
-	err := row.Scan(&u.ID, &u.Email, &u.IsEmailVerified, &u.DisplayName, &u.Age, &birth, &u.TimeAhead, &u.City, &u.Country,
-		&u.IsOnboarded, &u.Latitude, &u.Longitude, &u.Timezone, &lastLogin, &u.IsActive, &created, &updated, &u.password, &u.tokenVersion)
+	err := row.Scan(&u.ID, &u.Email, &u.IsEmailVerified, &u.IsActive, &lastSignIn, &created, &updated, &u.password, &u.tokenVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	u.BirthDate, u.LastLoginAt = platform.TimeOrNull(birth), platform.TimeOrNull(lastLogin)
-	u.CreatedAt, u.UpdatedAt = platform.Time(created), platform.Time(updated)
+	u.LastLoginAt, u.CreatedAt, u.UpdatedAt = platform.TimeOrNull(lastSignIn), platform.Time(created), platform.Time(updated)
 	return &u, nil
 }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 
 func userByEmail(ctx context.Context, db database, email string) (*User, error) {
-	return scanUser(db.QueryRow(ctx, `SELECT `+userColumns+` FROM "User" WHERE email = $1`, email))
+	return scanUser(db.QueryRow(ctx, `SELECT `+userColumns+` FROM accounts.account WHERE email = $1`, email))
 }
 
 func userByID(ctx context.Context, db database, id string) (*User, error) {
-	return scanUser(db.QueryRow(ctx, `SELECT `+userColumns+` FROM "User" WHERE id = $1`, id))
+	return scanUser(db.QueryRow(ctx, `SELECT `+userColumns+` FROM accounts.account WHERE id = $1`, id))
 }
 
 func addUser(ctx context.Context, db database, email, passwordHash string) (id string, err error) {
-	id = platform.NewRowID()
-	_, err = db.Exec(ctx, `INSERT INTO "User" (id, email, password, "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, $4)`,
+	id = platform.NewUUID()
+	_, err = db.Exec(ctx, `INSERT INTO accounts.account (id, email, password, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)`,
 		id, email, passwordHash, now())
 	return id, err
 }
 
 func markVerified(ctx context.Context, db database, id string) (*User, error) {
-	return scanUser(db.QueryRow(ctx, `UPDATE "User" SET "isEmailVerified" = true, "updatedAt" = $2 WHERE id = $1 RETURNING `+userColumns, id, now()))
+	return scanUser(db.QueryRow(ctx, `UPDATE accounts.account SET email_verified = true, updated_at = $2 WHERE id = $1 RETURNING `+userColumns, id, now()))
 }
 
 func noteSignIn(ctx context.Context, db database, id string) error {
-	_, err := db.Exec(ctx, `UPDATE "User" SET "lastLoginAt" = $2, "updatedAt" = $2 WHERE id = $1`, id, now())
+	_, err := db.Exec(ctx, `UPDATE accounts.account SET last_sign_in_at = $2, updated_at = $2 WHERE id = $1`, id, now())
 	return err
 }
 
@@ -109,20 +95,20 @@ func noteSignIn(ctx context.Context, db database, id string) error {
 // device out. It gives nil if the password changed meanwhile.
 func setPassword(ctx context.Context, db database, user *User, newHash string, verified bool) (*User, error) {
 	updated, err := scanUser(db.QueryRow(ctx, `
-		UPDATE "User" SET password = $3, "tokenVersion" = "tokenVersion" + 1,
-			"isEmailVerified" = "isEmailVerified" OR $4, "updatedAt" = $5
+		UPDATE accounts.account SET password = $3, token_version = token_version + 1,
+			email_verified = email_verified OR $4, updated_at = $5
 		WHERE id = $1 AND password = $2 RETURNING `+userColumns, user.ID, user.password, newHash, verified, now()))
 	if err != nil || updated == nil {
 		return nil, err
 	}
-	if _, err := db.Exec(ctx, `DELETE FROM "RefreshToken" WHERE "userId" = $1`, user.ID); err != nil {
+	if _, err := db.Exec(ctx, `DELETE FROM accounts.session WHERE user_id = $1`, user.ID); err != nil {
 		return nil, err
 	}
 	return updated, journal(ctx, db, user.ID, "password_changed", map[string]any{"password": newHash})
 }
 
 func setEmail(ctx context.Context, db database, id, email string) error {
-	_, err := db.Exec(ctx, `UPDATE "User" SET email = $2, "isEmailVerified" = true, "updatedAt" = $3 WHERE id = $1`, id, email, now())
+	_, err := db.Exec(ctx, `UPDATE accounts.account SET email = $2, email_verified = true, updated_at = $3 WHERE id = $1`, id, email, now())
 	if err != nil {
 		return err
 	}
@@ -136,14 +122,14 @@ func journal(ctx context.Context, db database, id, kind string, state map[string
 }
 
 func signOutEverywhere(ctx context.Context, db database, id string) error {
-	if _, err := db.Exec(ctx, `UPDATE "User" SET "tokenVersion" = "tokenVersion" + 1, "updatedAt" = $2 WHERE id = $1`, id, now()); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE accounts.account SET token_version = token_version + 1, updated_at = $2 WHERE id = $1`, id, now()); err != nil {
 		return err
 	}
-	_, err := db.Exec(ctx, `DELETE FROM "RefreshToken" WHERE "userId" = $1`, id)
+	_, err := db.Exec(ctx, `DELETE FROM accounts.session WHERE user_id = $1`, id)
 	return err
 }
 
-// deleteUser also leaves the goodbye notice and the journal row (see migrations/003_accounts.sql).
+// deleteUser also leaves the goodbye notice and the journal row (see migrations/002_accounts.sql).
 func deleteUser(ctx context.Context, db database, id string) error {
 	_, err := db.Exec(ctx, `SELECT accounts.delete_user($1)`, id)
 	return err
@@ -151,7 +137,7 @@ func deleteUser(ctx context.Context, db database, id string) error {
 
 // --- Emailed codes ---
 
-// What a code is for. The names are the old server's.
+// What a code is for.
 const (
 	forVerifying = "EMAIL_VERIFICATION"
 	forReset     = "PASSWORD_RESET"
@@ -159,103 +145,82 @@ const (
 	forChange    = "EMAIL_CHANGE"
 )
 
-type storedCode struct {
-	id, token string
-	newEmail  string
-}
+type storedCode struct{ id, newEmail string }
 
-// replaceCode stores a new code and makes earlier ones for the same purpose useless.
-func replaceCode(ctx context.Context, db database, userID, purpose, token, newEmail string) error {
+// replaceCode stores a new code and makes earlier ones for the same purpose useless. For an account
+// that doesn't exist ("") it does the same work and stores nothing.
+func replaceCode(ctx context.Context, db database, userID, purpose, hash, newEmail string) error {
 	at := now()
-	if _, err := db.Exec(ctx, `UPDATE "OtpToken" SET "isUsed" = true, "usedAt" = $3, "updatedAt" = $3
-		WHERE "userId" = $1 AND purpose = $2::"OtpPurpose" AND NOT "isUsed"`, userID, purpose, at); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $3 WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`, userID, purpose, at); err != nil {
 		return err
 	}
-	var metadata []byte
-	if newEmail != "" {
-		metadata, _ = json.Marshal(map[string]string{"newEmail": newEmail})
-	}
-	_, err := db.Exec(ctx, `INSERT INTO "OtpToken" (id, "userId", token, purpose, "expiresAt", metadata, "createdAt", "updatedAt")
-		VALUES ($1, $2, $3, $4::"OtpPurpose", $5, $6::jsonb, $7, $7)`, platform.NewRowID(), userID, token, purpose, at.Add(codeTTL), metadata, at)
+	_, err := db.Exec(ctx, `INSERT INTO accounts.code (id, user_id, purpose, code_hash, new_email, expires_at, created_at)
+		SELECT $1, id, $3, $4, nullif($5, ''), $6, $7 FROM accounts.account WHERE id = $2`,
+		platform.NewUUID(), userID, purpose, hash, newEmail, at.Add(codeTTL), at)
 	return err
 }
 
-func openCodes(ctx context.Context, db database, userID, purpose string) ([]storedCode, error) {
-	rows, err := db.Query(ctx, `SELECT id, token, coalesce(metadata->>'newEmail', '') FROM "OtpToken"
-		WHERE "userId" = $1 AND purpose = $2::"OtpPurpose" AND NOT "isUsed" AND "expiresAt" > $3 ORDER BY "createdAt" DESC LIMIT 5`,
-		userID, purpose, now())
-	if err != nil {
-		return nil, err
+// codeByHash finds a code that still works. It gives nil for a wrong, used or expired one.
+func codeByHash(ctx context.Context, db database, userID, purpose, hash string) (*storedCode, error) {
+	var c storedCode
+	err := db.QueryRow(ctx, `SELECT id, coalesce(new_email, '') FROM accounts.code
+		WHERE user_id = $1 AND purpose = $2 AND code_hash = $3 AND used_at IS NULL AND expires_at > $4`,
+		userID, purpose, hash, now()).Scan(&c.id, &c.newEmail)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedCode, error) {
-		var c storedCode
-		return c, row.Scan(&c.id, &c.token, &c.newEmail)
-	})
+	return &c, err
 }
 
 // useCode marks a code as used. Of several requests with the same code, only one gets true.
 func useCode(ctx context.Context, db database, id string) (bool, error) {
-	tag, err := db.Exec(ctx, `UPDATE "OtpToken" SET "isUsed" = true, "usedAt" = $2, "updatedAt" = $2 WHERE id = $1 AND NOT "isUsed"`, id, now())
+	tag, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $2 WHERE id = $1 AND used_at IS NULL`, id, now())
 	return tag.RowsAffected() == 1, err
 }
 
 func codeSentSince(ctx context.Context, db database, userID, purpose string, since time.Duration) (sent bool, err error) {
-	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "OtpToken" WHERE "userId" = $1 AND purpose = $2::"OtpPurpose" AND "createdAt" >= $3)`,
+	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts.code WHERE user_id = $1 AND purpose = $2 AND created_at >= $3)`,
 		userID, purpose, now().Add(-since)).Scan(&sent)
 	return sent, err
 }
 
-// --- Failed sign-ins ---
+// --- Wrong passwords of the last 15 minutes ---
 
-// failures counts wrong passwords in the last 15 minutes: of an account, or of an email without one.
-type failures interface {
-	recent(ctx context.Context, db database) (int, error)
-	add(ctx context.Context, db database, meta platform.ClientMeta) error
+// who they are counted for: an account, or an email that has none. The email itself isn't stored.
+func (s *Service) countedFor(user *User, email string) string {
+	if user != nil {
+		return user.ID
+	}
+	return "unknown " + hex.EncodeToString(s.keyed("unknown-email", email))
 }
 
-type accountFailures struct{ userID string }
-
-func (f accountFailures) recent(ctx context.Context, db database) (n int, err error) {
-	err = db.QueryRow(ctx, `SELECT count(*) FROM "FailedLoginAttempt" WHERE "userId" = $1 AND "attemptedAt" >= $2`,
-		f.userID, now().Add(-failureWindow)).Scan(&n)
+func failures(ctx context.Context, db database, who string) (n int, err error) {
+	err = db.QueryRow(ctx, `SELECT count(*) FROM accounts.failed_sign_in WHERE who = $1 AND attempted_at >= $2`, who, now().Add(-failureWindow)).Scan(&n)
 	return n, err
 }
 
-func (f accountFailures) add(ctx context.Context, db database, meta platform.ClientMeta) error {
-	_, err := db.Exec(ctx, `INSERT INTO "FailedLoginAttempt" (id, "userId", "ipAddress", "userAgent", "attemptedAt", "createdAt") VALUES ($1, $2, $3, $4, $5, $5)`,
-		platform.NewRowID(), f.userID, meta.Address, meta.UserAgent, now())
+func addFailure(ctx context.Context, db database, who string) error {
+	_, err := db.Exec(ctx, `INSERT INTO accounts.failed_sign_in (who, attempted_at) VALUES ($1, $2)`, who, now())
 	return err
 }
 
 func forgetFailures(ctx context.Context, db database, userID string) error {
-	_, err := db.Exec(ctx, `DELETE FROM "FailedLoginAttempt" WHERE "userId" = $1`, userID)
-	return err
-}
-
-type unknownFailures struct{ hash []byte }
-
-func (s *Service) unknownEmail(email string) unknownFailures {
-	mac := hmac.New(sha256.New, []byte(s.cfg.JWTSecret))
-	mac.Write([]byte("unknown-email\n" + email))
-	return unknownFailures{mac.Sum(nil)}
-}
-
-func (f unknownFailures) recent(ctx context.Context, db database) (n int, err error) {
-	err = db.QueryRow(ctx, `SELECT count(*) FROM accounts.unknown_attempt WHERE email_hash = $1 AND attempted_at >= $2`,
-		f.hash, now().Add(-failureWindow)).Scan(&n)
-	return n, err
-}
-
-func (f unknownFailures) add(ctx context.Context, db database, _ platform.ClientMeta) error {
-	_, err := db.Exec(ctx, `INSERT INTO accounts.unknown_attempt (email_hash, attempted_at) VALUES ($1, $2)`, f.hash, now())
+	_, err := db.Exec(ctx, `DELETE FROM accounts.failed_sign_in WHERE who = $1`, userID)
 	return err
 }
 
 // --- Sessions. A session is one row; its id stays the same while the refresh token in it changes ---
 
+// hashToken: only this is stored, so nobody can sign in with what is in the database. No key and no
+// salt are needed, because a token is long and random.
+func hashToken(refresh string) []byte {
+	sum := sha256.Sum256([]byte(refresh))
+	return sum[:]
+}
+
 func addSession(ctx context.Context, db database, id, userID, refresh string, expires time.Time, meta platform.ClientMeta) error {
-	_, err := db.Exec(ctx, `INSERT INTO "RefreshToken" (id, "userId", token, "expiresAt", "ipAddress", "userAgent", "createdAt", "lastUsedAt")
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`, id, userID, refresh, expires, meta.Address, meta.UserAgent, now())
+	_, err := db.Exec(ctx, `INSERT INTO accounts.session (id, user_id, token_hash, expires_at, ip_address, user_agent, created_at, last_used_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`, id, userID, hashToken(refresh), expires, meta.Address, meta.UserAgent, now())
 	return err
 }
 
@@ -266,7 +231,7 @@ type sessionRow struct {
 
 func sessionByToken(ctx context.Context, db database, refresh string) (*sessionRow, error) {
 	var s sessionRow
-	err := db.QueryRow(ctx, `SELECT id, "userId", "expiresAt" FROM "RefreshToken" WHERE token = $1`, refresh).Scan(&s.id, &s.userID, &s.expires)
+	err := db.QueryRow(ctx, `SELECT id, user_id, expires_at FROM accounts.session WHERE token_hash = $1`, hashToken(refresh)).Scan(&s.id, &s.userID, &s.expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -274,26 +239,26 @@ func sessionByToken(ctx context.Context, db database, refresh string) (*sessionR
 }
 
 func sessionExists(ctx context.Context, db database, id, userID string) (exists bool, err error) {
-	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "RefreshToken" WHERE id = $1 AND "userId" = $2)`, id, userID).Scan(&exists)
+	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts.session WHERE id = $1 AND user_id = $2)`, id, userID).Scan(&exists)
 	return exists, err
 }
 
 // swapToken puts a new refresh token in the place of the old one. Of several requests with the same
 // old token, only one gets true.
 func swapToken(ctx context.Context, db database, old, refresh string, expires time.Time, meta platform.ClientMeta) (bool, error) {
-	tag, err := db.Exec(ctx, `UPDATE "RefreshToken" SET token = $2, "expiresAt" = $3, "lastUsedAt" = $4,
-		"userAgent" = coalesce($5, "userAgent"), "ipAddress" = coalesce($6, "ipAddress") WHERE token = $1`,
-		old, refresh, expires, now(), meta.UserAgent, meta.Address)
+	tag, err := db.Exec(ctx, `UPDATE accounts.session SET token_hash = $2, expires_at = $3, last_used_at = $4,
+		user_agent = coalesce($5, user_agent), ip_address = coalesce($6, ip_address) WHERE token_hash = $1`,
+		hashToken(old), hashToken(refresh), expires, now(), meta.UserAgent, meta.Address)
 	return tag.RowsAffected() == 1, err
 }
 
 func deleteSessionByToken(ctx context.Context, db database, refresh string) error {
-	_, err := db.Exec(ctx, `DELETE FROM "RefreshToken" WHERE token = $1`, refresh)
+	_, err := db.Exec(ctx, `DELETE FROM accounts.session WHERE token_hash = $1`, hashToken(refresh))
 	return err
 }
 
 func deleteSession(ctx context.Context, db database, id, userID string) (bool, error) {
-	tag, err := db.Exec(ctx, `DELETE FROM "RefreshToken" WHERE id = $1 AND "userId" = $2`, id, userID)
+	tag, err := db.Exec(ctx, `DELETE FROM accounts.session WHERE id = $1 AND user_id = $2`, id, userID)
 	return tag.RowsAffected() > 0, err
 }
 
@@ -310,8 +275,8 @@ type Session struct {
 }
 
 func sessionsOf(ctx context.Context, db database, userID string) ([]Session, error) {
-	rows, err := db.Query(ctx, `SELECT id, "userAgent", "ipAddress", "createdAt", "lastUsedAt" FROM "RefreshToken"
-		WHERE "userId" = $1 AND "expiresAt" > $2 ORDER BY "lastUsedAt" DESC`, userID, now())
+	rows, err := db.Query(ctx, `SELECT id, user_agent, ip_address, created_at, last_used_at FROM accounts.session
+		WHERE user_id = $1 AND expires_at > $2 ORDER BY last_used_at DESC`, userID, now())
 	if err != nil {
 		return nil, err
 	}
@@ -328,10 +293,9 @@ func sessionsOf(ctx context.Context, db database, userID string) ([]Session, err
 // Clean removes what has expired: sessions, codes and old failed sign-ins. A daily job.
 func (s *Service) Clean(ctx context.Context) error {
 	for _, sql := range []string{
-		`DELETE FROM "RefreshToken" WHERE "expiresAt" < $1`,
-		`DELETE FROM "OtpToken" WHERE "expiresAt" < $1::timestamp - interval '1 day'`,
-		`DELETE FROM "FailedLoginAttempt" WHERE "attemptedAt" < $1::timestamp - interval '1 day'`,
-		`DELETE FROM accounts.unknown_attempt WHERE attempted_at < $1::timestamp - interval '1 day'`,
+		`DELETE FROM accounts.session WHERE expires_at < $1`,
+		`DELETE FROM accounts.code WHERE expires_at < $1::timestamptz - interval '1 day'`,
+		`DELETE FROM accounts.failed_sign_in WHERE attempted_at < $1::timestamptz - interval '1 day'`,
 	} {
 		if _, err := s.db.Exec(ctx, sql, now()); err != nil {
 			return err

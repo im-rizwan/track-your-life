@@ -20,7 +20,7 @@ import (
 
 // leftOut are tables whose rows are not in a copy: sessions that could be used, codes, and counts.
 // After a restore everyone signs in again, so nobody misses them.
-var leftOut = []string{`public."RefreshToken"`, `public."OtpToken"`, `public."FailedLoginAttempt"`, `accounts.unknown_attempt`, `platform.rate_limit`}
+var leftOut = []string{`accounts.session`, `accounts.code`, `accounts.failed_sign_in`, `platform.rate_limit`}
 
 // Copy writes the whole database to out, locked for the one who holds the secret half of the key.
 func Copy(ctx context.Context, database, publicKey string, out io.Writer) error {

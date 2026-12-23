@@ -11,7 +11,6 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -27,13 +26,11 @@ import (
 var file []byte
 
 type item struct {
-	Key                string   `json:"key"`
-	Name               string   `json:"name"`
-	ArabicText         *string  `json:"arabicText,omitempty"`
-	RequiresRakahCount *bool    `json:"requiresRakahCount,omitempty"`
-	Retired            bool     `json:"retired,omitempty"`
-	FormerNames        []string `json:"formerNames,omitempty"`
-	FormerIDs          []string `json:"formerIds,omitempty"`
+	Key                string  `json:"key"`
+	Name               string  `json:"name"`
+	ArabicText         *string `json:"arabicText,omitempty"`
+	RequiresRakahCount *bool   `json:"requiresRakahCount,omitempty"`
+	Retired            bool    `json:"retired,omitempty"`
 }
 
 type lists struct {
@@ -56,20 +53,11 @@ type Service struct {
 	infoAt time.Time
 }
 
-// New reads the file, and the ids that the old server gave the same items.
-func New(ctx context.Context, db *pgxpool.Pool, log *slog.Logger) (*Service, error) {
+// New reads the file.
+func New(db *pgxpool.Pool) (*Service, error) {
 	var all lists
 	if err := json.Unmarshal(file, &all); err != nil {
 		return nil, err
-	}
-	if err := addFormerIDs(ctx, db, &all); err != nil {
-		// Only a move needs them, so everything else goes on without.
-		log.Error("the catalogue has no former ids", "why", platform.SafeError(err))
-	}
-	for _, group := range all.Lists {
-		for i := range group {
-			group[i].FormerNames = nil // only needed to find the ids
-		}
 	}
 	body, err := json.Marshal(map[string]any{"success": true, "data": all})
 	if err != nil {
@@ -77,45 +65,6 @@ func New(ctx context.Context, db *pgxpool.Pool, log *slog.Logger) (*Service, err
 	}
 	sum := sha256.Sum256(body)
 	return &Service{db: db, body: body, etag: `"` + hex.EncodeToString(sum[:12]) + `"`}, nil
-}
-
-// formerItems reads the built-in items of the old server's tables. Temporary: goes away with them.
-const formerItems = `SELECT list, id, name FROM catalogue.former_item`
-
-func addFormerIDs(ctx context.Context, db *pgxpool.Pool, all *lists) error {
-	rows, err := db.Query(ctx, formerItems)
-	if err != nil {
-		return err
-	}
-	type former struct{ List, ID, Name string }
-	olds, err := pgx.CollectRows(rows, pgx.RowToStructByPos[former])
-	if err != nil {
-		return err
-	}
-	for _, old := range olds {
-		for _, group := range []map[string][]item{all.Choices, all.Lists} {
-			for i := range group[old.List] {
-				x := &group[old.List][i]
-				if x.called(old.Name) {
-					x.FormerIDs = append(x.FormerIDs, old.ID)
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// called says whether the old server had this item under a name. Choices are named by their key there.
-func (x *item) called(name string) bool {
-	if name == x.Key || strings.EqualFold(name, x.Name) {
-		return true
-	}
-	for _, n := range x.FormerNames {
-		if strings.EqualFold(name, n) {
-			return true
-		}
-	}
-	return false
 }
 
 // Routes adds this part's requests to the server.

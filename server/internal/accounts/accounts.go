@@ -1,9 +1,7 @@
 // Package accounts is who you are: email, password check, sessions, emailed codes and deleting an
 // account. It never sees a key, a recovery code or an entry.
 //
-// Its answers are the same as the old server's, word for word, because apps already rely on them.
-// While both servers run they share the tables "User", "OtpToken", "FailedLoginAttempt" and
-// "RefreshToken" and the two token secrets, so a session made by one works at the other.
+// Its answers have the shape that the first version of the server gave, because the app relies on them.
 package accounts
 
 import (
@@ -45,21 +43,17 @@ type Service struct {
 	vault   Vault
 	gate    *gate
 	tokens  tokens
-	spare   []byte         // the hash that unknown emails are checked against
+	spare   string         // the hash that unknown emails are checked against
 	pending sync.WaitGroup // emails being sent after the answer went out
 }
 
-func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platform.Limiter, codes Codes, vault Vault) (*Service, error) {
-	spare, err := hashPassword("not-a-real-password")
-	if err != nil {
-		return nil, err
-	}
+func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platform.Limiter, codes Codes, vault Vault) *Service {
 	return &Service{
 		cfg: cfg, db: db, log: log, limits: limits, codes: codes, vault: vault,
 		gate:   newGate(cfg.PasswordChecks),
 		tokens: tokens{access: []byte(cfg.JWTSecret), refresh: []byte(cfg.RefreshSecret), accessTTL: cfg.AccessTTL, refreshTTL: cfg.RefreshTTL},
-		spare:  spare,
-	}, nil
+		spare:  HashPassword("not-a-real-password"),
+	}
 }
 
 // Wait lets emails finish that are still being sent when the server stops.
@@ -203,14 +197,4 @@ func (s *Service) AccountOf(r *http.Request) string {
 		return ""
 	}
 	return claims.UserID
-}
-
-// CheckToken refuses a request whose access token is missing or false, without asking the database.
-func (s *Service) CheckToken(r *http.Request) error {
-	token := bearer(r)
-	if token == "" {
-		return errNoToken()
-	}
-	_, err := s.tokens.readAccess(token)
-	return err
 }

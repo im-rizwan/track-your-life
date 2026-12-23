@@ -28,10 +28,10 @@ type Issue struct {
 	Message  string `json:"message"`
 }
 
-// plainCode is what the old server sends when an error has no code of its own.
+// plainCode is for an error that has no code of its own.
 const plainCode = "OPERATIONAL_ERROR"
 
-// NewProblem makes a Problem. An empty code becomes OPERATIONAL_ERROR, as on the old server.
+// NewProblem makes a Problem. An empty code becomes OPERATIONAL_ERROR.
 func NewProblem(status int, code, message string) *Problem {
 	if code == "" {
 		code = plainCode
@@ -52,7 +52,7 @@ func TryAgain(code, message string, after time.Duration) *Problem {
 	return p
 }
 
-// Time is written like the old server's: UTC, with milliseconds.
+// Time is written in UTC, with milliseconds.
 type Time time.Time
 
 func (t Time) MarshalJSON() ([]byte, error) {

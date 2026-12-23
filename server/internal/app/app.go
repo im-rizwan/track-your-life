@@ -11,7 +11,6 @@ import (
 	"muhasabah/server/internal/accounts"
 	"muhasabah/server/internal/catalogue"
 	"muhasabah/server/internal/mail"
-	"muhasabah/server/internal/oldserver"
 	"muhasabah/server/internal/platform"
 	"muhasabah/server/internal/vault"
 
@@ -66,11 +65,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 	limits := platform.NewLimiter(platformDB, cfg.JWTSecret, cfg.StrictLimits)
 	a.Mail = mail.New(mailDB, log, sender)
 	locked := vault.New(cfg, vaultDB, log, limits, a.Mail.Wake)
-	people, err := accounts.New(cfg, accountsDB, log, limits, a.Mail, locked)
-	if err != nil {
-		a.Close()
-		return nil, err
-	}
+	people := accounts.New(cfg, accountsDB, log, limits, a.Mail, locked)
 	a.accounts = people
 	locked.Connect(people)
 
@@ -79,16 +74,13 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 	health(web, platformDB)
 	people.Routes(web)
 	locked.Routes(web)
-	same, err := catalogue.New(ctx, catalogueDB, log)
+	same, err := catalogue.New(catalogueDB)
 	if err != nil {
 		a.Close()
 		return nil, err
 	}
 	same.Routes(web)
-	if err := oldserver.Routes(web, people, locked); err != nil {
-		a.Close()
-		return nil, err
-	}
+	tooOld(web)
 	web.Handle("/", func(w http.ResponseWriter, r *http.Request) error {
 		platform.NotFoundPage(w, r)
 		return nil

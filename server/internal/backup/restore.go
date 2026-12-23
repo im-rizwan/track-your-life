@@ -161,19 +161,19 @@ func copyJournal(ctx context.Context, tx pgx.Tx, present *pgx.Conn) error {
 // again holds what to do for each kind of line. $1 is the line's id.
 var again = map[string][]string{
 	"account_deleted": {
-		`DELETE FROM "User" WHERE id = (SELECT user_id FROM platform.journal WHERE id = $1)`,
+		`DELETE FROM accounts.account WHERE id = (SELECT user_id FROM platform.journal WHERE id = $1)`,
 		`DELETE FROM platform.journal WHERE user_id = (SELECT user_id FROM platform.journal WHERE id = $1) AND id < $1`,
 	},
 	"vault_removed": {
 		`INSERT INTO vault.gone (user_id, vault_id, removed_at) SELECT j.user_id, (j.state->>'vault_id')::uuid, j.created_at FROM platform.journal j
-			JOIN "User" u ON u.id = j.user_id WHERE j.id = $1 AND (j.state->>'on_purpose')::boolean ON CONFLICT DO NOTHING`,
+			JOIN accounts.account u ON u.id = j.user_id WHERE j.id = $1 AND (j.state->>'on_purpose')::boolean ON CONFLICT DO NOTHING`,
 		`DELETE FROM vault.vault v USING platform.journal j WHERE j.id = $1 AND v.user_id = j.user_id AND v.vault_id = (j.state->>'vault_id')::uuid`,
 	},
 	"vault_put": {
 		`INSERT INTO vault.vault AS v (user_id, vault_id, version, key_number, recovery_wrap, id_wrap, previous_wrap, write_token_hash, previous_token_hash, created_at)
 			SELECT j.user_id, (s->>'vault_id')::uuid, (s->>'version')::int, (s->>'key_number')::int, decode(s->>'recovery_wrap', 'base64'), decode(s->>'id_wrap', 'base64'),
 				decode(s->>'previous_wrap', 'base64'), decode(s->>'write_token_hash', 'base64'), decode(s->>'previous_token_hash', 'base64'), (s->>'created_at')::timestamptz
-			FROM platform.journal j JOIN "User" u ON u.id = j.user_id CROSS JOIN LATERAL (SELECT j.state AS s) x WHERE j.id = $1
+			FROM platform.journal j JOIN accounts.account u ON u.id = j.user_id CROSS JOIN LATERAL (SELECT j.state AS s) x WHERE j.id = $1
 			ON CONFLICT (user_id) DO UPDATE SET version = excluded.version, key_number = excluded.key_number, recovery_wrap = excluded.recovery_wrap,
 				id_wrap = excluded.id_wrap, write_token_hash = excluded.write_token_hash, previous_token_hash = excluded.previous_token_hash,
 				-- The key change was finished, but records of the key before it are back: keep the way to open them.
@@ -181,18 +181,10 @@ var again = map[string][]string{
 					WHERE r.user_id = v.user_id AND r.key_number < excluded.key_number) THEN v.previous_wrap END)`,
 	},
 	"password_changed": {
-		`UPDATE "User" u SET password = j.state->>'password' FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
+		`UPDATE accounts.account u SET password = j.state->>'password' FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
 	},
 	"email_changed": {
-		`UPDATE "User" u SET email = j.state->>'email', "isEmailVerified" = true FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
-	},
-	"move_state": {
-		`DELETE FROM move.account m USING platform.journal j WHERE j.id = $1 AND m.user_id = j.user_id AND j.state->>'state' NOT IN ('moved', 'back')`,
-		`INSERT INTO move.account (user_id, state, moved_at) SELECT j.user_id, j.state->>'state', j.created_at FROM platform.journal j JOIN "User" u ON u.id = j.user_id
-			WHERE j.id = $1 AND j.state->>'state' IN ('moved', 'back') ON CONFLICT (user_id) DO UPDATE SET state = excluded.state, moved_at = excluded.moved_at, frozen_until = NULL`,
-	},
-	"copies_deleted": {
-		`UPDATE move.account m SET copies_deleted_at = j.created_at FROM platform.journal j WHERE j.id = $1 AND m.user_id = j.user_id`,
+		`UPDATE accounts.account u SET email = j.state->>'email', email_verified = true FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
 	},
 	"removal_stopped": {
 		`DELETE FROM vault.removal r USING platform.journal j WHERE j.id = $1 AND r.user_id = j.user_id`,
@@ -229,9 +221,6 @@ func playAll(ctx context.Context, tx pgx.Tx) (notes []string, err error) {
 	for _, kind := range slices.Sorted(maps.Keys(counts)) {
 		notes = append(notes, fmt.Sprintf("Done again: %s, %d times.", kind, counts[kind]))
 	}
-	if counts["copies_deleted"] > 0 {
-		notes = append(notes, "Readable copies that had been deleted are back. Delete them again before the server starts.")
-	}
 	// The wrap holds only the key right before the present one.
 	var stranded int
 	if err := tx.QueryRow(ctx, `SELECT count(DISTINCT r.user_id) FROM vault.record r JOIN vault.vault v USING (user_id)
@@ -257,9 +246,9 @@ func afterwards(ctx context.Context, tx pgx.Tx) error {
 		// Devices see another generation, read everything again and send what is missing.
 		`UPDATE platform.meta SET generation = gen_random_uuid()`,
 		// Everyone signs in again.
-		`UPDATE "User" SET "tokenVersion" = "tokenVersion" + 1`,
-		`DELETE FROM "RefreshToken"`,
-		`DELETE FROM "OtpToken"`,
+		`UPDATE accounts.account SET token_version = token_version + 1`,
+		`DELETE FROM accounts.session`,
+		`DELETE FROM accounts.code`,
 	} {
 		if _, err := tx.Exec(ctx, sql); err != nil {
 			return err

@@ -19,16 +19,13 @@ type Config struct {
 
 	Databases Databases
 
-	JWTSecret     string // the same two secrets as the old server while both run
+	JWTSecret     string
 	RefreshSecret string
 	AccessTTL     time.Duration
 	RefreshTTL    time.Duration
 
 	CORSOrigin     string
 	TrustedProxies int // how many proxies stand in front of the server (Render: 1)
-
-	OldServerURL    string // empty once the old server is switched off
-	OldServerSecret string // sent with every request that is passed on, when set
 
 	LimitWindow   time.Duration
 	LimitSignedIn int // requests in a window for one account
@@ -68,8 +65,6 @@ func LoadConfig() (Config, error) {
 		RefreshTTL:       r.duration("JWT_REFRESH_EXPIRES_IN", "7d"),
 		CORSOrigin:       r.text("CORS_ORIGIN", "*"),
 		TrustedProxies:   r.number("TRUSTED_PROXIES", 1),
-		OldServerURL:     strings.TrimRight(r.text("OLD_SERVER_URL", ""), "/"),
-		OldServerSecret:  r.text("OLD_SERVER_SECRET", ""),
 		LimitWindow:      time.Duration(r.number("RATE_LIMIT_WINDOW_MS", 900000)) * time.Millisecond,
 		LimitSignedIn:    r.number("RATE_LIMIT_MAX_REQUESTS_PER_USER", 600),
 		LimitAddress:     r.number("RATE_LIMIT_MAX_REQUESTS", 1500),
@@ -182,7 +177,7 @@ func (r *reader) number(name string, fallback int) int {
 	return n
 }
 
-// duration reads "15m", "12h" or "7d", as the old server writes them.
+// duration reads "15m", "12h" or "7d".
 func (r *reader) duration(name, fallback string) time.Duration {
 	v := r.text(name, fallback)
 	if days, ok := strings.CutSuffix(v, "d"); ok {

@@ -1,0 +1,78 @@
+-- Who somebody is: an email, a password's hash and signed-in devices. Nothing about the person beyond
+-- that: name, age and place are entries like any other, and lie locked in the vault.
+CREATE SCHEMA accounts;
+
+CREATE TABLE accounts.account (
+  id              text PRIMARY KEY,
+  email           text NOT NULL UNIQUE,         -- in small letters
+  email_verified  boolean NOT NULL DEFAULT false,
+  password        text NOT NULL,                -- Argon2id, with its own salt and settings
+  token_version   int NOT NULL DEFAULT 0,       -- goes up to make every access token useless at once
+  active          boolean NOT NULL DEFAULT true,
+  last_sign_in_at timestamptz,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- One row for each signed-in device. The refresh token itself is only on the device.
+CREATE TABLE accounts.session (
+  id           text PRIMARY KEY,
+  user_id      text NOT NULL REFERENCES accounts.account(id) ON DELETE CASCADE,
+  token_hash   bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
+  expires_at   timestamptz NOT NULL,
+  ip_address   text,                            -- shown to the person in their list of devices
+  user_agent   text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON accounts.session (user_id);
+CREATE INDEX ON accounts.session (expires_at);
+
+-- Codes sent by email.
+CREATE TABLE accounts.code (
+  id         text PRIMARY KEY,
+  user_id    text NOT NULL REFERENCES accounts.account(id) ON DELETE CASCADE,
+  purpose    text NOT NULL CHECK (purpose IN ('EMAIL_VERIFICATION','PASSWORD_RESET','ACCOUNT_DELETION','EMAIL_CHANGE')),
+  code_hash  text NOT NULL,                     -- keyed: without the server's secret it can't be tried out
+  new_email  text,                              -- when it is for changing the address
+  expires_at timestamptz NOT NULL,
+  used_at    timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON accounts.code (user_id, purpose, created_at);
+CREATE INDEX ON accounts.code (expires_at);
+
+-- Wrong passwords of the last minutes. UNLOGGED: quicker, and may be lost in a crash.
+-- who is the account's id, or for an email without an account a keyed hash of it, so that both are
+-- answered in exactly the same way.
+CREATE UNLOGGED TABLE accounts.failed_sign_in (
+  who          text NOT NULL,
+  attempted_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON accounts.failed_sign_in (who, attempted_at);
+CREATE INDEX ON accounts.failed_sign_in (attempted_at);
+
+-- The one way to delete a person. In one step it also leaves the goodbye notice and the journal row.
+-- The vault's job uses it too, for deletions that had to wait, and has no other right here.
+CREATE FUNCTION accounts.delete_user(gone text) RETURNS boolean
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE address text;
+BEGIN
+  DELETE FROM accounts.account WHERE id = gone RETURNING email INTO address;
+  IF address IS NULL THEN
+    RETURN false;
+  END IF;
+  DELETE FROM accounts.failed_sign_in WHERE who = gone;
+  INSERT INTO mail.outbox (to_address, kind) VALUES (address, 'account_deleted');
+  -- The earlier rows hold an email or a password's hash, and a restore needs only this last one.
+  DELETE FROM platform.journal WHERE user_id = gone;
+  INSERT INTO platform.journal (user_id, kind) VALUES (gone, 'account_deleted');
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION accounts.delete_user(text) FROM PUBLIC;
+
+GRANT USAGE ON SCHEMA accounts TO accounts_app, vault_app, mail_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON accounts.account, accounts.session, accounts.code, accounts.failed_sign_in TO accounts_app;
+GRANT EXECUTE ON FUNCTION accounts.delete_user(text) TO accounts_app, vault_app;
+GRANT SELECT (id, email) ON accounts.account TO mail_app;

@@ -2,7 +2,7 @@
 CREATE SCHEMA vault;
 
 CREATE TABLE vault.vault (
-  user_id             text PRIMARY KEY REFERENCES public."User"(id) ON DELETE CASCADE,
+  user_id             text PRIMARY KEY REFERENCES accounts.account(id) ON DELETE CASCADE,
   vault_id            uuid   NOT NULL UNIQUE,        -- chosen by the app, never changes
   version             int    NOT NULL DEFAULT 1,     -- goes up with every change to this row by the app
   key_number          int    NOT NULL CHECK (key_number >= 1),
@@ -32,7 +32,7 @@ CREATE INDEX ON vault.removal (due_at);
 
 -- Remembers that a vault was removed on purpose, and which.
 CREATE TABLE vault.gone (
-  user_id    text NOT NULL REFERENCES public."User"(id) ON DELETE CASCADE,
+  user_id    text NOT NULL REFERENCES accounts.account(id) ON DELETE CASCADE,
   vault_id   uuid NOT NULL,
   removed_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, vault_id)

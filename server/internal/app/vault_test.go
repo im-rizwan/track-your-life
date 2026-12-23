@@ -56,7 +56,7 @@ func TestEveryRequestNeedsASession(t *testing.T) {
 	w := start(t)
 	id := newID()
 	for _, r := range [][2]string{{"GET", "/vault"}, {"PUT", "/vault"}, {"POST", "/vault/removal"}, {"GET", "/records"}, {"POST", "/records"},
-		{"GET", "/records/" + id + "/older"}, {"POST", "/transfers"}, {"GET", "/transfers/" + id}, {"DELETE", "/transfers/" + id}, {"GET", "/move"}, {"PUT", "/move"}} {
+		{"GET", "/records/" + id + "/older"}, {"POST", "/transfers"}, {"GET", "/transfers/" + id}, {"DELETE", "/transfers/" + id}} {
 		w.send(r[0], "/api/v2"+r[1], nil, newKey(1).header()).is(401)
 		w.send(r[0], "/api/v2"+r[1], nil, header{"Authorization": "Bearer nonsense"}).is(401)
 	}

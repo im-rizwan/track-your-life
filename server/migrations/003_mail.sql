@@ -17,5 +17,3 @@ CREATE INDEX ON mail.outbox (next_try_at);
 GRANT USAGE ON SCHEMA mail TO mail_app, accounts_app, vault_app;
 GRANT SELECT, UPDATE, DELETE ON mail.outbox TO mail_app;
 GRANT INSERT ON mail.outbox TO accounts_app, vault_app;  -- others may only add, in the same step as their change
-GRANT USAGE ON SCHEMA public TO mail_app;
-GRANT SELECT (id, email) ON "User" TO mail_app;

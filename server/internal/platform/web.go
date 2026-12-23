@@ -133,7 +133,7 @@ func NotFoundPage(w http.ResponseWriter, r *http.Request) {
 	WriteProblem(w, NotFound("", "Route "+r.URL.Path+" not found"))
 }
 
-// SafetyHeaders are the old server's, set there by a library called Helmet.
+// SafetyHeaders tell browsers to be strict with what this server sends.
 func SafetyHeaders(h http.Header, live bool) {
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")

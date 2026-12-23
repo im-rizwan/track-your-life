@@ -34,7 +34,7 @@ func TestNoPartUsesAnother(t *testing.T) {
 			}
 		}
 	}
-	if seen < 6 {
+	if seen < 5 {
 		t.Fatal("only", seen, "parts were looked at")
 	}
 }
@@ -44,9 +44,9 @@ func TestEachPartOpensOnlyItsTables(t *testing.T) {
 	w := start(t)
 	ctx := context.Background()
 	may := map[string][]string{
-		"accounts_app":  {`"FailedLoginAttempt"`, `"OtpToken"`, `"RefreshToken"`, `"User"`, "accounts.unknown_attempt", "platform.job_run"},
-		"vault_app":     {"move.account", "platform.job_run", "platform.meta", "vault.gone", "vault.older", "vault.record", "vault.removal", "vault.transfer", "vault.vault"},
-		"catalogue_app": {"catalogue.app_info", "catalogue.former_item", "catalogue.notice"},
+		"accounts_app":  {"accounts.account", "accounts.code", "accounts.failed_sign_in", "accounts.session", "platform.job_run"},
+		"vault_app":     {"platform.job_run", "platform.meta", "vault.gone", "vault.older", "vault.record", "vault.removal", "vault.transfer", "vault.vault"},
+		"catalogue_app": {"catalogue.app_info", "catalogue.notice"},
 		"mail_app":      {"mail.outbox", "platform.job_run"},
 		"platform_app":  {"platform.job_run", "platform.meta", "platform.rate_limit"},
 	}
@@ -64,7 +64,7 @@ func TestEachPartOpensOnlyItsTables(t *testing.T) {
 		}
 	}
 	// Mail knows addresses and nothing else about people.
-	if one[bool](w, `SELECT has_column_privilege('mail_app', '"User"', 'password', 'SELECT')`) {
+	if one[bool](w, `SELECT has_column_privilege('mail_app', 'accounts.account', 'password', 'SELECT')`) {
 		t.Error("mail can read passwords")
 	}
 }

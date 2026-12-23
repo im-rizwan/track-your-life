@@ -31,7 +31,7 @@ type People interface {
 	Identify(r *http.Request) (userID string, err error)
 }
 
-// Service answers the vault's 11 requests and the two temporary ones for moving accounts.
+// Service answers the vault's 11 requests.
 type Service struct {
 	cfg    platform.Config
 	db     *pgxpool.Pool
@@ -61,9 +61,6 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("POST /api/v2/vault/removal", s.signedIn(s.startAgain))
 	web.Handle("GET /api/v2/vault/removal", s.readRemoval) // these two need the key, not a session
 	web.Handle("DELETE /api/v2/vault/removal", s.stopRemoval)
-
-	web.Handle("GET /api/v2/move", s.signedIn(s.readMove))
-	web.Handle("PUT /api/v2/move", s.signedIn(s.putMove))
 }
 
 // call is one request from someone who is signed in.

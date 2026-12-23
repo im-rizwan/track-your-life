@@ -41,7 +41,7 @@ CREATE TABLE platform.journal (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id    text NOT NULL,           -- no foreign key: it has to outlive the account
   kind       text NOT NULL CHECK (kind IN ('account_deleted','vault_removed','removal_stopped','vault_put',
-                                           'move_state','copies_deleted','password_changed','email_changed')),
+                                           'password_changed','email_changed')),
   state      jsonb NOT NULL DEFAULT '{}',   -- the row as it is afterwards: wrapped keys and hashes, never an entry
   created_at timestamptz NOT NULL DEFAULT now()
 );

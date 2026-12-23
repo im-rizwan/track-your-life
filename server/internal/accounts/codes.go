@@ -2,7 +2,9 @@ package accounts
 
 import (
 	"context"
-	"crypto/subtle"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strconv"
 	"time"
@@ -22,33 +24,26 @@ const afterFailures = "PASSWORD_RESET_AFTER_FAILED_LOGINS"
 
 func newCode() string { return strconv.Itoa(100000 + platform.RandomBelow(900000)) }
 
-// storable is what is kept of a code: a hash, so that nobody can read it from the database. Only in
-// test mode it is the code itself, because the tests have no mailbox.
-func (s *Service) storable(ctx context.Context, code string) (string, error) {
+// storable is what is kept of a code. There are only 900,000 codes, so a plain hash could be tried out
+// in a moment by whoever got the database. This one needs the server's secret too. In test mode it is
+// the code itself, because the tests have no mailbox.
+func (s *Service) storable(userID, purpose, code string) string {
 	if s.cfg.Test() {
-		return code, nil
+		return code
 	}
-	return s.gate.hash(ctx, code, codeCost)
+	return hex.EncodeToString(s.keyed("code", userID+"\n"+purpose+"\n"+code))
+}
+
+// keyed is a hash that only this server can make.
+func (s *Service) keyed(what, text string) []byte {
+	mac := hmac.New(sha256.New, []byte(s.cfg.JWTSecret))
+	mac.Write([]byte(what + "\n" + text))
+	return mac.Sum(nil)
 }
 
 // findCode looks for a code that still works. It doesn't use it up.
 func (s *Service) findCode(ctx context.Context, userID, code, purpose string) (*storedCode, error) {
-	list, err := openCodes(ctx, s.db, userID, purpose)
-	if err != nil {
-		return nil, err
-	}
-	for i := range list {
-		match := s.cfg.Test() && subtle.ConstantTimeCompare([]byte(list[i].token), []byte(code)) == 1
-		if !s.cfg.Test() {
-			if match, err = s.gate.matches(ctx, list[i].token, code); err != nil {
-				return nil, err
-			}
-		}
-		if match {
-			return &list[i], nil
-		}
-	}
-	return nil, nil
+	return codeByHash(ctx, s.db, userID, purpose, s.storable(userID, purpose, code))
 }
 
 func (s *Service) send(ctx context.Context, to, code, purpose string) error {
@@ -93,20 +88,16 @@ func (s *Service) askForCode(c *call, purpose string, wanted func(*User) bool, m
 	return platform.OK(c.w, map[string]string{"message": message}, title)
 }
 
-// issueQuietly makes a code, and stores and sends it only if it is really wanted.
+// issueQuietly makes a code. If it isn't really wanted, it does the same work, and stores and sends nothing.
 func (s *Service) issueQuietly(ctx context.Context, user *User, wanted bool, purpose, words string) error {
-	code := newCode()
-	stored, err := s.storable(ctx, code)
-	if err != nil {
-		return err
+	code, id := newCode(), ""
+	if wanted {
+		id = user.ID
 	}
-	if !wanted {
-		return nil
-	}
-	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		return replaceCode(ctx, tx, user.ID, purpose, stored, "")
+	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return replaceCode(ctx, tx, id, purpose, s.storable(id, purpose, code), "")
 	})
-	if err != nil {
+	if err != nil || !wanted {
 		return err
 	}
 	s.sendAfterwards(ctx, user.Email, code, words)
@@ -257,7 +248,7 @@ func (s *Service) resetPassword(c *call) error {
 	if !user.IsActive {
 		return errDeactivated()
 	}
-	hash, err := s.gate.hash(ctx, password, passwordCost)
+	hash, err := s.gate.hash(ctx, password)
 	if err != nil {
 		return err
 	}
@@ -342,7 +333,7 @@ func (s *Service) changePassword(c *call) error {
 	if current == next {
 		return platform.Invalid("PASSWORD_UNCHANGED", "New password must be different from the current password")
 	}
-	hash, err := s.gate.hash(ctx, next, passwordCost)
+	hash, err := s.gate.hash(ctx, next)
 	if err != nil {
 		return err
 	}
@@ -398,12 +389,8 @@ func errEmailTaken() error { return platform.Conflict("", "Email already in use"
 // issue makes, stores and sends a code for someone signed in, and says so when it can't be sent.
 func (s *Service) issue(ctx context.Context, userID, to, purpose, newEmail string) error {
 	code := newCode()
-	stored, err := s.storable(ctx, code)
-	if err != nil {
-		return err
-	}
-	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		return replaceCode(ctx, tx, userID, purpose, stored, newEmail)
+	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return replaceCode(ctx, tx, userID, purpose, s.storable(userID, purpose, code), newEmail)
 	})
 	if err != nil {
 		return err

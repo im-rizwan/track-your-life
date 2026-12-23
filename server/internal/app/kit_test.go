@@ -13,13 +13,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"muhasabah/server/internal/accounts"
 	"muhasabah/server/internal/app"
 	"muhasabah/server/internal/mail"
 	"muhasabah/server/internal/platform"
@@ -28,7 +27,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // These tests talk to the whole server over HTTP, on a real Postgres. Each test gets a database of
@@ -46,7 +44,7 @@ const (
 var (
 	postgres     = "postgresql://test_user:test_password@localhost:5433/postgres"
 	template     string
-	passwordHash string // of goodPassword, cheap, so that tests are quick
+	passwordHash string // of goodPassword
 )
 
 func databaseURL(name string) string {
@@ -57,8 +55,7 @@ func TestMain(m *testing.M) {
 	if v := os.Getenv("TEST_POSTGRES"); v != "" {
 		postgres = v
 	}
-	hash, _ := bcrypt.GenerateFromPassword([]byte(goodPassword), bcrypt.MinCost)
-	passwordHash = string(hash)
+	passwordHash = accounts.HashPassword(goodPassword)
 	ctx := context.Background()
 	if err := makeTemplate(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "these tests need a Postgres, see README.md:", err)
@@ -71,7 +68,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// makeTemplate builds a database like the real one: the old server's own changes first, then ours.
+// makeTemplate builds an empty database like the real one.
 func makeTemplate(ctx context.Context) error {
 	admin, err := pgx.Connect(ctx, postgres)
 	if err != nil {
@@ -87,20 +84,6 @@ func makeTemplate(ctx context.Context) error {
 		return err
 	}
 	defer conn.Close(ctx)
-	files, _ := filepath.Glob("../../../prisma/migrations/*/migration.sql")
-	if len(files) == 0 {
-		return fmt.Errorf("the old server's migrations are not where they should be")
-	}
-	slices.Sort(files)
-	for _, file := range files {
-		text, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		if _, err := conn.Exec(ctx, string(text)); err != nil {
-			return fmt.Errorf("%s: %w", file, err)
-		}
-	}
 	if _, err := platform.Migrate(ctx, conn, migrations.Files); err != nil {
 		return err
 	}
@@ -260,7 +243,7 @@ func (w *world) runJobs() {
 	w.sql(`DELETE FROM platform.job_run`)
 	w.app.Jobs.RunDue(context.Background())
 	if n := one[int](w, `SELECT count(*) FROM platform.job_run WHERE last_error IS NOT NULL`); n > 0 {
-		w.t.Fatalf("%d jobs failed: %s", n, w.logs.text())
+		w.t.Fatalf("%d jobs failed: %s", n, one[string](w, `SELECT string_agg(job || ': ' || last_error, '; ') FROM platform.job_run WHERE last_error IS NOT NULL`))
 	}
 }
 
@@ -342,16 +325,16 @@ type person struct {
 // person makes an account without going through sign-up, which would take half a second each time.
 func (w *world) person() *person {
 	w.t.Helper()
-	p := &person{w: w, id: platform.NewRowID(), email: "p_" + short() + "@example.com"}
-	w.sql(`INSERT INTO "User" (id, email, password, "isEmailVerified", "updatedAt") VALUES ($1, $2, $3, true, now())`, p.id, p.email, passwordHash)
+	p := &person{w: w, id: platform.NewUUID(), email: "p_" + short() + "@example.com"}
+	w.sql(`INSERT INTO accounts.account (id, email, password, email_verified) VALUES ($1, $2, $3, true)`, p.id, p.email, passwordHash)
 	p.signIn()
 	return p
 }
 
 func (p *person) signIn() {
 	p.mine = platform.NewUUID()
-	p.w.sql(`INSERT INTO "RefreshToken" (id, "userId", token, "expiresAt") VALUES ($1, $2, $3, now() + interval '7 days')`, p.mine, p.id, "refresh-"+p.mine)
-	version := one[int](p.w, `SELECT "tokenVersion" FROM "User" WHERE id = $1`, p.id)
+	p.w.sql(`INSERT INTO accounts.session (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '7 days')`, p.mine, p.id, random(32))
+	version := one[int](p.w, `SELECT token_version FROM accounts.account WHERE id = $1`, p.id)
 	text, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"userId": p.id, "email": p.email, "sid": p.mine, "tv": version, "exp": time.Now().Add(time.Hour).Unix(),
 	}).SignedString([]byte(secret))
@@ -464,9 +447,4 @@ func together(n int, fn func(i int)) {
 	}
 	close(gate)
 	wait.Wait()
-}
-
-func hashWithCost(password string, cost int) string {
-	hash, _ := bcrypt.GenerateFromPassword([]byte(password), cost)
-	return string(hash)
 }

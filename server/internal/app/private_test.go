@@ -72,8 +72,7 @@ func (w *world) everything() map[string]string {
 // A whole life with a vault, done as the app does it, with text that can be recognised. Afterwards no
 // key, code or entry is in the database, the log, the emails, the copies or any answer.
 func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
-	oldURL, oldSeen := oldServer(t, nil)
-	w := start(t, func(c *platform.Config) { c.OldServerURL = oldURL })
+	w := start(t)
 	who := w.person()
 	vaultID := platform.NewUUID()
 	vaultBytes, _ := hex.DecodeString(strings.ReplaceAll(vaultID, "-", ""))
@@ -156,9 +155,6 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 	hidden.lookIn(t, "the log", w.logs.text())
 	hidden.lookIn(t, "an email", fmt.Sprint(w.mail.to(who.email)))
 	answersOnly.lookIn(t, "an answer", answers.String())
-	if seen := oldSeen(); len(seen) != 0 {
-		t.Error("something went to the old server", seen)
-	}
 
 	// The nightly copy, opened with the owner's own secret key and turned into plain text.
 	pair, err := age.GenerateX25519Identity()
@@ -243,7 +239,6 @@ func TestReadableThingsAreRefused(t *testing.T) {
 			"POST /api/v2/records":   {"changes": []object{change(newID(), 0, k, box(4096))}},
 			"PUT /api/v2/vault":      setup(vault, k),
 			"POST /api/v2/transfers": {"id": newID(), "box": wrap()},
-			"PUT /api/v2/move":       {"to": "frozen", "freezeId": freezeA},
 		} {
 			body[extra] = "felt ashamed 47110815"
 			method, path, _ := strings.Cut(path, " ")
@@ -282,50 +277,6 @@ func TestLockedBoxesAreNeverTakenForReadable(t *testing.T) {
 		}
 		p.save(k, list...).is(200)
 	}
-}
-
-// An account with a vault can't send a readable entry any more, not even with an old app.
-func TestNoWayRoundTheVault(t *testing.T) {
-	oldURL, seen := oldServer(t, nil)
-	w := start(t, func(c *platform.Config) { c.OldServerURL = oldURL })
-	refused := func(p *person, code string, methods ...string) {
-		t.Helper()
-		for _, m := range methods {
-			for _, path := range []string{"/tracking/prayers", "/customization/x", "/routine/items", "/users/profile", "/users/onboarding", "/prayer-times", "/reference/surahs"} {
-				p.send(m, "/api/v1"+path, nil).is(503, code)
-			}
-		}
-		if n := len(seen()); n != 0 {
-			t.Fatal(n, "requests reached the old server")
-		}
-	}
-	passes := func(p *person, method string) {
-		t.Helper()
-		p.send(method, "/api/v1/tracking/prayers", nil).is(201)
-		seen()
-	}
-	every := []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
-
-	locked, _, _ := w.withVault() // has a vault from the first day
-	refused(locked, "ACCOUNT_MOVED", every...)
-
-	p := w.person()
-	passes(p, "POST")
-	p.move("frozen", freezeA).is(200)
-	passes(p, "GET") // the app reads what it is about to lock
-	refused(p, "ACCOUNT_MOVING", every[1:]...)
-	k := newKey(1)
-	p.send("PUT", "/api/v2/vault", setup(platform.NewUUID(), k)).is(201)
-	passes(p, "GET")
-	refused(p, "ACCOUNT_MOVING", every[1:]...)
-	// The phone died on the way. The account hasn't moved, so its old app goes on.
-	w.sql(`UPDATE move.account SET frozen_until = now() - interval '1 second'`)
-	passes(p, "POST")
-	w.sql(`UPDATE move.account SET frozen_until = now() + interval '1 hour'`)
-	p.move("moved", freezeA, k.header()).is(200)
-	refused(p, "ACCOUNT_MOVED", every...)
-	p.move("open", nil, k.header()).is(200) // going back is the person's own decision, and needs the key
-	passes(p, "POST")
 }
 
 // Every column of the vault, with what it holds. If you add one, ask first whether it tells anything

@@ -3,6 +3,7 @@ package platform
 import (
 	"bytes"
 	"encoding/json"
+	strict "encoding/json/v2"
 	"errors"
 	"io"
 	"mime"
@@ -126,27 +127,23 @@ func Cut(s string, n int) string {
 	return s
 }
 
-// ReadStrict reads a JSON body into a struct and refuses fields it doesn't know. For the new
-// requests only; the old ones ignore what they don't know, and still have to.
+// ReadStrict reads a JSON body into a struct. It refuses a field that it doesn't know, one that is
+// written in other capitals, and one that is there twice. So nothing can slip in unnoticed that
+// doesn't belong in a request, least of all something readable.
 func ReadStrict(w http.ResponseWriter, r *http.Request, most int64, into any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, most))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(into)
+	err := strict.UnmarshalRead(http.MaxBytesReader(w, r.Body, most), into, strict.RejectUnknownMembers(true))
 	if err == nil {
-		if _, more := dec.Token(); more == io.EOF {
-			return nil
-		}
-		return NewProblem(400, "INVALID_JSON", "Request body contains malformed JSON")
+		return nil
 	}
 	var tooLarge *http.MaxBytesError
-	var wrongType *json.UnmarshalTypeError
+	var wrong *strict.SemanticError
 	switch {
 	case errors.As(err, &tooLarge):
 		return NewProblem(413, "PAYLOAD_TOO_LARGE", "Request body is too large")
-	case errors.As(err, &wrongType):
-		return FieldProblem(wrongType.Field, "Has the wrong type")
-	case strings.Contains(err.Error(), "unknown field"):
+	case errors.Is(err, strict.ErrUnknownName):
 		return FieldProblem("", "Holds a field that this request doesn't have")
+	case errors.As(err, &wrong):
+		return FieldProblem(strings.ReplaceAll(strings.TrimPrefix(string(wrong.JSONPointer), "/"), "/", "."), "Has the wrong type")
 	}
 	return NewProblem(400, "INVALID_JSON", "Request body contains malformed JSON")
 }

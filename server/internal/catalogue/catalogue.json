@@ -2214,10 +2214,7 @@
   "prayerLocation": [
    {
     "key": "location.home",
-    "name": "Home",
-    "formerNames": [
-     "Home (Individual)"
-    ]
+    "name": "Home"
    },
    {
     "key": "location.masjid",
@@ -2226,11 +2223,6 @@
    {
     "key": "location.work",
     "name": "Work"
-   },
-   {
-    "key": "location.home_jamaah",
-    "name": "Home (Jamaah)",
-    "retired": true
    }
   ],
   "otherPrayerType": [
@@ -2258,11 +2250,6 @@
     "key": "prayer.istikhara",
     "name": "Istikhara",
     "requiresRakahCount": true
-   },
-   {
-    "key": "prayer.eid",
-    "name": "Eid",
-    "retired": true
    }
   ],
   "dhikrType": [
@@ -2299,10 +2286,7 @@
    },
    {
     "key": "fasting.white_days",
-    "name": "White days",
-    "formerNames": [
-     "Ayyam Al Bidh"
-    ]
+    "name": "White days"
    },
    {
     "key": "fasting.making_up_a_ramadan_fast",
@@ -2332,10 +2316,7 @@
    },
    {
     "key": "charity.zakat",
-    "name": "Zakat",
-    "formerNames": [
-     "Zakah"
-    ]
+    "name": "Zakat"
    },
    {
     "key": "charity.sadaqah_jariyah",
@@ -2361,10 +2342,7 @@
    },
    {
     "key": "subject.hadith",
-    "name": "Hadith",
-    "formerNames": [
-     "Hadith Studies"
-    ]
+    "name": "Hadith"
    },
    {
     "key": "subject.fiqh_of_prayer",
@@ -2381,25 +2359,12 @@
    {
     "key": "subject.arabic",
     "name": "Arabic"
-   },
-   {
-    "key": "subject.fiqh",
-    "name": "Fiqh",
-    "retired": true
-   },
-   {
-    "key": "subject.islamic_history",
-    "name": "Islamic History",
-    "retired": true
    }
   ],
   "studyMode": [
    {
     "key": "mode.with_a_teacher",
-    "name": "With a teacher",
-    "formerNames": [
-     "One on One with Teacher"
-    ]
+    "name": "With a teacher"
    },
    {
     "key": "mode.class",
@@ -2407,26 +2372,15 @@
    },
    {
     "key": "mode.book",
-    "name": "Book",
-    "formerNames": [
-     "Reading Book"
-    ]
+    "name": "Book"
    },
    {
     "key": "mode.online_lecture",
-    "name": "Online lecture",
-    "formerNames": [
-     "Lecture Video"
-    ]
+    "name": "Online lecture"
    },
    {
     "key": "mode.podcast",
     "name": "Podcast"
-   },
-   {
-    "key": "mode.online_course",
-    "name": "Online Course",
-    "retired": true
    }
   ],
   "fitnessActivity": [
@@ -2453,11 +2407,6 @@
    {
     "key": "activity.football",
     "name": "Football"
-   },
-   {
-    "key": "activity.horse_riding",
-    "name": "Horse Riding",
-    "retired": true
    }
   ],
   "nutritionFood": [
@@ -2493,10 +2442,7 @@
    },
    {
     "key": "fitrah.clipping_nails",
-    "name": "Clipping nails",
-    "formerNames": [
-     "Trimming Nails"
-    ]
+    "name": "Clipping nails"
    },
    {
     "key": "fitrah.trimming_the_moustache",
@@ -2509,11 +2455,6 @@
    {
     "key": "fitrah.removing_pubic_hair",
     "name": "Removing pubic hair"
-   },
-   {
-    "key": "fitrah.ghusl",
-    "name": "Ghusl",
-    "retired": true
    }
   ]
  }
