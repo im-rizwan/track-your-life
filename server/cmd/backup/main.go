@@ -6,7 +6,8 @@
 //	                           WORK_DATABASE_URL, an empty database on this computer
 //	backup restore FILE        TO_DATABASE_URL (new and empty), PRESENT_DATABASE_URL, BACKUP_SECRET_KEY
 //	backup play-back           TO_DATABASE_URL, PRESENT_DATABASE_URL: after Neon itself took the database
-//	                           back in time. PRESENT_DATABASE_URL is the branch that it keeps of before
+//	                           back in time. PRESENT_DATABASE_URL is the branch that it keeps of before,
+//	                           and BACK_TO the moment, such as 2026-12-23T10:30:00Z
 //	backup aside EMAIL         DATABASE_URL (the owner): what a new key took the place of in the last 7 days
 //	backup put-back EMAIL KEY  brings one of them back. KEY is the number that aside shows. Only when the
 //	                           person asks for it
@@ -140,6 +141,13 @@ func restore(ctx context.Context, name string) error {
 }
 
 func playBack(ctx context.Context) error {
+	o := backup.Options{GoOn: os.Getenv("GO_ON") == "entries-may-be-lost"}
+	if text := os.Getenv("BACK_TO"); text != "" {
+		var err error
+		if o.BackTo, err = time.Parse(time.RFC3339, text); err != nil {
+			return errors.New("BACK_TO must look like 2026-12-23T10:30:00Z")
+		}
+	}
 	from := os.Getenv("PRESENT_DATABASE_URL")
 	if from == "" {
 		return errors.New("PRESENT_DATABASE_URL is missing: the database as it is now, or the word lost")
@@ -156,7 +164,7 @@ func playBack(ctx context.Context) error {
 		}
 		defer present.Close(ctx)
 	}
-	notes, err := backup.PlayBack(ctx, restored, present, os.Getenv("GO_ON") == "entries-may-be-lost")
+	notes, err := backup.PlayBack(ctx, restored, present, o)
 	if err != nil {
 		return err
 	}

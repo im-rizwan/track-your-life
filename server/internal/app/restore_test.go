@@ -15,6 +15,7 @@ import (
 
 	"muhasabah/server/internal/app"
 	"muhasabah/server/internal/backup"
+	"muhasabah/server/internal/platform"
 
 	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
@@ -121,7 +122,7 @@ func TestRestore(t *testing.T) {
 	}
 	present, err := pgx.Connect(ctx, databaseURL(w.name))
 	must(t, err)
-	notes, err := backup.PlayBack(ctx, restored, present, false)
+	notes, err := backup.PlayBack(ctx, restored, present, backup.Options{})
 	must(t, err)
 	t.Log(time.Since(started), notes)
 	if !slices.ContainsFunc(notes, func(s string) bool { return strings.HasPrefix(s, "1 accounts hold records") }) {
@@ -313,17 +314,22 @@ func putInto(t *testing.T, file string) *world {
 // playBack takes over what happened in present since, or nothing if that is lost. The world has no server yet.
 func (r *world) playBack(present *world, goOn bool) ([]string, error) {
 	r.t.Helper()
+	return r.playBackWith(present, backup.Options{GoOn: goOn})
+}
+
+func (r *world) playBackWith(present *world, o backup.Options) ([]string, error) {
+	r.t.Helper()
 	ctx := context.Background()
 	to, err := pgx.Connect(ctx, databaseURL(r.name))
 	must(r.t, err)
 	defer to.Close(ctx)
 	if present == nil {
-		return backup.PlayBack(ctx, to, nil, goOn)
+		return backup.PlayBack(ctx, to, nil, o)
 	}
 	from, err := pgx.Connect(ctx, databaseURL(present.name))
 	must(r.t, err)
 	defer from.Close(ctx)
-	return backup.PlayBack(ctx, to, from, goOn)
+	return backup.PlayBack(ctx, to, from, o)
 }
 
 func (r *world) begin() *world {
@@ -362,7 +368,7 @@ func TestAWrongCopyFirst(t *testing.T) {
 
 	notes, err := wrong.playBack(nil, false) // the first database is lost, or nobody would take a copy
 	must(t, err)
-	if !strings.Contains(notes[0], "This copy was made on") || !strings.Contains(notes[len(notes)-1], "3 accounts, 2 vaults, 0 boxes") {
+	if !strings.Contains(notes[0], "is as it was on") || !strings.Contains(notes[len(notes)-1], "3 accounts, 2 vaults, 0 boxes") {
 		t.Fatal(notes)
 	}
 	wrong.begin()
@@ -423,6 +429,263 @@ func TestAWrongCopyFirst(t *testing.T) {
 	p.signIn()
 	if d := p.send("GET", "/api/v2/vault", nil).is(200).data(); d["keyNumber"] != 3.0 || d["vaultId"] != vault {
 		t.Fatal(d)
+	}
+}
+
+// changePassword, changeEmail and erase are what somebody does in the app.
+func (p *person) changePassword(from, to string) {
+	p.w.t.Helper()
+	d := p.send("PUT", "/api/v1/auth/password", object{"currentPassword": from, "newPassword": to}).is(200).data()
+	p.access = d["tokens"].(object)["accessToken"].(string)
+}
+
+func (p *person) changeEmail(password, to string) {
+	p.w.t.Helper()
+	p.w.sql(`DELETE FROM platform.rate_limit`)
+	p.send("POST", "/api/v1/users/email/request", object{"newEmail": to, "password": password}).is(200)
+	list := p.w.mail.to(to)
+	p.send("POST", "/api/v1/users/email/confirm", object{"otp": list[len(list)-1].Code}).is(200)
+	p.email = to
+}
+
+func (p *person) erase(k key) {
+	p.w.t.Helper()
+	p.typesPassword()
+	p.send("POST", "/api/v2/vault/removal", nil, k.header()).is(200)
+}
+
+func (p *person) vaultIs(id string, k key) {
+	p.w.t.Helper()
+	d := p.send("GET", "/api/v2/vault", nil).is(200).data()
+	if d["vaultId"] != id || d["keyNumber"] != float64(k.number) {
+		p.w.t.Error("another vault or key: ", d["vaultId"], d["keyNumber"])
+		return
+	}
+	p.save(k, change(newID(), 0, k, box(4096))).saved()
+}
+
+// The first database is lost, an early copy comes back by mistake, and then the right one. The journal keeps
+// only the newest line about a password, an address or a vault. So one change is made before the early copy,
+// and one after it. An old line that is only in the present database must not undo the newer one.
+func TestAWrongCopyUndoesNothing(t *testing.T) {
+	const first, second, third = "First@12345", "Second@12345", "Third@12345"
+	w := start(t)
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	password, email, usesPassword := w.person(), w.person(), w.person()
+	password.changePassword(goodPassword, first)
+	usesPassword.changePassword(goodPassword, first)
+	email.changeEmail(goodPassword, "a_"+email.email)
+	usesEmail := w.person()
+	usesEmail.changeEmail(goodPassword, "a_"+usesEmail.email)
+	erased, _, erasedKey := w.withVault()
+	anew, _, anewKey := w.withVault()
+	key1, keyVault, k1 := w.withVault()
+	stops, stopsVault, stopsKey := w.withVault() // a removal waits, and is stopped after the early copy
+	stops.send("POST", "/api/v2/vault/removal", nil).is(202)
+	early := w.openCopy(pair)
+
+	password.changePassword(first, second)
+	usesPassword.changePassword(first, second)
+	email.changeEmail(goodPassword, "b_"+email.email)
+	usesEmail.changeEmail(goodPassword, "b_"+usesEmail.email)
+	erased.erase(erasedKey)
+	anew.erase(anewKey)
+	newVault, newVaultKey := platform.NewUUID(), newKey(1)
+	anew.send("PUT", "/api/v2/vault", setup(newVault, newVaultKey)).is(201)
+	anew.save(newVaultKey, change(newID(), 0, newVaultKey, box(4096))).saved()
+	k2 := newKey(2)
+	_, a := key1.changeKey(k1, k2, wrap(), nil)
+	a.is(200)
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(stopsVault, stopsKey)).is(200)
+	late := w.openCopy(pair)
+
+	wrong := putInto(t, early)
+	_, err = wrong.playBack(nil, false)
+	must(t, err)
+	wrong.begin()
+	// Some people do something on the wrong copy, and that is the newest then.
+	usesPassword.w, usesEmail.w = wrong, wrong
+	wrong.login(usesPassword.email, first).is(200)
+	in := wrong.login(usesPassword.email, first).data()
+	usesPassword.access = in["tokens"].(object)["accessToken"].(string)
+	usesPassword.changePassword(first, third)
+	usesEmail.email = strings.TrimPrefix(usesEmail.email, "b_")
+	usesEmail.signIn()
+	usesEmail.changeEmail(goodPassword, "c_"+usesEmail.email)
+	// Somebody signs up, with a vault. Somebody else takes an address that the right copy has too.
+	comes, comesVault, comesKey := wrong.withVault()
+	number, code := wrong.signUp(email.email, strangers)
+	wrong.confirm(email.email, number, code).is(200)
+	// And somebody without the key asks to erase.
+	asks, _, _ := wrong.withVault()
+	asks.send("POST", "/api/v2/vault/removal", nil).is(202)
+
+	right := putInto(t, late)
+	notes, err := right.playBack(wrong, false) // nobody made a new key on the wrong copy, so it doesn't stop
+	must(t, err)
+	t.Log(notes)
+	said := strings.Join(notes, "\n")
+	for _, part := range []string{"2 accounts signed up since", "1 accounts signed up since with an address", "1 wishes"} {
+		if !strings.Contains(said, part) {
+			t.Errorf("it doesn't say: %s", part)
+		}
+	}
+	right.begin()
+	for _, x := range []struct {
+		who                  *person
+		password, notAnyMore string
+	}{{password, second, first}, {usesPassword, third, second}, {email, goodPassword, first}, {usesEmail, goodPassword, first}} {
+		right.login(x.who.email, x.password).is(200)
+		right.login(x.who.email, x.notAnyMore).is(401)
+	}
+	right.login(strings.TrimPrefix(email.email, "b_"), goodPassword).is(401)
+	right.login("b_"+strings.TrimPrefix(usesEmail.email, "c_"), goodPassword).is(401)
+	for _, p := range []*person{erased, anew, key1, stops, comes, asks} {
+		p.w = right
+		p.signIn()
+	}
+	erased.send("GET", "/api/v2/vault", nil).is(404)
+	anew.vaultIs(newVault, newVaultKey)
+	key1.vaultIs(keyVault, k2)
+	comes.vaultIs(comesVault, comesKey)
+	if key1.save(k1, change(newID(), 0, k1, box(4096))).is(403); stops.send("GET", "/api/v2/vault", nil).is(200).data()["removalDue"] != nil {
+		t.Error("a removal that was stopped is back")
+	}
+	stops.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
+	if asks.send("GET", "/api/v2/vault", nil).is(200).data()["removalDue"] == nil {
+		t.Error("a removal that was asked for is forgotten")
+	}
+	willBeErased := func(p *person) (n int) {
+		for _, l := range right.mail.to(p.email) {
+			if strings.Contains(l.Subject, "will be erased") {
+				n++
+			}
+		}
+		return n
+	}
+	if right.sendMail(); willBeErased(asks) != 1 || willBeErased(stops) != 0 {
+		t.Error("the notices are wrong")
+	}
+
+	// Once people use it, nobody makes it ready a second time: that would undo what they did.
+	password.w = right
+	d := right.login(password.email, second).data()
+	password.access = d["tokens"].(object)["accessToken"].(string)
+	password.changePassword(second, "Fourth@12345")
+	right.stop()
+	right.db.Close()
+	if _, err := right.playBack(wrong, true); err == nil || !strings.Contains(err.Error(), "ready already") {
+		t.Fatal(err)
+	}
+	if _, err := right.playBackTo(wrong, time.Now()); err == nil || !strings.Contains(err.Error(), "ready with that present one already") {
+		t.Fatal(err)
+	}
+}
+
+func (r *world) playBackTo(present *world, moment time.Time) ([]string, error) {
+	r.t.Helper()
+	return r.playBackWith(present, backup.Options{BackTo: moment})
+}
+
+// Somebody erased their vault and began another, and then, on the wrong copy, got a new key for the old one.
+// Neither may be mixed with the other.
+func TestTwoVaultsInTwoLives(t *testing.T) {
+	w := start(t)
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	p, vault, k := w.withVault()
+	q, qVault, qKey := w.withVault() // gets another key 2 in each life
+	early := w.openCopy(pair)
+	p.erase(k)
+	other := newKey(1)
+	p.send("PUT", "/api/v2/vault", setup(platform.NewUUID(), other)).is(201)
+	p.save(other, change(newID(), 0, other, box(4096))).saved()
+	_, a := q.changeKey(qKey, newKey(2), wrap(), box(4096), ready(newID(), box(4096)))
+	a.is(200)
+	late := w.openCopy(pair)
+
+	wrong := putInto(t, early)
+	_, err = wrong.playBack(nil, false)
+	must(t, err)
+	wrong.begin()
+	p.w, q.w = wrong, wrong
+	p.signIn()
+	q.signIn()
+	k2, qKey2 := newKey(2), newKey(2)
+	_, a = p.changeKey(k, k2, wrap(), nil)
+	a.is(200)
+	_, a = q.changeKey(qKey, qKey2, wrap(), nil)
+	a.is(200)
+
+	right := putInto(t, late)
+	if _, err = right.playBack(wrong, false); err == nil || !strings.Contains(err.Error(), p.email) || !strings.Contains(err.Error(), q.email) {
+		t.Fatal(err)
+	}
+	_, err = right.playBack(wrong, true)
+	must(t, err)
+	right.begin()
+	for _, x := range []struct {
+		*person
+		vault string
+		k     key
+	}{{p, vault, k2}, {q, qVault, qKey2}} {
+		x.w = right
+		x.signIn()
+		if list, _ := x.all("0"); len(list) != 0 {
+			t.Error("a box that no key of theirs opens")
+		}
+		x.vaultIs(x.vault, x.k)
+	}
+}
+
+// Neon can take a database back in time by itself. Then only a person knows to which moment.
+func TestTakenBackByNeon(t *testing.T) {
+	w := start(t)
+	p, _, k := w.withVault()
+	back := &world{t: t, name: "go_" + short() + "_test", mail: &mailbox{}, logs: &syncBuffer{}}
+	branch := func(from, to *world) time.Time {
+		from.stop()
+		from.db.Close()
+		admin, err := pgx.Connect(context.Background(), postgres)
+		must(t, err)
+		defer admin.Close(context.Background())
+		_, err = admin.Exec(context.Background(), `CREATE DATABASE `+to.name+` TEMPLATE `+from.name)
+		must(t, err)
+		t.Cleanup(func() {
+			if admin, err := pgx.Connect(context.Background(), postgres); err == nil {
+				admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+to.name+` WITH (FORCE)`)
+				admin.Close(context.Background())
+			}
+		})
+		moment := time.Now()
+		from.begin()
+		return moment
+	}
+	moment := branch(w, back)
+	second := &world{t: t, name: "go_" + short() + "_test", mail: &mailbox{}, logs: &syncBuffer{}}
+	p.signIn()
+	p.save(k, change(newID(), 0, k, box(4096))).saved() // leaves no line in the journal, and no job ran
+	later := branch(w, second)
+
+	if _, err := back.playBack(w, false); err == nil || !strings.Contains(err.Error(), "BACK_TO") {
+		t.Fatal("it didn't ask for the moment", err)
+	}
+	for _, wrong := range []time.Time{moment.Add(-time.Hour), time.Now().Add(time.Hour)} {
+		if _, err := back.playBackTo(w, wrong); err == nil || !strings.Contains(err.Error(), "can't be right") {
+			t.Fatal(err)
+		}
+	}
+	_, err := back.playBackTo(w, moment)
+	must(t, err)
+	back.begin()
+	p.w = back
+	p.signIn()
+	_, a := p.changeKey(k, newKey(2), wrap(), nil)
+	a.is(200)
+	// The second try goes to a later moment. What was saved between the two would be hidden.
+	if _, err := second.playBackTo(back, later); err == nil || !strings.Contains(err.Error(), p.email) {
+		t.Fatal("it didn't see that they parted", err)
 	}
 }
 
@@ -514,7 +777,7 @@ func TestPlayBackRefusesARunningServer(t *testing.T) {
 	db, err := pgx.Connect(context.Background(), databaseURL(w.name))
 	must(t, err)
 	defer db.Close(context.Background())
-	if _, err := backup.PlayBack(context.Background(), db, nil, false); err == nil {
+	if _, err := backup.PlayBack(context.Background(), db, nil, backup.Options{}); err == nil {
 		t.Fatal("the server was still running")
 	}
 }

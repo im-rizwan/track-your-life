@@ -110,9 +110,13 @@ TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-�
 
 `PRESENT_DATABASE_URL` is the database as it is now. From there the command reads what a restore must not undo: deleted accounts, new passwords, new keys, stopped removals. If that database is lost, set it to the word `lost`. Those things since the copy are then undone, and you should tell people.
 
-**If a wrong copy was already brought back and people have used it,** bring the right one back the same way, with the database they use now as `PRESENT_DATABASE_URL`. What happened in both is joined. But if somebody made a new key in between, `restore` stops and names them: their devices take in nothing that is locked with an earlier key, so entries that only the right copy has would be there and never be shown. It says what to do. The server doesn't start on a copy that `backup` hasn't made ready.
+**If a wrong copy was already brought back and people have used it,** bring the right one back the same way, with the database they use now as `PRESENT_DATABASE_URL`. Of each password, address and key the newest counts, and who signed up or asked for something since is taken over. But if somebody made a new key or a new vault on the wrong copy, `restore` stops and names them: their devices take in nothing that is locked with an earlier key, so entries that only the right copy has would be lost or never be shown. It says what to do.
 
-**If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept. Never start the server before that.
+**The server doesn't start** on a copy that `backup` hasn't made ready.
+
+**If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept, and `BACK_TO=2026-12-23T10:30:00Z` being the moment you chose there. Never start the server before that, and run it only once: afterwards people use the database, and a second time would undo what they did. It refuses when it sees that.
+
+**What a restore can't bring back:** entries that were neither in the copy nor on any phone that is still there. An account that signed up since with an address that another account has in the copy. And if the present database is lost, everything since the copy: deleted accounts are back, earlier passwords work again, and whoever signed up is gone.
 
 **If the app made a mistake with someone's new key:** what was there before is set aside for 7 days, at most two: the first of those days and the newest. When they ask for it:
 

@@ -83,6 +83,9 @@ func putBack(ctx context.Context, tx pgx.Tx, v *vaultRow, number int) error {
 			return err
 		}
 	}
-	_, err := noteKeys(ctx, tx, v.user)
+	if _, err := noteKeys(ctx, tx, v.user); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE platform.meta SET copy_wanted_at = now()`) // as after every new key
 	return err
 }

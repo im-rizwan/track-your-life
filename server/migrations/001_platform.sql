@@ -27,7 +27,8 @@ CREATE TABLE platform.meta (
   one            boolean PRIMARY KEY DEFAULT true CHECK (one),
   generation     uuid NOT NULL DEFAULT gen_random_uuid(),
   copy_wanted_at timestamptz,  -- since then a copy should be made soon, see cmd/backup
-  copied_at      timestamptz   -- only in a copy: when it was made. The server doesn't start on it until `backup` has made it ready
+  copied_at      timestamptz,  -- only in a copy: when it was made. The server doesn't start on it until `backup` has made it ready
+  joined_with    uuid          -- the generation of the database whose last changes a restore has taken over
 );
 
 -- What this database was before a restore brought it back, and up to when it still holds all of that. With it
