@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,7 @@ func TestRestore(t *testing.T) {
 	pair, err := age.GenerateX25519Identity()
 	must(t, err)
 	var copied bytes.Buffer
-	must(t, backup.Copy(ctx, databaseURL(w.name), pair.Recipient().String(), &copied))
+	must(t, w.copy(pair.Recipient().String(), &copied))
 
 	// Today.
 	last := keeps.save(keepsKey, change(changed, 1, keepsKey, box(4096))).saved()
@@ -242,7 +243,6 @@ func TestRestore(t *testing.T) {
 // writes them as they lie in the file, and the one that was saved last lies last.
 func TestACopyDoesNotShowWhoSavedFirst(t *testing.T) {
 	w := start(t)
-	ctx := context.Background()
 	type saver struct {
 		*person
 		k     key
@@ -285,7 +285,7 @@ func TestACopyDoesNotShowWhoSavedFirst(t *testing.T) {
 	pair, err := age.GenerateX25519Identity()
 	must(t, err)
 	var locked, copied bytes.Buffer
-	must(t, backup.Copy(ctx, databaseURL(w.name), pair.Recipient().String(), &locked))
+	must(t, w.copy(pair.Recipient().String(), &locked))
 	must(t, backup.Unlock(&locked, pair.String(), &copied))
 	cmd := exec.Command("pg_restore", "--file=-")
 	cmd.Stdin = &copied
@@ -330,6 +330,20 @@ func TestPlayBackRefusesARunningServer(t *testing.T) {
 	if _, err := backup.PlayBack(context.Background(), db, nil); err == nil {
 		t.Fatal("the server was still running")
 	}
+}
+
+// copy makes a nightly copy, as the user who can change nothing, with a work database of its own.
+func (w *world) copy(publicKey string, out io.Writer) error {
+	w.t.Helper()
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, postgres)
+	must(w.t, err)
+	defer admin.Close(ctx)
+	work := "go_work_" + short() + "_test"
+	_, err = admin.Exec(ctx, `CREATE DATABASE `+work)
+	must(w.t, err)
+	defer admin.Exec(ctx, `DROP DATABASE `+work+` WITH (FORCE)`)
+	return backup.Copy(ctx, strings.Replace(databaseURL(w.name), "test_user:test_password", "copies_app:test_password", 1), databaseURL(work), publicKey, out)
 }
 
 func copyKey(t *testing.T) string {

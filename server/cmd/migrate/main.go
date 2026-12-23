@@ -1,10 +1,11 @@
-// migrate brings the database up to date and sets the passwords of the five database users.
+// migrate brings the database up to date and sets the passwords of the six database users.
 // It is its own step before a release. The server itself never changes the shape of the database.
 //
-//	DATABASE_URL    the owner of the database (not one of the five users)
-//	PASSWORD_ACCOUNTS, PASSWORD_VAULT, PASSWORD_CATALOGUE, PASSWORD_MAIL, PASSWORD_PLATFORM
+//	DATABASE_URL    the owner of the database (not one of the six users)
+//	PASSWORD_ACCOUNTS, PASSWORD_VAULT, PASSWORD_CATALOGUE, PASSWORD_MAIL, PASSWORD_PLATFORM,
+//	PASSWORD_COPIES
 //	                their passwords. Leave one out to keep the present one
-//	MODE=test       gives all five the password in DATABASE_URL
+//	MODE=test       gives all six the password in DATABASE_URL
 package main
 
 import (

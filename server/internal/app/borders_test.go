@@ -50,6 +50,17 @@ func TestEachPartOpensOnlyItsTables(t *testing.T) {
 		"mail_app":      {"mail.outbox", "mail.sent", "platform.job_run"},
 		"platform_app":  {"platform.job_run", "platform.meta", "platform.rate_limit"},
 	}
+	// Whoever makes the copies reads everything, and changes nothing.
+	rows, err := w.db.Query(ctx, `SELECT schemaname || '.' || tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')`)
+	must(t, err)
+	may["copies_app"], err = pgx.CollectRows(rows, pgx.RowTo[string])
+	must(t, err)
+	if one[bool](w, `SELECT bool_or(has_table_privilege('copies_app', format('%I.%I', schemaname, tablename), 'INSERT, UPDATE, DELETE, TRUNCATE'))
+		OR bool_or(has_schema_privilege('copies_app', schemaname, 'CREATE')) OR has_function_privilege('copies_app', 'accounts.delete_user(text)', 'EXECUTE')
+		OR has_function_privilege('copies_app', 'platform.note(text, text, jsonb)', 'EXECUTE')
+		FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')`) {
+		t.Error("whoever makes the copies can change something")
+	}
 	for _, user := range platform.PartUsers {
 		rows, err := w.db.Query(ctx, `SELECT c.oid::regclass::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 			WHERE c.relkind IN ('r', 'v', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema')

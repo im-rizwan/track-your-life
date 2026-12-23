@@ -402,7 +402,7 @@ func replaceVault(ctx context.Context, tx pgx.Tx, v *vaultRow, n *nextRow, want 
 	if n.previousWrap == nil {
 		// A browser made this key and has no way to the one before. An earlier copy of the database could
 		// never be opened with the new code, so a new copy should be made soon.
-		if _, err := tx.Exec(ctx, `UPDATE platform.meta SET copy_wanted = true WHERE NOT copy_wanted`); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE platform.meta SET copy_wanted_at = now()`); err != nil {
 			return err
 		}
 	}

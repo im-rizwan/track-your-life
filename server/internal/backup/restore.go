@@ -29,7 +29,7 @@ func Restore(ctx context.Context, database, copyFile string) error {
 	if tables > 0 {
 		return errors.New("this database isn't empty. A copy goes only into a new one")
 	}
-	// The five users belong to the whole Postgres, not to the copy. Run migrate afterwards to set their passwords.
+	// The six users belong to the whole Postgres, not to the copy. Run migrate afterwards to set their passwords.
 	for _, user := range platform.PartUsers {
 		var exists bool
 		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, user).Scan(&exists); err != nil {

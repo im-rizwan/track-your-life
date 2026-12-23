@@ -56,5 +56,5 @@ func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error)
 	return ran, nil
 }
 
-// PartUsers are the database users that the parts sign in with.
-var PartUsers = []string{"accounts_app", "vault_app", "catalogue_app", "mail_app", "platform_app"}
+// PartUsers are the database users that the parts sign in with, and the one that makes copies.
+var PartUsers = []string{"accounts_app", "vault_app", "catalogue_app", "mail_app", "platform_app", "copies_app"}

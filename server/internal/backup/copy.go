@@ -1,7 +1,6 @@
 // Package backup makes locked copies of the whole database and brings one back.
 //
-// It is used by hand or once a night by the command in cmd/backup, never by the running server. It
-// signs in as the owner of the database, because a copy holds the tables of every part.
+// It is used once a night, or by hand, through the command in cmd/backup, never by the running server.
 package backup
 
 import (
@@ -13,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
@@ -32,73 +32,61 @@ var inOrder = [][2]string{
 }
 
 // Copy writes the whole database to out, locked for the one who holds the secret half of the key.
-func Copy(ctx context.Context, database, publicKey string, out io.Writer) error {
+//
+// database needs only the user copies_app, who can change nothing. work is an empty database on the computer
+// where this runs. The tables are put in order there, so the real one is never held up.
+func Copy(ctx context.Context, database, work, publicKey string, out io.Writer) error {
 	to, err := age.ParseX25519Recipient(strings.TrimSpace(publicKey))
 	if err != nil {
 		return errors.New("BACKUP_KEY is not a public key (it starts with age1)")
 	}
-	// Before the copy, so that a wish that comes while it is made isn't lost.
-	if err := wantCopy(ctx, database, false); err != nil {
-		return err
-	}
-	if err := copyAll(ctx, database, to, out); err != nil {
-		return errors.Join(err, wantCopy(context.WithoutCancel(ctx), database, true))
-	}
-	return nil
-}
-
-func wantCopy(ctx context.Context, database string, wanted bool) error {
-	db, err := pgx.Connect(ctx, database)
+	open, err := os.CreateTemp("", "copy")
 	if err != nil {
 		return err
 	}
-	defer db.Close(context.WithoutCancel(ctx))
-	_, err = db.Exec(ctx, `UPDATE platform.meta SET copy_wanted = $1`, wanted)
-	return err
-}
-
-// Wanted says whether a copy should be made now, without waiting for the night. The server asks for one
-// after somebody made a new key in a browser: earlier copies can't be opened with their new code.
-func Wanted(ctx context.Context, database string) (wanted bool, err error) {
-	db, err := pgx.Connect(ctx, database)
-	if err != nil {
-		return false, err
+	defer os.Remove(open.Name())
+	defer open.Close()
+	args := []string{"--format=custom", "--compress=none", "--no-owner", "--lock-wait-timeout=30s"}
+	for _, table := range leftOut {
+		args = append(args, "--exclude-table-data="+table)
 	}
-	defer db.Close(ctx)
-	err = db.QueryRow(ctx, `SELECT copy_wanted FROM platform.meta`).Scan(&wanted)
-	return wanted, err
-}
-
-func copyAll(ctx context.Context, database string, to age.Recipient, out io.Writer) error {
-	if err := putInOrder(ctx, database); err != nil {
+	if err := tool(ctx, database, nil, open, "pg_dump", args...); err != nil {
+		return err
+	}
+	if err := Restore(ctx, work, open.Name()); err != nil {
+		return fmt.Errorf("the work database: %w", err)
+	}
+	if err := putInOrder(ctx, work); err != nil {
 		return fmt.Errorf("the tables could not be put in order: %w", err)
 	}
 	locked, err := age.Encrypt(out, to)
 	if err != nil {
 		return err
 	}
-	args := []string{"--format=custom", "--no-owner", "--lock-wait-timeout=30s"}
-	for _, table := range leftOut {
-		args = append(args, "--exclude-table-data="+table)
-	}
-	if err := tool(ctx, database, nil, locked, "pg_dump", args...); err != nil {
+	if err := tool(ctx, work, nil, locked, "pg_dump", "--format=custom", "--no-owner"); err != nil {
 		return err
 	}
 	return locked.Close() // writes the last piece; without it the copy can't be opened
 }
 
-// putInOrder rewrites the tables, one after the other. Meanwhile nobody can read or save in that one, and
-// it needs as much room again. On the free database that is a moment and little room, because a copy a
-// night allows it no more than about 150 MB anyway (README.md).
+// Wanted says whether the server has asked for a copy since the last one. It does that after somebody made
+// a new key in a browser: earlier copies can't be opened with their new code.
+func Wanted(ctx context.Context, database string, last time.Time) (wanted bool, err error) {
+	db, err := pgx.Connect(ctx, database)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close(ctx)
+	err = db.QueryRow(ctx, `SELECT coalesce(copy_wanted_at > $1, false) FROM platform.meta`, last).Scan(&wanted)
+	return wanted, err
+}
+
 func putInOrder(ctx context.Context, database string) error {
 	db, err := pgx.Connect(ctx, database)
 	if err != nil {
 		return err
 	}
 	defer db.Close(ctx)
-	if _, err := db.Exec(ctx, `SET lock_timeout = '30s'`); err != nil {
-		return err
-	}
 	for _, x := range inOrder {
 		if _, err := db.Exec(ctx, `CLUSTER `+x[0]+` USING `+x[1]); err != nil {
 			return err

@@ -3,7 +3,7 @@
 DO $$
 DECLARE part text;
 BEGIN
-  FOREACH part IN ARRAY ARRAY['accounts_app','vault_app','catalogue_app','mail_app','platform_app'] LOOP
+  FOREACH part IN ARRAY ARRAY['accounts_app','vault_app','catalogue_app','mail_app','platform_app','copies_app'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = part) THEN
       EXECUTE format('CREATE ROLE %I LOGIN', part);
     END IF;
@@ -24,9 +24,9 @@ CREATE INDEX ON platform.rate_limit (window_start);
 
 -- Changed after a restore from a backup, so that devices read everything again.
 CREATE TABLE platform.meta (
-  one         boolean PRIMARY KEY DEFAULT true CHECK (one),
-  generation  uuid NOT NULL DEFAULT gen_random_uuid(),
-  copy_wanted boolean NOT NULL DEFAULT false   -- a nightly copy should be made soon, see cmd/backup
+  one            boolean PRIMARY KEY DEFAULT true CHECK (one),
+  generation     uuid NOT NULL DEFAULT gen_random_uuid(),
+  copy_wanted_at timestamptz   -- since then a copy should be made soon, see cmd/backup
 );
 INSERT INTO platform.meta DEFAULT VALUES;
 
@@ -71,4 +71,4 @@ END $$;
 REVOKE ALL ON FUNCTION platform.note(text, text, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform.note(text, text, jsonb) TO accounts_app, vault_app;
 GRANT SELECT ON platform.meta TO platform_app, vault_app;
-GRANT UPDATE (copy_wanted) ON platform.meta TO vault_app;
+GRANT UPDATE (copy_wanted_at) ON platform.meta TO vault_app;

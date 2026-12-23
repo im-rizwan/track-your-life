@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -443,7 +444,8 @@ func TestACopyIsWanted(t *testing.T) {
 	w := start(t)
 	ctx := context.Background()
 	p, _, k := w.withVault()
-	wanted := func() bool { x, err := backup.Wanted(ctx, databaseURL(w.name)); must(t, err); return x }
+	last := one[time.Time](w, `SELECT now()`)
+	wanted := func() bool { x, err := backup.Wanted(ctx, databaseURL(w.name), last); must(t, err); return x }
 	k2, k3 := newKey(2), newKey(3)
 	_, a := p.changeKey(k, k2, wrap(), nil)
 	if a.is(200); wanted() {
@@ -453,12 +455,12 @@ func TestACopyIsWanted(t *testing.T) {
 	if a.is(200); !wanted() {
 		t.Fatal("no copy is wanted")
 	}
-	if backup.Copy(ctx, databaseURL(w.name), "not a key", nil) == nil || !wanted() {
-		t.Fatal("a copy that failed doesn't count")
-	}
-	must(t, backup.Copy(ctx, databaseURL(w.name), copyKey(t), &strings.Builder{}))
+	last = one[time.Time](w, `SELECT now()`)
 	if wanted() {
 		t.Fatal("there is one now")
+	}
+	if w.copy("not a key", io.Discard) == nil {
+		t.Fatal("copied without a key")
 	}
 }
 

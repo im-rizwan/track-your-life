@@ -184,7 +184,7 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 	pair, err := age.GenerateX25519Identity()
 	must(t, err)
 	var locked, copied bytes.Buffer
-	must(t, backup.Copy(context.Background(), databaseURL(w.name), pair.Recipient().String(), &locked))
+	must(t, w.copy(pair.Recipient().String(), &locked))
 	must(t, backup.Unlock(&locked, pair.String(), &copied))
 	cmd := exec.Command("pg_restore", "--file=-")
 	cmd.Stdin = &copied

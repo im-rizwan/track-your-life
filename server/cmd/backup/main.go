@@ -2,8 +2,10 @@
 //
 //	backup key                 makes a new pair of keys. The public half may be anywhere. The secret
 //	                           half belongs in a password manager: without it no copy can be opened
-//	backup copy FILE           DATABASE_URL, BACKUP_KEY (the public half)
-//	backup wanted              DATABASE_URL. Says yes when the server asks for a copy before the night, else no
+//	backup copy FILE           DATABASE_URL (the user copies_app), BACKUP_KEY (the public half), and
+//	                           WORK_DATABASE_URL, an empty database on this computer
+//	backup wanted TIME         DATABASE_URL. Says yes when the server has asked for a copy since the last one,
+//	                           which was made at TIME (2027-01-31T02:00:00Z), else no
 //	backup restore FILE        TO_DATABASE_URL (new and empty), PRESENT_DATABASE_URL, BACKUP_SECRET_KEY
 //	backup play-back           TO_DATABASE_URL, PRESENT_DATABASE_URL: after Neon itself took the database
 //	                           back in time. PRESENT_DATABASE_URL is the branch that it keeps of before
@@ -49,8 +51,12 @@ func run(args []string) error {
 		return nil
 	case len(args) == 2 && args[0] == "copy":
 		return makeCopy(ctx, args[1])
-	case len(args) == 1 && args[0] == "wanted":
-		wanted, err := backup.Wanted(ctx, os.Getenv("DATABASE_URL"))
+	case len(args) == 2 && args[0] == "wanted":
+		last, err := time.Parse(time.RFC3339, args[1])
+		if err != nil {
+			return err
+		}
+		wanted, err := backup.Wanted(ctx, os.Getenv("DATABASE_URL"), last)
 		if err == nil {
 			fmt.Println(map[bool]string{true: "yes", false: "no"}[wanted])
 		}
@@ -62,7 +68,7 @@ func run(args []string) error {
 	case len(args) == 1 && args[0] == "play-back":
 		return playBack(ctx)
 	}
-	return errors.New("use: backup key | copy FILE | wanted | restore FILE | play-back | put-back EMAIL 1|2")
+	return errors.New("use: backup key | copy FILE | wanted TIME | restore FILE | play-back | put-back EMAIL 1|2")
 }
 
 // makeCopy writes beside the file first, so that a copy that failed halfway never looks like one.
@@ -72,7 +78,7 @@ func makeCopy(ctx context.Context, name string) error {
 		return err
 	}
 	defer os.Remove(name + ".part")
-	if err := backup.Copy(ctx, os.Getenv("DATABASE_URL"), os.Getenv("BACKUP_KEY"), out); err != nil {
+	if err := backup.Copy(ctx, os.Getenv("DATABASE_URL"), os.Getenv("WORK_DATABASE_URL"), os.Getenv("BACKUP_KEY"), out); err != nil {
 		return err
 	}
 	if err := out.Close(); err != nil {
@@ -142,6 +148,6 @@ func playBack(ctx context.Context) error {
 	for _, note := range notes {
 		fmt.Println(note)
 	}
-	fmt.Println("Ready. Run migrate next, for the passwords of the five users, and then start the server on it.")
+	fmt.Println("Ready. Run migrate next, for the passwords of the six users, and then start the server on it.")
 	return nil
 }

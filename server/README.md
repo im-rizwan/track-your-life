@@ -73,7 +73,7 @@ Secrets are only in the hosting company's settings. This repository is public.
 
 ## Go live
 
-1. **Tables first.** They are never changed while the server starts. Set `DATABASE_URL` to the owner's address and `PASSWORD_ACCOUNTS`, `PASSWORD_VAULT`, `PASSWORD_CATALOGUE`, `PASSWORD_MAIL` and `PASSWORD_PLATFORM` to five new random passwords, then `go run ./cmd/migrate`. Running it again changes nothing.
+1. **Tables first.** They are never changed while the server starts. Set `DATABASE_URL` to the owner's address and `PASSWORD_ACCOUNTS`, `PASSWORD_VAULT`, `PASSWORD_CATALOGUE`, `PASSWORD_MAIL`, `PASSWORD_PLATFORM` and `PASSWORD_COPIES` to six new random passwords, then `go run ./cmd/migrate`. Running it again changes nothing.
 2. **Then the server.** At Render: a web service from the `Dockerfile` in this folder, health check `/health`, automatic releases off.
 3. **Count the proxies.** Open `/api/v2/app` once in a browser. The line for it in the log says `"proxies": n`. Set `TRUSTED_PROXIES` to that number. If it is too low, strangers share one limit. If it is too high, anyone can make up an address.
 4. **A change to the tables** is a new file with the next number. Add first, use it in the next release, remove in the one after. The version before must still work, because going back means starting that one again.
@@ -83,14 +83,16 @@ Secrets are only in the hosting company's settings. This repository is public.
 `go run ./cmd/backup key` makes two keys once. The public one makes copies. The secret one opens them and belongs in a password manager, never on the server.
 
 ```bash
-DATABASE_URL=… BACKUP_KEY=age1… go run ./cmd/backup copy muhasabah.age
+DATABASE_URL=… WORK_DATABASE_URL=… BACKUP_KEY=age1… go run ./cmd/backup copy muhasabah.age
 ```
 
 **Never keep a copy longer than four weeks.** Several copies side by side show on which of those days somebody opened the app. One alone doesn't. Seven nightly ones are enough.
 
-The command first puts five tables in order (`CLUSTER`). As they lie in the file, the last row is the one that was saved last, and a copy would show that. Each table is closed for a moment meanwhile and needs as much room again. A copy a night takes the whole size out of Neon's free 5 GB a month, so there it allows a database of about 150 MB.
+`DATABASE_URL` is the address with the user `copies_app`, who can read everything and change nothing. `WORK_DATABASE_URL` is an empty database on the computer where the command runs. There five tables are put in order before the copy is written. As they lie in the file, the last row is the one that was saved last, and a copy would show that.
 
-**`backup wanted`** says `yes` when the server asks for a copy before the night: somebody made a new key in a browser, and earlier copies can't be opened with their new code. Whatever makes the nightly copies should ask that now and then.
+A private repository, `muhasabah-backups`, does all this every night. A copy a night takes the whole size out of Neon's free 5 GB a month, so there it allows a database of about 150 MB.
+
+**`backup wanted TIME`** says `yes` when the server has asked for a copy since the last one, made at `TIME`: somebody made a new key in a browser, and earlier copies can't be opened with their new code. The nightly job asks that every six hours.
 
 **To bring a copy back:** stop the server. Make a new, empty database. Then:
 
@@ -100,7 +102,7 @@ TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-�
 
 `PRESENT_DATABASE_URL` is the database as it is now. From there the command reads what a restore must not undo: deleted accounts, new passwords, new keys, stopped removals. If that database is lost, set it to the word `lost`. Those things since the copy are then undone, and you should tell people.
 
-Then run `migrate` for the five passwords, point the settings at the new database and start the server. Everyone signs in again, and phones send whatever the copy was missing by themselves.
+Then run `migrate` for the six passwords, point the settings at the new database and start the server. Everyone signs in again, and phones send whatever the copy was missing by themselves.
 
 **If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept. Never start the server before that.
 
