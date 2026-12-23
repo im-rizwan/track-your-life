@@ -284,7 +284,7 @@ paths:
       tags:
       - Accounts
       summary: Initiate password reset
-      description: Send password reset OTP to user's email If the email cannot be sent, the answer is still
+      description: Send password reset OTP to user's email. If the email cannot be sent, the answer is still
         this 200, and the failure is only logged.
       requestBody:
         required: true
@@ -331,7 +331,7 @@ paths:
       tags:
       - Accounts
       summary: Resend password reset OTP
-      description: Send a new password reset OTP to the user's email If the email cannot be sent, the answer is still
+      description: Send a new password reset OTP to the user's email. If the email cannot be sent, the answer is still
         this 200, and the failure is only logged.
       requestBody:
         required: true
@@ -895,10 +895,8 @@ paths:
       tags:
       - Accounts
       summary: Confirm account deletion with the emailed code
-      description: Deletes the account and everything in it. For an account with a vault:
-        with the write token it happens at once (200). Without it, it happens 14 days later (202), an email goes
-        out first, and `DELETE /v2/vault/removal` stops it, with the key. For 30 days after a device with the key
-        has stopped one, it gets 409 `REMOVAL_HELD`. An account without a vault is deleted at once.
+      description: |-
+        Deletes the account and everything in it. For an account with a vault: with the write token it happens at once (200). Without it, it happens 14 days later (202), an email goes out first, and `DELETE /v2/vault/removal` stops it, with the key. For 30 days after a device with the key has stopped one, it gets 409 `REMOVAL_HELD`. An account without a vault is deleted at once.
       security:
       - BearerAuth: []
       - BearerAuth: []

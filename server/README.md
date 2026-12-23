@@ -1,0 +1,118 @@
+# The Muhasabah server
+
+This server keeps two things: who somebody is, and their entries as locked boxes. It can't open a box. Phones and browsers lock everything before they send it, and only they have the key.
+
+It is written in Go, as one program in separate parts. You don't need to know Go well to look after it. Start with "When something is wrong" if something is wrong.
+
+## What it does
+
+| Part | Folder | Job |
+| --- | --- | --- |
+| **Accounts** | `internal/accounts` | Email, password, signed-in devices, emailed codes, deleting an account |
+| **Vault** | `internal/vault` | Locked boxes, their older copies, wrapped keys, transfer codes, waiting removals |
+| **Catalogue** | `internal/catalogue` | What is the same for everyone: surahs, countries, starter lists, the oldest app that still works |
+| **Mail** | `internal/mail` | Emails with codes, and notices that wait in a list until they are sent |
+| **Platform** | `internal/platform` | Settings, logs, limits, the database connection. No rules of the product |
+| | `internal/app` | Puts the parts together. All tests are here, because they talk to the whole server |
+| | `internal/backup` | Locked copies of the database, and bringing one back |
+| | `migrations` | The tables, in the order they are made |
+| | `openapi.yaml` | Every request with its answers. A test compares it with the server |
+
+A part never imports another part, and signs in to the database with a user of its own that can open only its own tables. Tests check both.
+
+## The rules that must not be broken
+
+1. **No key, no recovery code and nothing readable from an entry may ever reach this server.** Not in a request, a table, a log, an email or a copy. `internal/app/private_test.go` looks for them everywhere. If you add a column, a log line or a field, that test and its lists come first.
+2. **Nothing private in an address.** The hosting company logs addresses. Ids and cursors go in headers.
+3. **No time beside a record,** only the day. Times would show when somebody prays.
+4. **Never keep the server awake on purpose** while it is on a free plan: no "is it up?" service that calls every few minutes.
+
+## Run it on your computer
+
+You need Go (the version in `go.mod`) and a Postgres, version 16 or 17, with its programs `pg_dump` and `pg_restore`.
+
+```bash
+docker run -d --name muhasabah-test -p 5433:5432 -e POSTGRES_USER=test_user -e POSTGRES_PASSWORD=test_password postgres:17
+docker exec muhasabah-test createdb -U test_user play_test
+```
+
+```bash
+export MODE=test DISABLE_EMAIL=true PORT=8080
+export DATABASE_URL=postgresql://test_user:test_password@localhost:5433/play_test
+export JWT_SECRET=only-for-playing-aaaaaaaaaaaaaaaaaaaa JWT_REFRESH_SECRET=only-for-playing-bbbbbbbbbbbbbbbbbbbb
+go run ./cmd/migrate
+go run ./cmd/server
+```
+
+`MODE=test` keeps emailed codes readable in `accounts.code`, so you can read them there. It refuses any database whose name doesn't end in `_test`.
+
+## Test it
+
+```bash
+go test ./...
+```
+
+Each test gets an empty database of its own. If your Postgres is somewhere else, set `TEST_POSTGRES`. `tests/first_server_tests.sh` also runs the first server's own tests for signing in against this one. `tests/load` puts load on it. GitHub runs all but the load at every change (`.github/workflows/server.yml`).
+
+## Settings
+
+| Name | What it is |
+| --- | --- |
+| `MODE` | `live`, `rehearsal` (made-up people only) or `test` |
+| `DATABASE_URL_ACCOUNTS`, `…_VAULT`, `…_CATALOGUE`, `…_MAIL`, `…_PLATFORM` | One address for each part, with its own user: `accounts_app`, `vault_app`, `catalogue_app`, `mail_app`, `platform_app`. At Neon use the direct address, without `-pooler` |
+| `JWT_SECRET`, `JWT_REFRESH_SECRET` | Two different long random texts. Changing one signs everyone out |
+| `CORS_ORIGIN` | The web app's address |
+| `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
+| `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
+| `VAULT_MAX_MB` | Space for one account. 20 fits the free database |
+| `DATABASE_MAX_MB` | Size of the database plan. At 70% the log says so |
+| `PASSWORD_CHECKS` | How many passwords are checked at once. 2 is right for the smallest server |
+
+Secrets are only in the hosting company's settings. This repository is public.
+
+## Go live
+
+1. **Tables first.** They are never changed while the server starts. Set `DATABASE_URL` to the owner's address and `PASSWORD_ACCOUNTS`, `PASSWORD_VAULT`, `PASSWORD_CATALOGUE`, `PASSWORD_MAIL` and `PASSWORD_PLATFORM` to five new random passwords, then `go run ./cmd/migrate`. Running it again changes nothing.
+2. **Then the server.** At Render: a web service from the `Dockerfile` in this folder, health check `/health`, automatic releases off.
+3. **Count the proxies.** Open `/api/v2/app` once in a browser. The line for it in the log says `"proxies": n`. Set `TRUSTED_PROXIES` to that number. If it is too low, strangers share one limit. If it is too high, anyone can make up an address.
+4. **A change to the tables** is a new file with the next number. Add first, use it in the next release, remove in the one after. The version before must still work, because going back means starting that one again.
+
+## Copies and bringing one back
+
+`go run ./cmd/backup key` makes two keys once. The public one makes copies. The secret one opens them and belongs in a password manager, never on the server.
+
+```bash
+DATABASE_URL=… BACKUP_KEY=age1… go run ./cmd/backup copy muhasabah.age
+```
+
+**To bring a copy back:** stop the server. Make a new, empty database. Then:
+
+```bash
+TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-… go run ./cmd/backup restore muhasabah.age
+```
+
+`PRESENT_DATABASE_URL` is the database as it is now. From there the command reads what a restore must not undo: deleted accounts, new passwords, new keys, stopped removals. If that database is lost, set it to the word `lost`. Those things since the copy are then undone, and you should tell people.
+
+Then run `migrate` for the five passwords, point the settings at the new database and start the server. Everyone signs in again, and phones send whatever the copy was missing by themselves.
+
+**If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept. Never start the server before that.
+
+A copy older than 8 days is refused, because deleted accounts would come back.
+
+## When something is wrong
+
+Logs are one line of JSON for each event. Every answer carries `X-Request-ID`, and the log has the same number under `request`.
+
+| What you see | What it is | What to do |
+| --- | --- | --- |
+| `the settings are not right` | A setting is missing or wrong | The same line names each one |
+| `the server can't start` with `database error 28P01` | A wrong database password | Run `migrate` with the password that the settings have |
+| `the database is filling up` | 70% of the plan is used | A larger plan, or a lower `VAULT_MAX_MB` |
+| `an email with a code could not be sent` | The email service refuses, often because its monthly number is used up | Look at its own page. Nobody can sign up until it works |
+| `removals wait because their notice can't be sent` | Same cause. Nothing is erased before its notice has gone out | The same. They go on by themselves |
+| `job failed` | A daily clean-up didn't work | It is tried again within half an hour. The line says why |
+| `crash` | A mistake in the code. The person got a 500, everyone else noticed nothing | `where` names the file and line |
+| Many answers with 503 `TRY_AGAIN` | More people sign in than one small server can check | It passes. If not, a larger server |
+| A new version doesn't work | | Go back to the version before in Render. The tables still fit it |
+
+To look at the database, use the owner's address and only read. You will find no entry there that you can open, and that is as it should be. To help someone who lost every key there is one way: "Start again" in their app.

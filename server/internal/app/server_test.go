@@ -2,13 +2,16 @@ package app_test
 
 import (
 	"io"
+	"maps"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"muhasabah/server/internal/accounts"
 	"muhasabah/server/internal/platform"
 )
 
@@ -211,4 +214,68 @@ func TestStartingWithWorkWaiting(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("nothing happened: " + w.logs.text())
+}
+
+// Odd input at the requests for signing in: refused, and never a 500.
+func TestOddInput(t *testing.T) {
+	w := start(t)
+	deep := strings.Repeat(`{"a":`, 5000) + "1" + strings.Repeat("}", 5000)
+	for _, path := range []string{"/auth/register", "/auth/login", "/auth/forgot-password", "/auth/refresh"} {
+		for body, status := range map[string]int{
+			"{": 400, "1": 400, `"x"`: 400, `{} {}`: 400, "": 422, "[]": 422, "null": 400, `{"email":5}`: 422, `{"email":["a@example.com"]}`: 422,
+			`{"email":"a\u0000@example.com","password":"x","refreshToken":"x\u0000"}`: 422, deep: 422, `{"EMAIL":"a@example.com"}`: 422,
+			`{"email":"` + strings.Repeat("a", 2<<20) + `"}`: 413,
+		} {
+			if a := w.send("POST", "/api/v1"+path, body, nil); a.status != status {
+				t.Errorf("%s %.40s: %d, not %d", path, body, a.status, status)
+			}
+		}
+	}
+	// Other letters are fine everywhere.
+	w.send("POST", "/api/v1/auth/login", object{"email": "someone@example.com", "password": "كلمة السر 📿"}, nil).is(401, "INVALID_CREDENTIALS")
+	if strings.Contains(w.logs.text(), `"status":5`) {
+		t.Error("a 500")
+	}
+}
+
+// The whole way in, as an app goes it: sign up, confirm, refresh, change the password, reset it.
+func TestTheWayIn(t *testing.T) {
+	w := start(t)
+	email := "way_" + short() + "@example.com"
+	w.send("POST", "/api/v1/auth/register", object{"email": strings.ToUpper(email), "password": goodPassword}, nil).is(201)
+	w.send("POST", "/api/v1/auth/login", object{"email": email, "password": goodPassword}, nil).is(401, "EMAIL_NOT_VERIFIED")
+	in := w.send("POST", "/api/v1/auth/verify-email", object{"email": email, "otp": w.mail.to(email)[0].Code}, nil).is(200).data()
+	tokens := in["tokens"].(object)
+	// Nothing usable is in the database: not a password, not a code, not a token.
+	text := strings.Join(slices.Collect(maps.Values(w.everything())), "\n")
+	for name, secret := range map[string]string{"password": goodPassword, "code": w.mail.to(email)[0].Code, "refresh token": tokens["refreshToken"].(string), "access token": tokens["accessToken"].(string)} {
+		if strings.Contains(text, secret) {
+			t.Errorf("the database holds the %s", name)
+		}
+	}
+	bearer := func(token any) header { return header{"Authorization": "Bearer " + token.(string)} }
+	next := w.send("POST", "/api/v1/auth/refresh", object{"refreshToken": tokens["refreshToken"]}, nil).is(200).data()
+	w.send("POST", "/api/v1/auth/refresh", object{"refreshToken": tokens["refreshToken"]}, nil).is(401) // used up
+	w.send("GET", "/api/v1/auth/session", nil, bearer(next["refreshToken"])).is(401)                    // the wrong kind
+	w.send("PUT", "/api/v1/auth/password", object{"currentPassword": goodPassword, "newPassword": "Newer@12345"}, bearer(next["accessToken"])).is(200)
+	w.send("GET", "/api/v1/auth/session", nil, bearer(tokens["accessToken"])).is(401, "SESSION_REVOKED")
+	w.send("POST", "/api/v1/auth/login", object{"email": email, "password": goodPassword}, nil).is(401)
+	w.send("POST", "/api/v1/auth/forgot-password", object{"email": email}, nil).is(200)
+	w.app.Close()
+	w.run()
+	list := w.mail.to(email)
+	reset := w.send("POST", "/api/v1/auth/verify-reset-otp", object{"email": email, "otp": list[len(list)-1].Code}, nil).is(200).data()["resetToken"]
+	w.send("POST", "/api/v1/auth/reset-password", object{"resetToken": reset, "newPassword": "Newest@12345"}, nil).is(200)
+	w.send("POST", "/api/v1/auth/reset-password", object{"resetToken": reset, "newPassword": "Newest@12345"}, nil).is(422, "INVALID_RESET_TOKEN")
+	w.send("POST", "/api/v1/auth/login", object{"email": email, "password": "Newest@12345"}, nil).is(200)
+}
+
+// Two passwords that share their first 72 bytes are two passwords.
+func TestLongPasswords(t *testing.T) {
+	w := start(t)
+	p := w.person()
+	long := "Aa1@" + strings.Repeat("x", 68)
+	w.sql(`UPDATE accounts.account SET password = $1 WHERE id = $2`, accounts.HashPassword(long), p.id)
+	w.send("POST", "/api/v1/auth/login", object{"email": p.email, "password": long + "y"}, nil).is(401)
+	w.send("POST", "/api/v1/auth/login", object{"email": p.email, "password": long}, nil).is(200)
 }

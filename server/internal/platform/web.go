@@ -121,7 +121,7 @@ func (s *Web) logRequest(r *http.Request, info *Request, status int, took time.D
 	case status >= 400:
 		level = slog.LevelWarn
 	}
-	args := []any{"request", info.logID(), "pattern", info.Pattern, "status", status, "ms", took.Milliseconds()}
+	args := []any{"request", info.logID(), "pattern", info.Pattern, "status", status, "ms", took.Milliseconds(), "proxies", proxiesSeen(r)}
 	if info.Note != "" {
 		args = append(args, "why", info.Note)
 	}
@@ -169,6 +169,16 @@ func (s *Web) cors(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Access-Control-Max-Age", "86400")
 	w.WriteHeader(http.StatusNoContent)
 	return true
+}
+
+// proxiesSeen counts the addresses that were added on the way here. It goes in the log, without the
+// addresses, so that TRUSTED_PROXIES can be set to what is true at the hosting company (README.md).
+func proxiesSeen(r *http.Request) int {
+	n := 0
+	for _, line := range r.Header.Values("X-Forwarded-For") {
+		n += strings.Count(line, ",") + 1
+	}
+	return n
 }
 
 // clientAddress finds the person's internet address behind the proxies we know. Each proxy adds the
