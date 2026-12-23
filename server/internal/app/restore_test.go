@@ -588,6 +588,121 @@ func (r *world) playBackTo(present *world, moment time.Time) ([]string, error) {
 	return r.playBackWith(present, backup.Options{BackTo: moment})
 }
 
+// People who leave and come back, and change places, since the copy. Nobody may be lost, and nothing that
+// somebody called off may be back.
+func TestAnOrdinaryRestoreLosesNobody(t *testing.T) {
+	w := start(t)
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	leaves, _, leavesKey := w.withVault()
+	moves := w.person()
+	a, b := w.person(), w.person()
+	robbed, _, robbedKey := w.withVault() // a thief has asked for another address
+	robbed.send("POST", "/api/v1/users/email/request", object{"newEmail": "thief_" + robbed.email, "password": goodPassword}).is(200)
+	robbed.send("POST", "/api/v1/users/email/confirm", object{"otp": w.mail.to("thief_" + robbed.email)[0].Code}).is(202)
+	late := w.person() // wants an address that somebody else takes before the 14 days are over
+	late.w.sql(`INSERT INTO accounts.email_change (user_id, new_email, due_at) VALUES ($1, $2, now())`, late.id, moves.email)
+	w.signUp("half_"+moves.email, goodPassword)
+	copied := w.openCopy(pair)
+
+	signUp := func(email string) (p *person, vault string, k key) {
+		w.sql(`DELETE FROM platform.rate_limit`)
+		number, code := w.signUp(email, strangers)
+		w.confirm(email, number, code).is(200)
+		p = &person{w: w, email: email, id: one[string](w, `SELECT id FROM accounts.account WHERE email = $1`, email)}
+		p.access = w.login(email, strangers).is(200).data()["tokens"].(object)["accessToken"].(string)
+		vault, k = platform.NewUUID(), newKey(1)
+		p.send("PUT", "/api/v2/vault", setup(vault, k)).is(201)
+		return p, vault, k
+	}
+	leaves.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": leaves.askToDelete()}, leavesKey.header()).is(200)
+	again, againVault, againKey := signUp(leaves.email)
+	old := moves.email
+	moves.changeEmail(goodPassword, "new_"+moves.email)
+	takes, takesVault, takesKey := signUp(old)
+	comes, comesVault, comesKey := signUp("half_" + old) // the copy has this one, not yet confirmed
+	aMail, bMail := a.email, b.email
+	a.changeEmail(goodPassword, "between_"+aMail)
+	b.changeEmail(goodPassword, aMail)
+	a.changeEmail(goodPassword, bMail)
+	w.sql(`DELETE FROM platform.rate_limit`)
+	mine := "mine_" + robbed.email
+	robbed.send("POST", "/api/v1/users/email/request", object{"newEmail": mine, "password": goodPassword}).is(200)
+	robbed.send("POST", "/api/v1/users/email/confirm", object{"otp": w.mail.to(mine)[0].Code}, robbedKey.header()).is(200)
+	w.sql(`UPDATE accounts.email_change SET notified_at = now() - interval '15 days'`)
+	w.runJobs()
+	if one[int](w, `SELECT count(*) FROM accounts.email_change`) != 0 {
+		t.Fatal("a change to an address that is taken still waits")
+	}
+	w.sql(`DELETE FROM mail.outbox`)
+	w.sql(`INSERT INTO mail.outbox (user_id, to_address, kind, next_try_at) VALUES ($1, 'before@example.com', 'email_changed', now() + interval '1 day')`, a.id)
+	w.sql(`INSERT INTO mail.sent (day, sign_ups, codes) VALUES (current_date - 1, 7, 8)`)
+
+	r := putInto(t, copied)
+	notes, err := r.playBack(w, false)
+	must(t, err)
+	if said := strings.Join(notes, "\n"); strings.Contains(said, "CHECK") {
+		t.Error(said)
+	}
+	r.begin()
+	for _, p := range []*person{moves, a, b, robbed} {
+		p.w = r
+		p.signIn()
+	}
+	for email, who := range map[string]*person{leaves.email: again, "new_" + old: moves, old: takes, "half_" + old: comes, bMail: a, aMail: b, mine: robbed} {
+		if one[string](r, `SELECT id FROM accounts.account WHERE email = $1`, email) != who.id {
+			t.Errorf("%s belongs to somebody else", email)
+		}
+	}
+	for _, x := range []struct {
+		*person
+		vault string
+		k     key
+	}{{again, againVault, againKey}, {takes, takesVault, takesKey}, {comes, comesVault, comesKey}} {
+		x.w = r
+		x.access = r.login(x.email, strangers).is(200).data()["tokens"].(object)["accessToken"].(string)
+		x.vaultIs(x.vault, x.k)
+	}
+	if one[int](r, `SELECT count(*) FROM accounts.email_change`) != 0 {
+		t.Error("a change of address is back that had ended")
+	}
+	if !one[bool](r, `SELECT count(*) = 1 AND bool_and(to_address = 'before@example.com') FROM mail.outbox`) || !one[bool](r, `SELECT sign_ups = 7 AND codes = 8 FROM mail.sent WHERE day = current_date - 1`) {
+		t.Error("what the emails had left to do")
+	}
+}
+
+// What was asked for on the wrong copy, and can't be done any more, is said.
+func TestADroppedWishIsNamed(t *testing.T) {
+	w := start(t)
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	anew, _, anewKey := w.withVault()
+	stops, stopsVault, stopsKey := w.withVault()
+	stops.send("POST", "/api/v2/vault/removal", nil).is(202)
+	early := w.openCopy(pair)
+	anew.erase(anewKey)
+	anew.send("PUT", "/api/v2/vault", setup(platform.NewUUID(), newKey(1))).is(201)
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(stopsVault, stopsKey)).is(200)
+	late := w.openCopy(pair)
+
+	wrong := putInto(t, early)
+	_, err = wrong.playBack(nil, false)
+	must(t, err)
+	wrong.begin()
+	anew.w = wrong
+	anew.signIn()
+	anew.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": anew.askToDelete()}).is(202)
+	right := putInto(t, late)
+	notes, err := right.playBack(wrong, false)
+	must(t, err)
+	said := strings.Join(notes, "\n")
+	for _, part := range []string{"2 wishes were waiting", anew.email + ", who wanted the account deleted", stops.email + ", who wanted the entries erased"} {
+		if !strings.Contains(said, part) {
+			t.Errorf("it doesn't say %q: %s", part, said)
+		}
+	}
+}
+
 // Somebody erased their vault and began another, and then, on the wrong copy, got a new key for the old one.
 // Neither may be mixed with the other.
 func TestTwoVaultsInTwoLives(t *testing.T) {

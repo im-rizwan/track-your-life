@@ -196,8 +196,8 @@ func letEmailWait(ctx context.Context, db database, userID, email string) (due t
 		return due, err
 	}
 	due = time.Now().UTC().Add(emailWait).Truncate(time.Second)
-	if _, err := db.Exec(ctx, `INSERT INTO accounts.email_change (user_id, new_email, due_at) VALUES ($1, $2, $3)
-		ON CONFLICT (user_id) DO UPDATE SET new_email = $2, due_at = $3, requested_at = now(), notified_at = NULL`, userID, email, due); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO accounts.email_change (user_id, new_email, requested_at, due_at) VALUES ($1, $2, clock_timestamp(), $3)
+		ON CONFLICT (user_id) DO UPDATE SET new_email = $2, due_at = $3, requested_at = excluded.requested_at, notified_at = NULL`, userID, email, due); err != nil {
 		return due, err
 	}
 	_, err = db.Exec(ctx, `INSERT INTO mail.outbox (user_id, kind, params) VALUES ($1, 'email_change_waiting', $2)`, userID, map[string]string{"due": due.Format(time.RFC3339)})
@@ -234,7 +234,7 @@ func (s *Service) ChangeWaitingEmails(ctx context.Context) error {
 			return setEmail(ctx, tx, user, email)
 		})
 		if platform.IsDuplicate(err) { // somebody signed up with that address meanwhile
-			_, err = s.db.Exec(ctx, `DELETE FROM accounts.email_change WHERE user_id = $1`, id)
+			err = s.dropWaitingEmail(ctx, id)
 		}
 		if err != nil {
 			return err
@@ -244,6 +244,17 @@ func (s *Service) ChangeWaitingEmails(ctx context.Context) error {
 		s.codes.Wake()
 	}
 	return nil
+}
+
+// dropWaitingEmail ends a change that can't be made any more. The journal knows it, or a restore would let it
+// wait again.
+func (s *Service) dropWaitingEmail(ctx context.Context, id string) error {
+	return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM accounts.email_change WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		return journal(ctx, tx, id, "email_change_dropped", map[string]any{})
+	})
 }
 
 // journal notes a change that a restore from a backup must not undo.

@@ -13,7 +13,7 @@ It is written in Go, as one program in separate parts. You don't need to know Go
 | **Catalogue** | `internal/catalogue` | What is the same for everyone: surahs, countries, starter lists, the oldest app that still works |
 | **Mail** | `internal/mail` | Emails with codes, and notices that wait in a list until they are sent |
 | **Platform** | `internal/platform` | Settings, logs, limits, the database connection. No rules of the product |
-| | `internal/app` | Puts the parts together. All tests are here, because they talk to the whole server |
+| | `internal/app` | Puts the parts together. Most tests are here, because they talk to the whole server |
 | | `internal/backup` | Locked copies of the database, and bringing one back |
 | | `migrations` | The tables, in the order they are made |
 | | `openapi.yaml` | Every request with its answers. A test compares it with the server |
@@ -108,15 +108,34 @@ TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-�
 4. **Read what it says before you go on:** when the copy was made, and how many accounts, vaults and boxes there are now and were before. If something is wrong, delete the new database and begin again. As long as no server has started on it, nothing has happened.
 5. Run `migrate` for the six passwords, point the settings at the new database and start the server. Everyone signs in again, and phones send whatever the copy was missing by themselves.
 
-`PRESENT_DATABASE_URL` is the database as it is now. From there the command reads what a restore must not undo: deleted accounts, new passwords, new keys, stopped removals. If that database is lost, set it to the word `lost`. Those things since the copy are then undone, and you should tell people.
+`PRESENT_DATABASE_URL` is the database as it is now. From there the command reads what a restore must not undo, such as deleted accounts, new passwords, new keys and stopped removals. If that database is lost, set it to the word `lost`. Those things since the copy are then undone, and you should tell people.
 
-**If a wrong copy was already brought back and people have used it,** bring the right one back the same way, with the database they use now as `PRESENT_DATABASE_URL`. Of each password, address and key the newest counts, and who signed up or asked for something since is taken over. But if somebody made a new key or a new vault on the wrong copy, `restore` stops and names them: their devices take in nothing that is locked with an earlier key, so entries that only the right copy has would be lost or never be shown. It says what to do.
+**What counts afterwards.** The last thing that somebody did on purpose, in the copy or in the present database:
+
+| | What a restore gives |
+| --- | --- |
+| People | Whoever deleted their account is gone. Whoever signed up since comes over |
+| Password | The newest |
+| Address | The newest. If two people want the same, one goes back to the address in the copy. Somebody new who has no other address isn't taken over. **It names them** |
+| Vault and keys | The newest keys. What was erased stays erased |
+| Entries | Those of the copy. The phones send the rest |
+| What waits 14 days | Goes on, and the 14 days begin again. Not if a device stopped it, or if the person has another vault now. Then **it names them** |
+| Emails | Those that the present database still had to send |
+| App versions, notices in the app | As in the copy. Set them again if you changed them since |
+
+The whole of it, with every detail and in the order in which it happens, stands at the top of `internal/backup/rules.go`. Its tests play thousands of made-up lives with copies in every order.
+
+**A line that begins with `CHECK`** is about people whom the command can't help alone. It gives their addresses, so that you can write to them.
+
+**If a wrong copy was already brought back and people have used it,** bring the right one back the same way, with the database they use now as `PRESENT_DATABASE_URL`. The same table holds. But if somebody made a new key or a new vault on the wrong copy, `restore` stops and names them: their devices take in nothing that is locked with an earlier key, so entries that only the right copy has would be lost or never be shown. It says what to do.
+
+"The newest counts" also holds for a thief. Whoever knows somebody's old password can use it on the wrong copy, and change it, and that change stays. It opens no entry. The owner sets a new password by email.
 
 **The server doesn't start** on a copy that `backup` hasn't made ready.
 
 **If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept, and `BACK_TO=2026-12-23T10:30:00Z` being the moment you chose there. Never start the server before that, and run it only once: afterwards people use the database, and a second time would undo what they did. It refuses when it sees that.
 
-**What a restore can't bring back:** entries that were neither in the copy nor on any phone that is still there. An account that signed up since with an address that another account has in the copy. And if the present database is lost, everything since the copy: deleted accounts are back, earlier passwords work again, and whoever signed up is gone.
+**What a restore can't bring back:** entries that were neither in the copy nor on any phone that is still there. And if the present database is lost, everything since the copy: deleted accounts are back, earlier passwords work again, and whoever signed up is gone.
 
 **If the app made a mistake with someone's new key:** what was there before is set aside for 7 days, at most two: the first of those days and the newest. When they ask for it:
 
@@ -127,7 +146,7 @@ DATABASE_URL=… go run ./cmd/backup put-back their@address 3   # bring back the
 
 The one just before the present key comes back at once, beside what is there. Any other has to take the present one's place, with its old recovery code. Whoever asks might be someone who saw that old code. So this waits 14 days, an email tells the person, and any of their devices can stop it. The command says what they have to do next. Nobody can look into it first, because it is locked.
 
-A copy older than 8 days is refused, because deleted accounts would come back.
+A copy older than 8 days is refused, because deleted accounts would come back. So is a right copy more than 8 days newer than the wrong one. Copies are kept for 7 days, so neither should happen.
 
 ## When something is wrong
 

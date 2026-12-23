@@ -50,10 +50,9 @@ CREATE TABLE platform.job_run (
 CREATE TABLE platform.journal (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id    text NOT NULL,           -- no foreign key: it has to outlive the account
-  kind       text NOT NULL CHECK (kind IN ('account_deleted','vault_removed','removal_stopped','vault_put',
-                                           'password_changed','email_changed')),
+  kind       text NOT NULL CHECK (kind IN ('account_deleted','vault_removed','vault_put','password_changed','email_changed','email_change_dropped')),
   state      jsonb NOT NULL DEFAULT '{}',   -- the row as it is afterwards: wrapped keys and hashes, never an entry
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()  -- not now(): of two changes, the one that was saved later has the later time
 );
 CREATE INDEX ON platform.journal (created_at);
 
@@ -79,7 +78,7 @@ BEGIN
       UNION ALL SELECT w FROM jsonb_array_elements(coalesce(before->'wraps', '[]')) w
         WHERE w->'key_number' <> present->'key_number' AND (w->>'since')::date > (now() AT TIME ZONE 'UTC')::date - 8) every));
   END IF;
-  IF what IN ('vault_put','password_changed','email_changed') THEN
+  IF what IN ('vault_put','password_changed','email_changed','email_change_dropped') THEN
     DELETE FROM platform.journal WHERE user_id = who AND kind = what;
   END IF;
   IF what = 'vault_removed' THEN

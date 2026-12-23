@@ -196,9 +196,6 @@ func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO vault.hold (user_id, until) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET until = $2`, v.user, until); err != nil {
 			return err
 		}
-		if err := journal(ctx, tx, v.user, "removal_stopped", map[string]any{"held_until": until.Format(time.RFC3339)}); err != nil {
-			return err
-		}
 		return leaveNotice(ctx, tx, v.user, "removal_stopped", nil)
 	})
 	if err != nil {
@@ -252,7 +249,7 @@ func (s *Service) RemoveDue(ctx context.Context) error {
 	}
 	s.notify() // also for a notice that `backup put-back` has left
 	var late int
-	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM vault.removal WHERE notified_at IS NULL AND requested_at < now() - interval '1 day'`).Scan(&late); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM vault.removal WHERE notified_at IS NULL AND due_at < now() + interval '13 days'`).Scan(&late); err != nil {
 		return err
 	}
 	if late > 0 {

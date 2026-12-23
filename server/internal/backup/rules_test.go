@@ -1,0 +1,491 @@
+package backup
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Random people do random things in a database that is only in memory. Copies are made, and brought back in every
+// order. Each time the result is held against the rules at the top of rules.go, worked out here in another way: from
+// a list of everything that ever happened, and not from the journal.
+
+type life struct {
+	*side
+	did []deed // everything that happened, also before the copy that this life began with
+}
+
+type deed struct {
+	at               time.Time
+	who, what, thing string
+}
+
+type game struct {
+	t     *testing.T
+	r     *rand.Rand
+	seed  uint64
+	clock time.Time
+	n     int
+	story []string
+}
+
+func (g *game) now() time.Time { g.clock = g.clock.Add(time.Second); return g.clock }
+func (g *game) name(kind string) string {
+	g.n++
+	return fmt.Sprint(kind, g.n)
+}
+
+func (l *life) copy() *life {
+	c := &life{&side{people: map[string]*person{}, lines: slices.Clone(l.lines), holds: maps.Clone(l.holds), removal: maps.Clone(l.removal), address: maps.Clone(l.address)}, slices.Clone(l.did)}
+	for id, p := range l.people {
+		q := *p
+		c.people[id] = &q
+	}
+	return c
+}
+
+// note does what platform.note and accounts.delete_user do.
+func (l *life) note(at time.Time, who, kind string, state map[string]any) {
+	l.lines = slices.DeleteFunc(l.lines, func(x line) bool {
+		return x.User == who && (kind == "account_deleted" || kind == x.Kind && kind != "vault_removed" || kind == "vault_removed" && x.Kind == "vault_put")
+	})
+	text, _ := json.Marshal(state)
+	l.lines = append(l.lines, line{User: who, Kind: kind, State: text, CreatedAt: at})
+}
+
+func (l *life) ids() []string { return slices.Sorted(maps.Keys(l.people)) }
+
+func (l *life) has(email string) bool {
+	for _, p := range l.people {
+		if p.Email == email {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *game) act(l *life) {
+	at, r := g.now(), g.r
+	did := func(who, what, thing string) {
+		l.did = append(l.did, deed{at, who, what, thing})
+		g.story = append(g.story, who+" "+what+" "+thing)
+	}
+	email := fmt.Sprintf("mail%d", r.IntN(12)) // few, so that people want the same
+	ids := l.ids()
+	if len(ids) == 0 || r.IntN(6) == 0 {
+		if l.has(email) {
+			return
+		}
+		p := &person{ID: g.name("person"), Email: email, Password: g.name("password"), Confirmed: r.IntN(8) > 0, Active: true, CreatedAt: at}
+		l.people[p.ID] = p
+		if p.Confirmed {
+			l.note(at, p.ID, "password_changed", map[string]any{"password": p.Password, "verified": true})
+			did(p.ID, "password", p.Password)
+		}
+		did(p.ID, "comes with", p.Email)
+		return
+	}
+	id := ids[r.IntN(len(ids))]
+	p := l.people[id]
+	if !p.Confirmed {
+		if r.IntN(2) == 0 {
+			p.Confirmed = true
+			l.note(at, id, "password_changed", map[string]any{"password": p.Password, "verified": true})
+			did(id, "password", p.Password)
+		} else if r.IntN(3) == 0 {
+			delete(l.people, id) // the daily job forgets a sign-up. Nothing says so
+		}
+		return
+	}
+	put := func(vault string, token string, number int) {
+		p.VaultID, p.WriteTokenHash = &vault, []byte(token)
+		l.note(at, id, "vault_put", map[string]any{"vault_id": vault, "key_number": number, "write_token_hash": []byte(token)})
+		did(id, "vault", vault+" "+token)
+	}
+	erase := func() {
+		l.note(at, id, "vault_removed", map[string]any{"vault_id": *p.VaultID, "on_purpose": true})
+		did(id, "erases", *p.VaultID)
+		p.VaultID, p.WriteTokenHash = nil, nil
+		delete(l.removal, id)
+	}
+	leave := func() {
+		delete(l.people, id)
+		delete(l.holds, id)
+		delete(l.removal, id)
+		delete(l.address, id)
+		l.note(at, id, "account_deleted", nil)
+		did(id, "leaves", "")
+	}
+	move := func(to string) {
+		if l.has(to) { // only when the 14 days are over
+			delete(l.address, id)
+			l.note(at, id, "email_change_dropped", nil)
+			did(id, "dropped", "")
+			return
+		}
+		p.Email = to
+		delete(l.address, id)
+		l.note(at, id, "email_changed", map[string]any{"email": to})
+		did(id, "moves to", to)
+	}
+	held := l.holds[id].After(at)
+	switch r.IntN(10) {
+	case 0, 1:
+		p.Password = g.name("password")
+		l.note(at, id, "password_changed", map[string]any{"password": p.Password, "verified": true})
+		did(id, "password", p.Password)
+	case 2:
+		if !l.has(email) {
+			move(email)
+		}
+	case 3:
+		if !held && !l.has(email) && p.VaultID != nil && l.address[id].What != email {
+			l.address[id] = wish{id, email, at}
+			did(id, "wants address", email)
+		}
+	case 4:
+		if p.VaultID == nil {
+			put(g.name("vault"), g.name("key"), 1)
+		} else {
+			put(*p.VaultID, g.name("key"), 2)
+		}
+	case 5:
+		if p.VaultID != nil {
+			erase()
+		}
+	case 6:
+		if what := []string{"vault", "account"}[r.IntN(2)]; p.VaultID != nil && !held && l.removal[id].What != what && l.removal[id].What != "account" {
+			l.removal[id] = wish{id, what, at}
+			did(id, "wants to end", what)
+		}
+	case 7:
+		if l.removal[id].User != "" || l.address[id].User != "" {
+			delete(l.removal, id)
+			delete(l.address, id)
+			l.holds[id] = at.Add(30 * 24 * time.Hour)
+			did(id, "stops", "")
+		}
+	case 8:
+		if r.IntN(2) == 0 {
+			leave()
+		}
+	case 9: // 14 days later: here at once
+		if w, ok := l.removal[id]; ok && w.What == "account" {
+			leave()
+		} else if ok {
+			erase()
+		} else if w, ok := l.address[id]; ok {
+			move(w.What)
+		}
+	}
+}
+
+// restore does in memory what apply does in a database.
+func (g *game) restore(old, present *life) (*life, *result) {
+	c := old.copy()
+	r := decide(old.side, present.side)
+	for _, id := range r.delete {
+		delete(c.people, id)
+		delete(c.holds, id)
+	}
+	for id, p := range r.changed {
+		c.people[id].Email, c.people[id].Password, c.people[id].Confirmed = p.Email, p.Password, p.Confirmed
+	}
+	for _, p := range r.come {
+		q := *p
+		q.VaultID, q.WriteTokenHash = nil, nil
+		c.people[p.ID] = &q
+	}
+	for _, id := range r.noVault {
+		c.people[id].VaultID, c.people[id].WriteTokenHash = nil, nil
+	}
+	for id, x := range r.vaults {
+		var state struct {
+			Token []byte `json:"write_token_hash"`
+		}
+		_ = json.Unmarshal(x.State, &state)
+		vault := x.text("vault_id")
+		c.people[id].VaultID, c.people[id].WriteTokenHash = &vault, state.Token
+	}
+	c.removal, c.address = map[string]wish{}, map[string]wish{}
+	for _, w := range r.removal {
+		c.removal[w.User] = w
+	}
+	for _, w := range r.address {
+		c.address[w.User] = w
+	}
+	maps.Copy(c.holds, r.holds)
+	c.lines = nil
+	for _, x := range r.journal {
+		x.present = false
+		c.lines = append(c.lines, x)
+	}
+	// What happened in both, once. Of somebody who isn't taken over nothing stays, not even in the journal.
+	for _, d := range present.did {
+		if !slices.Contains(c.did, d) && (c.people[d.who] != nil || slices.ContainsFunc(present.did, func(e deed) bool { return e.who == d.who && e.what == "leaves" })) {
+			c.did = append(c.did, d)
+		}
+	}
+	slices.SortStableFunc(c.did, func(a, b deed) int { return a.at.Compare(b.at) })
+	return c, r
+}
+
+// settle writes down what a restore itself has decided between two lives, so that the next one is held against that.
+func settle(c, old, present *life) {
+	// Where each had another vault, the one that was set up later has ended the other.
+	for id, p := range c.people {
+		for _, l := range []*life{old, present} {
+			q := l.people[id]
+			if p.VaultID == nil || q == nil || q.VaultID == nil || *q.VaultID == *p.VaultID {
+				continue
+			}
+			var at time.Time
+			for _, d := range c.did {
+				if d.who == id && d.thing == *p.VaultID+" "+string(p.WriteTokenHash) {
+					at = d.at
+				}
+			}
+			c.did = append(c.did, deed{at, id, "erases", *q.VaultID})
+		}
+	}
+	for id, p := range c.people {
+		var move deed
+		for _, d := range c.did {
+			if d.who == id && (d.what == "comes with" || d.what == "moves to") {
+				move = d
+			}
+		}
+		if move.thing != p.Email { // somebody else has it
+			c.did = append(c.did, deed{move.at, id, "moves to", p.Email})
+		}
+	}
+	slices.SortStableFunc(c.did, func(a, b deed) int { return a.at.Compare(b.at) })
+}
+
+// picture shows everything that counts, in one text for each account.
+func (l *life) picture() map[string]string {
+	all := map[string]string{}
+	for id, p := range l.people {
+		if !p.Confirmed {
+			continue
+		}
+		vault := "none"
+		if p.VaultID != nil {
+			vault = *p.VaultID + " " + string(p.WriteTokenHash)
+		}
+		all[id] = fmt.Sprint(p.Email, " ", p.Password, " vault ", vault, " held ", l.holds[id].Unix(), " ends ", l.removal[id].What, " moves ", l.address[id].What)
+	}
+	return all
+}
+
+func (g *game) wrong(format string, args ...any) {
+	g.t.Fatalf("seed %d: %s\n%s", g.seed, fmt.Sprintf(format, args...), strings.Join(g.story, "\n"))
+}
+
+func newGame(t *testing.T, seed uint64) (*game, *life) {
+	g := &game{t: t, seed: seed, r: rand.New(rand.NewPCG(seed, 1)), clock: time.Now().Add(-24 * time.Hour)}
+	return g, &life{side: &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}}}
+}
+
+// GAMES=100000 for a long run.
+var games = func() int {
+	if n, err := strconv.Atoi(os.Getenv("GAMES")); err == nil {
+		return n
+	}
+	return 1500
+}()
+
+// An ordinary restore gives everything as it was, whichever copy it begins with, and also after many of them.
+func TestAnOrdinaryRestoreChangesNothing(t *testing.T) {
+	for seed := range uint64(games) {
+		g, l := newGame(t, seed)
+		copies := []*life{l.copy()}
+		for range 3 {
+			for range 2 + g.r.IntN(4) {
+				for range g.r.IntN(12) {
+					g.act(l)
+				}
+				copies = append(copies, l.copy())
+				g.story = append(g.story, fmt.Sprint("copy ", len(copies)-1))
+			}
+			for range g.r.IntN(12) {
+				g.act(l)
+			}
+			g.ordinary(l, copies)
+			n := g.r.IntN(len(copies))
+			g.story = append(g.story, fmt.Sprint("restore ", n))
+			l, _ = g.restore(copies[n], l)
+		}
+	}
+}
+
+// ordinary tries every copy.
+func (g *game) ordinary(l *life, copies []*life) {
+	want := l.picture()
+	for n, c := range copies {
+		back, r := g.restore(c, l)
+		if got := back.picture(); !maps.Equal(got, want) {
+			g.wrong("copy %d\n got %v\nwant %v\n", n, got, want)
+		}
+		if notes := strings.Join(r.notes, "\n"); strings.Contains(notes, "CHECK") {
+			g.wrong("copy %d: %s", n, notes)
+		}
+	}
+}
+
+// The database is lost, an early copy is brought back, people go on with it, and then a later copy comes.
+func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
+	named := map[string]int{}
+	for seed := range uint64(games) {
+		g, l := newGame(t, seed)
+		some := func(l *life) {
+			for range g.r.IntN(14) {
+				g.act(l)
+			}
+		}
+		some(l)
+		first := l.copy()
+		some(l)
+		early := l.copy()
+		g.story = append(g.story, "early copy")
+		some(l)
+		late := l.copy()
+		g.story = append(g.story, "late copy, and the early one comes back")
+		wrong := early.copy()
+		some(wrong)
+		g.story = append(g.story, "the late one comes back")
+		right, r := g.restore(late, wrong)
+		notes := strings.Join(r.notes, "\n")
+		g.check(right, late, wrong, notes)
+		for _, word := range []string{"NOT taken over", "keep their address", "are dropped", "stay deleted"} {
+			if strings.Contains(notes, word) {
+				named[word]++
+			}
+		}
+		// And life goes on. From here every restore is an ordinary one, from a copy of any of the lives before.
+		later := right.copy()
+		some(right)
+		g.ordinary(right, []*life{later})
+		for _, c := range []*life{first, early, late} {
+			if back, _ := g.restore(c, right); !maps.Equal(back.picture(), right.picture()) {
+				g.wrong("an old copy after it\n got %v\nwant %v", back.picture(), right.picture())
+			}
+		}
+	}
+	t.Log("named: ", named)
+	if len(named) != 4 {
+		t.Error("the games never came to some of the cases")
+	}
+}
+
+// Copies of any life come back in any order, with the present database or without it.
+func TestAnyCopyAfterAnyOther(t *testing.T) {
+	for seed := range uint64(games) {
+		g, l := newGame(t, seed)
+		copies := []*life{}
+		for range 8 {
+			for range g.r.IntN(10) {
+				g.act(l)
+			}
+			copies = append(copies, l.copy())
+			g.story = append(g.story, fmt.Sprint("copy ", len(copies)-1))
+			for range g.r.IntN(5) {
+				g.act(l)
+			}
+			n := g.r.IntN(len(copies))
+			switch g.r.IntN(3) {
+			case 0:
+				g.story = append(g.story, fmt.Sprint("lost, and copy ", n))
+				l = copies[n].copy()
+			case 1:
+				g.story = append(g.story, fmt.Sprint("copy ", n, " comes back"))
+				right, r := g.restore(copies[n], l)
+				g.check(right, copies[n], l, strings.Join(r.notes, "\n"))
+				settle(right, copies[n], l)
+				l = right
+			}
+		}
+	}
+}
+
+func (g *game) check(right, late, wrong *life, notes string) {
+	last := func(who string, what ...string) (d deed) {
+		for _, x := range right.did {
+			if x.who == who && slices.Contains(what, x.what) {
+				d = x
+			}
+		}
+		return d
+	}
+	emails := map[string]string{}
+	everybody := map[string]*person{}
+	maps.Copy(everybody, wrong.people)
+	maps.Copy(everybody, late.people)
+	for id, before := range everybody {
+		p := right.people[id]
+		isNamed := func(email string) bool { return strings.Contains(notes+"\n", "  "+email) }
+		if last(id, "leaves").who != "" {
+			if p != nil {
+				g.wrong("%s is back", id)
+			}
+			continue
+		}
+		if p == nil {
+			if last(id, "password").who != "" && (late.people[id] != nil || !isNamed(wrong.people[id].Email)) {
+				g.wrong("%s is gone, and nothing says so\n%s", id, notes)
+			}
+			continue
+		}
+		if emails[p.Email] != "" {
+			g.wrong("two have %s", p.Email)
+		}
+		if emails[p.Email] = id; !before.Confirmed && !p.Confirmed {
+			continue
+		}
+		if want := last(id, "password").thing; p.Password != want {
+			g.wrong("%s has %s and not %s", id, p.Password, want)
+		}
+		if want := last(id, "comes with", "moves to").thing; p.Email != want && !(p.Email == late.people[id].Email && isNamed(p.Email)) {
+			g.wrong("%s has %s and not %s\n%s", id, p.Email, want, notes)
+		}
+		// The last vault that they set up, unless they erased it after that.
+		want := ""
+		for _, d := range right.did {
+			if d.who == id && d.what == "vault" {
+				vault, _, _ := strings.Cut(d.thing, " ")
+				if !slices.ContainsFunc(right.did, func(e deed) bool { return e.who == id && e.what == "erases" && e.thing == vault && e.at.After(d.at) }) {
+					want = d.thing
+				}
+			}
+		}
+		got := ""
+		if p.VaultID != nil {
+			got = *p.VaultID + " " + string(p.WriteTokenHash)
+		}
+		if got != want {
+			g.wrong("%s has the vault %q and not %q", id, got, want)
+		}
+		if held := last(id, "stops").who != ""; held && (right.removal[id].User != "" || right.address[id].User != "") {
+			g.wrong("%s stopped it, and it waits", id)
+		}
+		for _, w := range []struct{ was, is wish }{{wrong.removal[id], right.removal[id]}, {wrong.address[id], right.address[id]}} {
+			ended := w.was.What == "vault" && got == "" || w.was.What == p.Email || last(id, "moves to", "dropped").at.After(w.was.AskedAt) && !slices.Contains([]string{"vault", "account"}, w.was.What)
+			if w.was.User != "" && w.is.User == "" && !ended && !isNamed(p.Email) {
+				g.wrong("what %s wanted (%s) is dropped, and nothing says so\n%s", id, w.was.What, notes)
+			}
+		}
+		if w := right.removal[id]; w.User != "" && w != late.removal[id] && w != wrong.removal[id] {
+			g.wrong("nobody wanted this: %v", w)
+		}
+		if w := right.address[id]; w.User != "" && last(id, "moves to", "dropped").at.After(w.AskedAt) {
+			g.wrong("%s called this off: %v", id, w)
+		}
+	}
+}
