@@ -38,6 +38,8 @@ type Config struct {
 	PasswordChecks int   // how many passwords are checked at the same time
 	VaultMaxBytes  int64 // space for one account's records, and as much again for older copies
 
+	DatabaseMaxBytes int64 // the size at which the database stops taking entries (Neon's free plan: 1 GB)
+
 	EmailOff bool // codes and notices are not sent. Never in live mode
 	EmailJS  EmailJS
 }
@@ -58,22 +60,23 @@ func (c Config) Live() bool { return c.Mode == "live" }
 func LoadConfig() (Config, error) {
 	r := reader{}
 	c := Config{
-		Mode:            r.text("MODE", "live"),
-		Port:            r.text("PORT", "10000"),
-		JWTSecret:       r.secret("JWT_SECRET"),
-		RefreshSecret:   r.secret("JWT_REFRESH_SECRET"),
-		AccessTTL:       r.duration("JWT_EXPIRES_IN", "15m"),
-		RefreshTTL:      r.duration("JWT_REFRESH_EXPIRES_IN", "7d"),
-		CORSOrigin:      r.text("CORS_ORIGIN", "*"),
-		TrustedProxies:  r.number("TRUSTED_PROXIES", 1),
-		OldServerURL:    strings.TrimRight(r.text("OLD_SERVER_URL", ""), "/"),
-		OldServerSecret: r.text("OLD_SERVER_SECRET", ""),
-		LimitWindow:     time.Duration(r.number("RATE_LIMIT_WINDOW_MS", 900000)) * time.Millisecond,
-		LimitSignedIn:   r.number("RATE_LIMIT_MAX_REQUESTS_PER_USER", 600),
-		LimitAddress:    r.number("RATE_LIMIT_MAX_REQUESTS", 1500),
-		PasswordChecks:  r.number("PASSWORD_CHECKS", 2),
-		VaultMaxBytes:   int64(r.number("VAULT_MAX_MB", 100)) << 20,
-		EmailOff:        r.text("DISABLE_EMAIL", "false") == "true",
+		Mode:             r.text("MODE", "live"),
+		Port:             r.text("PORT", "10000"),
+		JWTSecret:        r.secret("JWT_SECRET"),
+		RefreshSecret:    r.secret("JWT_REFRESH_SECRET"),
+		AccessTTL:        r.duration("JWT_EXPIRES_IN", "15m"),
+		RefreshTTL:       r.duration("JWT_REFRESH_EXPIRES_IN", "7d"),
+		CORSOrigin:       r.text("CORS_ORIGIN", "*"),
+		TrustedProxies:   r.number("TRUSTED_PROXIES", 1),
+		OldServerURL:     strings.TrimRight(r.text("OLD_SERVER_URL", ""), "/"),
+		OldServerSecret:  r.text("OLD_SERVER_SECRET", ""),
+		LimitWindow:      time.Duration(r.number("RATE_LIMIT_WINDOW_MS", 900000)) * time.Millisecond,
+		LimitSignedIn:    r.number("RATE_LIMIT_MAX_REQUESTS_PER_USER", 600),
+		LimitAddress:     r.number("RATE_LIMIT_MAX_REQUESTS", 1500),
+		PasswordChecks:   r.number("PASSWORD_CHECKS", 2),
+		VaultMaxBytes:    int64(r.number("VAULT_MAX_MB", 20)) << 20,
+		DatabaseMaxBytes: int64(r.number("DATABASE_MAX_MB", 1024)) << 20,
+		EmailOff:         r.text("DISABLE_EMAIL", "false") == "true",
 		EmailJS: EmailJS{
 			ServiceID:  r.text("EMAILJS_SERVICE_ID", ""),
 			TemplateID: r.text("EMAILJS_TEMPLATE_ID", ""),
@@ -102,6 +105,12 @@ func LoadConfig() (Config, error) {
 	}
 	if !c.EmailOff && (c.EmailJS.ServiceID == "" || c.EmailJS.TemplateID == "" || c.EmailJS.PublicKey == "" || c.EmailJS.PrivateKey == "") {
 		r.fail("the four EMAILJS_ settings are missing")
+	}
+	for _, address := range []string{c.Databases.Accounts, c.Databases.Vault, c.Databases.Catalogue, c.Databases.Mail, c.Databases.Platform} {
+		if strings.Contains(address, "-pooler.") { // it refuses the time limits that every connection sets
+			r.fail("use Neon's direct database address, the one without -pooler")
+			break
+		}
 	}
 	if c.JWTSecret != "" && c.JWTSecret == c.RefreshSecret {
 		r.fail("JWT_SECRET and JWT_REFRESH_SECRET must differ")

@@ -36,20 +36,20 @@ CREATE TABLE platform.job_run (
 );
 
 -- What a restore from a backup must not undo. Written in the same step as each change it describes.
+-- Rows stay for eight days, one more than the oldest copy that may be restored.
 CREATE TABLE platform.journal (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id    text NOT NULL,           -- no foreign key: it has to outlive the account
   kind       text NOT NULL CHECK (kind IN ('account_deleted','vault_removed','removal_stopped','vault_put',
                                            'move_state','copies_deleted','password_changed','email_changed')),
   state      jsonb NOT NULL DEFAULT '{}',   -- the row as it is afterwards: wrapped keys and hashes, never an entry
-  created_at timestamptz NOT NULL DEFAULT now(),
-  sent_at    timestamptz              -- when it was copied outside the database
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON platform.journal (created_at);
 
 GRANT USAGE ON SCHEMA platform TO platform_app, accounts_app, vault_app, mail_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON platform.rate_limit TO platform_app;
 GRANT SELECT, INSERT, UPDATE ON platform.job_run TO platform_app, accounts_app, vault_app, mail_app;
-GRANT SELECT, UPDATE, DELETE ON platform.journal TO platform_app;
+GRANT SELECT (created_at), DELETE ON platform.journal TO platform_app;
 GRANT INSERT ON platform.journal TO accounts_app, vault_app;
 GRANT SELECT ON platform.meta TO platform_app, vault_app;

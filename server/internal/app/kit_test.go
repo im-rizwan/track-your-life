@@ -212,7 +212,7 @@ func (w *world) run(settings ...setting) {
 		Mode: "rehearsal", CORSOrigin: "*", JWTSecret: secret, RefreshSecret: refreshSecret,
 		AccessTTL: 15 * time.Minute, RefreshTTL: 7 * 24 * time.Hour,
 		LimitWindow: 15 * time.Minute, LimitSignedIn: 100000, LimitAddress: 100000, StrictLimits: true,
-		PasswordChecks: 2, VaultMaxBytes: 100 << 20,
+		PasswordChecks: 2, VaultMaxBytes: 100 << 20, DatabaseMaxBytes: 1 << 30,
 		Databases: platform.Databases{Accounts: as("accounts_app"), Vault: as("vault_app"), Catalogue: as("catalogue_app"),
 			Mail: as("mail_app"), Platform: as("platform_app")},
 	}

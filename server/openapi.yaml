@@ -1,0 +1,2422 @@
+openapi: 3.0.3
+info:
+  title: Muhasabah API, the small server
+  version: 2.0.0
+  description: |-
+    Built on 23 December 2026 in `server/` of `track-your-life`, on the branch `go-server`. **Nothing of it is live.** A test there compares the requests in this file with the ones that the server has.
+
+    The `/v1` requests are today's, at the same addresses with the same answers (changes are marked), copied from `track-your-life` at d94ec5c. The `/v2` requests are new.
+
+    - **Answers** use today's envelope: `{ success, data, message? }`, or `{ success: false, error: { code, message, details? } }`.
+    - **Limits:** today's, unchanged. Strict ones (codes, passwords, emails, sign-ups) are counted in the database, so two copies of the server share them. The general limit (600 requests in 15 minutes for one account, 1,500 for one address when signed out) is counted by each copy.
+    - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v2/records/{id}/older`), not the address.
+    - **`Idempotency-Key`** is accepted and ignored on the requests listed here, because repeating any of them is safe.
+    - **Never kept by a browser or a phone:** answers about a person carry `Cache-Control: no-store` and no `ETag`.
+    - **While the old server runs,** the requests on a fixed list (`/v1/tracking`, `/v1/customization`, `/v1/routine`, `/v1/prayer-times`, `/v1/reference`, `/v1/users/profile`, `/v1/users/onboarding`) are passed on to it, only with a valid session, so that a stranger can't wake it. If it doesn't answer: 503 `OLD_SERVER_ASLEEP` with `Retry-After`. Nothing under `/v1/auth`, `/v1/users/email` or `/v1/health` ever is, whatever the capitals or slashes. Everything else gets 404.
+    - **Afterwards,** changes sent to those addresses get 503 `APP_TOO_OLD` with `Retry-After`, for good, because an old app throws an entry away on any 4xx. Reads get 410 `APP_TOO_OLD`.
+    - **The two `/v2/move` requests are temporary.** Without them there are 34.
+servers:
+- url: https://api.example.org/api
+  description: Your own address, once there is one
+tags:
+- name: Accounts
+- name: Vault
+- name: Catalogue
+- name: Health
+- name: Move (temporary)
+paths:
+  /v1/auth/register:
+    post:
+      tags:
+      - Accounts
+      summary: Register a new user
+      description: Create a new user account and send email verification OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+                password:
+                  $ref: '#/components/schemas/Password'
+      responses:
+        '201':
+          description: User registered successfully, verification email sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      email:
+                        type: string
+                        example: user@example.com
+                      message:
+                        type: string
+                        example: Registration successful. Please check your email for verification code.
+                  message:
+                    type: string
+                    example: User registered successfully
+        '409':
+          description: User already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '503':
+          description: '`EMAIL_SERVICE_ERROR` (the email could not be sent), or `TRY_AGAIN` with `Retry-After` (too
+            many passwords are being checked at once)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      operationId: v1_post_auth_register
+      security: []
+  /v1/auth/verify-email:
+    post:
+      tags:
+      - Accounts
+      summary: Verify email with OTP
+      description: Verify user's email address using the OTP sent during registration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - otp
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+                otp:
+                  type: string
+                  pattern: ^\d{6}$
+                  example: '123456'
+      responses:
+        '200':
+          description: Email verified successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+                  message:
+                    type: string
+                    example: Email verified successfully
+        '409':
+          description: Email already verified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid or expired OTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+      operationId: v1_post_auth_verify_email
+      security: []
+  /v1/auth/resend-verification:
+    post:
+      tags:
+      - Accounts
+      summary: Resend email verification OTP
+      description: Send a new verification OTP to the user's email address. Always responds 200 with the same message,
+        whether or not the email exists or is already verified, so account existence is not revealed. Codes expire
+        after 10 minutes; at most 5 code emails per email address per 15 minutes. **One change from today:** if
+        the email cannot be sent, the answer is still this 200, and the failure is only logged and alerted. Today
+        it is a 503, but only for addresses that have an account, which gives them away.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+      responses:
+        '200':
+          description: Verification code sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: If the email exists and is not verified, a new verification code has been sent.
+                  message:
+                    type: string
+                    example: Verification code sent
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Invalid'
+      operationId: v1_post_auth_resend_verification
+      security: []
+  /v1/auth/login:
+    post:
+      tags:
+      - Accounts
+      summary: Login user
+      description: Authenticate user and return tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+                password:
+                  type: string
+                  format: password
+                  example: SecurePass123
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+                  message:
+                    type: string
+                    example: Login successful
+        '401':
+          description: 'Login refused. `error.code` is one of `INVALID_CREDENTIALS` (unknown email or wrong password),
+            `PASSWORD_RESET_REQUIRED` (5 wrong passwords in 15 minutes: a code was emailed; send the user to the
+            verify code / new password screens), `EMAIL_NOT_VERIFIED` (route the user to the verify-email screen)
+            or `ACCOUNT_DEACTIVATED`. `EMAIL_NOT_VERIFIED` and `ACCOUNT_DEACTIVATED` are only returned when the
+            password is correct.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many failed sign-ins from this network (100 per 15 minutes; successful logins are not
+            counted). `error.code` is `RATE_LIMITED`; the `RateLimit-Reset` header gives seconds until the window
+            resets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '503':
+          $ref: '#/components/responses/Busy'
+      operationId: v1_post_auth_login
+      security: []
+  /v1/auth/forgot-password:
+    post:
+      tags:
+      - Accounts
+      summary: Initiate password reset
+      description: Send password reset OTP to user's email **One change from today:** if the email cannot be sent,
+        the answer is still this 200, and the failure is only logged and alerted. Today it is a 503, but only for
+        addresses that have an account, which gives them away.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+      responses:
+        '200':
+          description: Password reset code sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: If the email exists, a password reset code has been sent.
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Invalid'
+      operationId: v1_post_auth_forgot_password
+      security: []
+  /v1/auth/resend-reset-otp:
+    post:
+      tags:
+      - Accounts
+      summary: Resend password reset OTP
+      description: Send a new password reset OTP to the user's email **One change from today:** if the email cannot
+        be sent, the answer is still this 200, and the failure is only logged and alerted. Today it is a 503, but
+        only for addresses that have an account, which gives them away.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+      responses:
+        '200':
+          description: Password reset code sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: If the email exists, a new password reset code has been sent.
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Invalid'
+      operationId: v1_post_auth_resend_reset_otp
+      security: []
+  /v1/auth/verify-reset-otp:
+    post:
+      tags:
+      - Accounts
+      summary: Verify a password-reset code
+      description: Step 1 of the two-step password reset. Checks the emailed code and, if valid, consumes it and
+        returns a short-lived `resetToken` (valid 10 minutes, single use) to send to `POST /auth/reset-password`
+        together with the new password. Shares the 10-attempts-per-15-minutes OTP limit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - otp
+              properties:
+                email:
+                  type: string
+                  format: email
+                otp:
+                  type: string
+                  pattern: ^\d{6}$
+                  example: '123456'
+      responses:
+        '200':
+          description: Code verified
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      resetToken:
+                        type: string
+                      expiresInSeconds:
+                        type: integer
+                        example: 600
+        '422':
+          description: Invalid or expired code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '401':
+          description: '`ACCOUNT_DEACTIVATED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      operationId: v1_post_auth_verify_reset_otp
+      security: []
+  /v1/auth/reset-password:
+    post:
+      tags:
+      - Accounts
+      summary: Reset password
+      description: Reset the password with the emailed OTP. All existing sessions are revoked and a new session
+        is returned (user + tokens), so the client can sign the user in directly. A successful reset also marks
+        the email as verified.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - newPassword
+              description: Send either `resetToken` (from /auth/verify-reset-otp) or both `email` and `otp`.
+              properties:
+                resetToken:
+                  type: string
+                  description: Token from POST /auth/verify-reset-otp
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+                otp:
+                  type: string
+                  pattern: ^\d{6}$
+                  example: '123456'
+                newPassword:
+                  $ref: '#/components/schemas/Password'
+      responses:
+        '200':
+          description: Password reset successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+                  message:
+                    type: string
+                    example: Password reset successful
+        '422':
+          description: Invalid or expired OTP (`error.code` is `INVALID_RESET_TOKEN` for a bad reset token)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '401':
+          description: '`ACCOUNT_DEACTIVATED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/Busy'
+      operationId: v1_post_auth_reset_password
+      security: []
+  /v1/auth/refresh:
+    post:
+      tags:
+      - Accounts
+      summary: Refresh access token
+      description: Use a valid refresh token to obtain new access and refresh tokens. The old refresh token is invalidated
+        (token rotation).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - refreshToken
+              properties:
+                refreshToken:
+                  type: string
+                  example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+      responses:
+        '200':
+          description: Tokens refreshed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      accessToken:
+                        type: string
+                        example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                      refreshToken:
+                        type: string
+                        example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  message:
+                    type: string
+                    example: Token refreshed successfully
+        '401':
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Invalid'
+      operationId: v1_post_auth_refresh
+      security: []
+  /v1/auth/logout:
+    post:
+      tags:
+      - Accounts
+      summary: Logout user
+      description: Invalidate the provided refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - refreshToken
+              properties:
+                refreshToken:
+                  type: string
+                  example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Invalid'
+      operationId: v1_post_auth_logout
+      security: []
+  /v1/auth/logout-all:
+    post:
+      tags:
+      - Accounts
+      summary: Logout from all devices
+      description: Invalidate all refresh tokens for the authenticated user
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: Logged out from all devices
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      operationId: v1_post_auth_logout_all
+  /v1/auth/password:
+    put:
+      tags:
+      - Accounts
+      summary: Change password (signed in)
+      description: Changes the password. Every session is signed out (all refresh tokens deleted, all access tokens
+        invalidated immediately) and a fresh session for the current device is returned. Wrong current-password
+        attempts are limited to 5 per 15 minutes per account.
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - currentPassword
+              - newPassword
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  description: Checked against the stored password only (no format rules)
+                newPassword:
+                  $ref: '#/components/schemas/Password'
+      responses:
+        '200':
+          description: Password changed; returns the user and new tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Not signed in or session expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Wrong current password (`error.code` is `INVALID_PASSWORD`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: New password invalid, or the same as the current one (`PASSWORD_UNCHANGED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '503':
+          $ref: '#/components/responses/Busy'
+      operationId: v1_put_auth_password
+  /v1/auth/sessions:
+    get:
+      tags:
+      - Accounts
+      summary: List active sessions (devices)
+      description: Returns the signed-in user's active sessions, most recently used first. `current` marks the session
+        making this request. Device names come from the User-Agent header the client sends. **Muhasabah apps must
+        send** `Muhasabah/<appVersion> (<device>; <OS name> <OS version>)`, for example `Muhasabah/1.0 (iPhone;
+        iOS 18)` or `Muhasabah/1.2 (Pixel 8; Android 15)`. Browsers are recognised automatically (e.g. `Chrome on
+        Windows`). Anything else (such as a default `okhttp/4.12`) shows as `Unknown device`.
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: Sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        deviceName:
+                          type: string
+                          description: Readable device name, e.g. `iPhone · iOS 18` or `Chrome on Windows`; `Unknown
+                            device` if the client did not identify itself properly
+                          example: iPhone · iOS 18
+                        appVersion:
+                          type: string
+                          nullable: true
+                          description: App version, when the client sends the Muhasabah User-Agent
+                          example: '1.0'
+                        userAgent:
+                          type: string
+                          nullable: true
+                          description: Raw User-Agent as sent by the client
+                        ipAddress:
+                          type: string
+                          nullable: true
+                        createdAt:
+                          type: string
+                          format: date-time
+                        lastUsedAt:
+                          type: string
+                          format: date-time
+                        current:
+                          type: boolean
+        '401':
+          description: Not signed in or session expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      operationId: v1_get_auth_sessions
+  /v1/auth/sessions/{id}:
+    delete:
+      tags:
+      - Accounts
+      summary: Sign out one session (device)
+      description: Revokes the session immediately (its access and refresh tokens stop working).
+      security:
+      - BearerAuth: []
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Session signed out
+        '401':
+          description: Not signed in or session expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such session for this user (`SESSION_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      operationId: v1_delete_auth_sessions_id
+  /v1/auth/session:
+    get:
+      tags:
+      - Accounts
+      summary: Get current session
+      description: 'Validate current session token and return user authentication status For an account that has
+        moved, the profile fields (name, age, date of birth, place and so on) are null: they are locked in the vault.'
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: Session valid, user profile retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+        '401':
+          description: Unauthorized - invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      operationId: v1_get_auth_session
+  /v1/auth/delete-account/initiate:
+    post:
+      tags:
+      - Accounts
+      summary: Initiate account deletion
+      description: Verify password and send OTP to confirm account deletion
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - password
+              properties:
+                password:
+                  type: string
+                  format: password
+                  description: The account's current password (checked against the stored password only)
+                  example: Current#Pass123
+                confirmation:
+                  type: string
+                  deprecated: true
+                  description: Ignored. Older clients sent "DELETE"; no longer required.
+      responses:
+        '200':
+          description: Account deletion initiated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: Account deletion OTP sent to your email. Please verify to complete deletion.
+        '401':
+          description: Not signed in or session expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Wrong password (`error.code` is `INVALID_PASSWORD`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '503':
+          description: '`EMAIL_SERVICE_ERROR` (the email could not be sent), or `TRY_AGAIN` with `Retry-After` (too
+            many passwords are being checked at once)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      operationId: v1_post_auth_delete_account_initiate
+  /v1/auth/delete-account/confirm:
+    post:
+      tags:
+      - Accounts
+      summary: Confirm account deletion with the emailed code
+      description: Deletes the account and everything in it. **One change from today, only for accounts with a vault:**
+        with the write token it happens at once (200). Without it, it happens seven days later (202), an email goes
+        out first, and `DELETE /v2/vault/removal` stops it, with the key. For 30 days after a device with the key
+        has stopped one, it gets 409 `REMOVAL_HELD`. An account without a vault is deleted at once, as today.
+      security:
+      - BearerAuth: []
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - otp
+              properties:
+                otp:
+                  type: string
+                  pattern: ^\d{6}$
+                  example: '123456'
+      responses:
+        '200':
+          description: Account deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: Account deleted successfully.
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid or expired OTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '202':
+          description: Will be deleted in seven days
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      removalDue:
+                        type: string
+                        format: date-time
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '409':
+          description: '`REMOVAL_HELD`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      operationId: v1_post_auth_delete_account_confirm
+  /v1/health:
+    get:
+      tags:
+      - Health
+      summary: API health check
+      description: Check if the API is running
+      responses:
+        '200':
+          description: API is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  timestamp:
+                    type: string
+                    format: date-time
+                  uptime:
+                    type: number
+                    example: 123.456
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      operationId: v1_get_health
+      security: []
+  /v1/health/db:
+    get:
+      tags:
+      - Health
+      summary: Database health check
+      description: Check if the database connection is working
+      responses:
+        '200':
+          description: Database is connected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  database:
+                    type: string
+                    example: connected
+                  timestamp:
+                    type: string
+                    format: date-time
+        '503':
+          description: Database is disconnected
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      operationId: v1_get_health_db
+      security: []
+  /v1/users/email/request:
+    post:
+      tags:
+      - Accounts
+      summary: Request email change
+      description: Initiate an email change by sending a code to the NEW address. Requires the account's current
+        password. When the change is confirmed, a notice is emailed to the OLD address. Wrong passwords count against
+        the same 5-per-15-minutes budget as change password and delete account.
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - newEmail
+              - password
+              properties:
+                newEmail:
+                  type: string
+                  format: email
+                  example: newemail@example.com
+                password:
+                  type: string
+                  format: password
+                  description: The account's current password
+      responses:
+        '200':
+          description: Verification code sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: Verification code sent to new email address.
+                  message:
+                    type: string
+                    example: Verification code sent
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Wrong password (`error.code` is `INVALID_PASSWORD`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Email already in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '503':
+          $ref: '#/components/responses/MailFailed'
+      operationId: v1_post_users_email_request
+  /v1/users/email/confirm:
+    post:
+      tags:
+      - Accounts
+      summary: Confirm email change
+      description: Verify OTP and update user email address
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - otp
+              properties:
+                otp:
+                  type: string
+                  pattern: ^\d{6}$
+                  example: '123456'
+      responses:
+        '200':
+          description: Email updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                        example: Email updated successfully.
+                  message:
+                    type: string
+                    example: Email updated successfully
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Email already in use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid or expired OTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadJson'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+      operationId: v1_post_users_email_confirm
+  /v2/vault:
+    get:
+      operationId: getVault
+      tags:
+      - Vault
+      summary: Read the vault's locked keys and state
+      description: 'Called before anything else on a device. If a vault exists, the app must never make a new account
+        key. The 404 says why there is none: `lastRemovalAt` is set if one was removed on purpose. A device that
+        holds a key and gets a 404 without it knows that a restore lost the vault, and sets the same vault up again
+        with the same key. A device that gets one with it must not send its copy back: the history was erased. It
+        keeps it until the person decides.'
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The vault
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                - data
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Vault'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    put:
+      operationId: putVault
+      tags:
+      - Vault
+      summary: First setup, a new recovery code, a new account key, or the end of a key change
+      description: |-
+        One request, four uses. The server tells them apart by `replaces` and `keyNumber`:
+
+        | Use | `replaces` | `keyNumber` | `previousWrap` | Write token |
+        | --- | --- | --- | --- | --- |
+        | First setup | null | 1 (see below) | null | not sent |
+        | New recovery code | present version | unchanged | unchanged | needed |
+        | New account key | present version | one more | the old key, wrapped by the new one | the **old** token |
+        | Key change finished | present version | unchanged | null | needed |
+
+        - First setup is one step in the database: the first request wins, every other gets 409 `VAULT_EXISTS`. A device that puts back a vault that a restore has lost sends it as it was, so `keyNumber` may be higher than 1 and `previousWrap` may be there. If an answer is lost, the app reads the vault and compares `vaultId` with its own.
+        - A new account key is refused with 409 `KEY_CHANGE_UNFINISHED` while `previousWrap` is still there.
+        - A key change can only be finished when no current record has an older `keyNumber` (409 `OLD_KEY_IN_USE`). Finishing it also deletes older copies locked with the old key, because nobody could open them any more.
+        - `vaultId` never changes. One that was removed can't be set up again (409 `VAULT_REMOVED`).
+        - `idWrap` must be sent again with a new account key, because the id key is wrapped by the account key. The id key itself never changes.
+      security:
+      - BearerAuth: []
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VaultWrite'
+      responses:
+        '200':
+          description: Changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Vault'
+        '201':
+          description: Set up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Vault'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`VAULT_EXISTS`, `VAULT_REMOVED`, `VAULT_CHANGED` (`replaces` is out of date), `KEY_CHANGE_UNFINISHED`
+            or `OLD_KEY_IN_USE`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/vault/removal:
+    post:
+      operationId: startAgain
+      tags:
+      - Vault
+      summary: Start again (removes every record, older copy, transfer and wrapped key)
+      description: With the write token, at once. Without it, seven days later, and an email goes out first. Nothing
+        is removed until the notice has really been sent and seven days have passed since. Asking again while one
+        is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting
+        removal of the vault, and starts seven days of its own. For 30 days after a device with the key has stopped
+        a removal, a request without the token gets 409 `REMOVAL_HELD`.
+      security:
+      - BearerAuth: []
+      - BearerAuth: []
+        VaultWriteToken: []
+      responses:
+        '200':
+          description: Removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '202':
+          description: Waiting
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required:
+                    - removalDue
+                    properties:
+                      removalDue:
+                        type: string
+                        format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`REMOVAL_HELD`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    get:
+      operationId: readRemoval
+      tags:
+      - Vault
+      summary: Is a removal waiting? Also for a device that is signed out
+      description: Someone who takes over the person's email resets the password, which signs every device out,
+        and the notice goes to the mailbox they hold. The phone still has the key, so it can ask here with the vault's
+        id and the write token, and show "Your history is about to be erased. Is this you?".
+      security:
+      - VaultWriteToken: []
+        VaultId: []
+      responses:
+        '200':
+          description: Answer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required:
+                    - removalDue
+                    properties:
+                      removalDue:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      kind:
+                        type: string
+                        enum:
+                        - vault
+                        - account
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    delete:
+      operationId: stopRemoval
+      tags:
+      - Vault
+      summary: Stop a waiting removal, of the vault or of the whole account
+      description: Needs the key, not a session. Always the person's own press, never done by the app by itself.
+        If something was waiting, removals without the token are held for 30 days. If nothing was, nothing changes
+        and no hold starts. Someone who has lost every key and is blocked by a person who has the phone has to write
+        to support.
+      security:
+      - VaultWriteToken: []
+        VaultId: []
+      responses:
+        '200':
+          description: Nothing is waiting any more
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/records:
+    get:
+      operationId: readRecords
+      tags:
+      - Vault
+      summary: Records changed since a cursor, oldest change first
+      description: 'Up to 1 MB in one answer, and always at least one record if there is one. The app moves its
+        cursor only from this answer, never from the answer to a save. A cursor beyond the newest revision gets
+        409 `CURSOR_AHEAD`: the server was restored from a backup, so the app starts from the beginning, as it does
+        when `generation` has changed.'
+      security:
+      - BearerAuth: []
+      parameters:
+      - in: query
+        name: after
+        required: false
+        schema:
+          type: string
+          pattern: ^\d{1,18}$
+          default: '0'
+        description: The cursor of the last answer. Leave out to read everything
+      responses:
+        '200':
+          description: Records
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                - data
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required:
+                    - vaultId
+                    - records
+                    - cursor
+                    - more
+                    - generation
+                    - serverTime
+                    properties:
+                      vaultId:
+                        type: string
+                        format: uuid
+                        description: If it is not the one the device knows, its cursor means nothing here
+                      records:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Record'
+                      cursor:
+                        type: string
+                        example: '1204'
+                      more:
+                        type: boolean
+                      generation:
+                        type: string
+                        format: uuid
+                      serverTime:
+                        type: string
+                        format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`CURSOR_AHEAD`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      operationId: saveRecords
+      tags:
+      - Vault
+      summary: Save changed records
+      description: |-
+        Up to 1 MB together, each id at most once. Every change gets its own answer, in the order sent:
+
+        - `saved`, with its new `revision`. Also when `base` is out of date but the box is byte for byte the stored one, so a retry is safe. The app keeps the exact box until it is answered.
+        - `conflict`, with the present record in `current`. Once an answer holds 1 MB, further conflicts come without `current`, and the app reads them with GET.
+        - `full`: the account's space is used up. It is a setting, 20 MB while the database is the free one: about ten years of entries. Changing a record without making it larger still works.
+
+        An account can write three times its space a day, after that 429 until the next day.
+
+        1 MB is counted in bytes of boxes, before base64. The request itself may have 1.5 MB.
+
+        `keyNumber` must be the vault's present one. No `Idempotency-Key` is needed.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - changes
+              properties:
+                changes:
+                  type: array
+                  minItems: 1
+                  maxItems: 250
+                  items:
+                    $ref: '#/components/schemas/Change'
+      responses:
+        '200':
+          description: One answer for each change
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                - data
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required:
+                    - results
+                    - generation
+                    - serverTime
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                          - id
+                          - status
+                          properties:
+                            id:
+                              $ref: '#/components/schemas/RecordId'
+                            status:
+                              type: string
+                              enum:
+                              - saved
+                              - conflict
+                              - full
+                            revision:
+                              type: integer
+                              format: int64
+                              description: Only for `saved`
+                            current:
+                              $ref: '#/components/schemas/Record'
+                      generation:
+                        type: string
+                        format: uuid
+                      serverTime:
+                        type: string
+                        format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '413':
+          description: '`PAYLOAD_TOO_LARGE`: over 1 MB'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/records/{id}/older:
+    get:
+      operationId: olderCopies
+      tags:
+      - Vault
+      summary: Replaced copies of one record, newest first
+      description: 'To repair a mistake. Kept for 30 days: the five newest, and the last one saved on each earlier day.
+        Thinning them this way means that an app stuck in a loop cannot push out yesterday''s good copy.'
+      security:
+      - BearerAuth: []
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/RecordId'
+      responses:
+        '200':
+          description: Copies (empty if there are none)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      copies:
+                        type: array
+                        items:
+                          allOf:
+                          - $ref: '#/components/schemas/Record'
+                          - type: object
+                            properties:
+                              replacedAt:
+                                type: string
+                                format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: '`RECORD_NOT_FOUND`, also for another account''s record'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/transfers:
+    post:
+      operationId: leaveTransfer
+      tags:
+      - Vault
+      summary: Leave the account key for a new device, locked with a one-time code
+      description: At most three waiting for one account. A fourth replaces the oldest.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - id
+              - box
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                box:
+                  $ref: '#/components/schemas/Wrap'
+      responses:
+        '201':
+          description: Waiting for ten minutes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      expiresAt:
+                        type: string
+                        format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`TRANSFER_EXISTS`: that id is already waiting'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/transfers/{id}:
+    parameters:
+    - in: path
+      name: id
+      required: true
+      schema:
+        $ref: '#/components/schemas/RecordId'
+    get:
+      operationId: collectTransfer
+      tags:
+      - Vault
+      summary: Collect it, on the new device
+      description: Can be read again until it is confirmed or has expired, so a lost answer doesn't lose the key.
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The locked key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required:
+                    - box
+                    properties:
+                      box:
+                        $ref: '#/components/schemas/Wrap'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: '`TRANSFER_NOT_FOUND`: unknown, expired, used, or another account''s. All look the same'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          description: More than 10 unknown codes in 15 minutes for one account (`RATE_LIMITED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: confirmTransfer
+      tags:
+      - Vault
+      summary: The new device has the key, so remove it
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: Removed, or already gone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/catalogue:
+    get:
+      operationId: getCatalogue
+      tags:
+      - Catalogue
+      summary: Lists that are the same for everyone
+      description: 'Replaces the eight `/v1/reference` requests and the built-in items of the ten lists. Public
+        and cached: the app sends `If-None-Match` and usually gets 304. Every item has a `key` that never changes.
+        Entries hold the key, not a database id. May be kept for an hour without asking.'
+      security: []
+      parameters:
+      - in: header
+        name: If-None-Match
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The catalogue
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                - data
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required:
+                    - version
+                    - surahs
+                    - juzz
+                    - countries
+                    - choices
+                    - lists
+                    properties:
+                      version:
+                        type: integer
+                      surahs:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                          - number
+                          - name
+                          - arabicName
+                          - meaning
+                          - verseCount
+                          - juzStart
+                          - juzEnd
+                          properties:
+                            number:
+                              type: integer
+                            name:
+                              type: string
+                            arabicName:
+                              type: string
+                            meaning:
+                              type: string
+                            verseCount:
+                              type: integer
+                            juzStart:
+                              type: integer
+                            juzEnd:
+                              type: integer
+                      juzz:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                        description: As today's `/v1/reference/juzz`
+                      countries:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                          - name
+                          - code
+                          properties:
+                            name:
+                              type: string
+                            code:
+                              type: string
+                      choices:
+                        type: object
+                        description: "`prayerStatus`, `quranActivityType`, `taskPriority`, `taskStatus`, `fitnessIntensity`"
+                        additionalProperties:
+                          type: array
+                          items:
+                            $ref: '#/components/schemas/CatalogueItem'
+                      lists:
+                        type: object
+                        description: "`prayerLocation`, `otherPrayerType`, `dhikrType`, `fastingType`, `charityType`,
+                          `islamicStudySubject`, `studyMode`, `fitnessActivity`, `nutritionFood`, `fitrahPractice`. Items
+                          no longer offered come last, with `retired`"
+                        additionalProperties:
+                          type: array
+                          items:
+                            $ref: '#/components/schemas/CatalogueItem'
+        '304':
+          description: Unchanged
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/app:
+    get:
+      operationId: getAppInfo
+      tags:
+      - Catalogue
+      summary: Oldest app version allowed, and notices
+      description: 'Read at every start. It has to be in an app version that people use **before** accounts move:
+        a version already installed can''t be taught to look.'
+      security: []
+      responses:
+        '200':
+          description: App information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required:
+                    - oldestAllowed
+                    - serverTime
+                    - notices
+                    properties:
+                      oldestAllowed:
+                        type: object
+                        properties:
+                          ios:
+                            type: string
+                            example: 1.2.0
+                          android:
+                            type: string
+                            example: 1.2.0
+                          web:
+                            type: string
+                            example: 1.2.0
+                      serverTime:
+                        type: string
+                        format: date-time
+                      notices:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                          - id
+                          - text
+                          properties:
+                            id:
+                              type: string
+                            text:
+                              type: string
+                            until:
+                              type: string
+                              format: date-time
+                              nullable: true
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/move:
+    get:
+      operationId: getMove
+      tags:
+      - Move (temporary)
+      summary: Where this account is in its move
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: State
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Move'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    put:
+      operationId: putMove
+      tags:
+      - Move (temporary)
+      summary: Freeze, finish or go back
+      description: |-
+        Goes away with the old server.
+
+        - `frozen`: the app chooses the `freezeId` and sends it. Sending the same one again gets the same answer, so a lost answer locks nobody out. The old server refuses new entries for this account (503 with `Retry-After`, code `ACCOUNT_MOVING`). Lasts one hour. The app then waits 60 seconds before it reads, so that no earlier request is still being saved. The old server's database user must be stopped after 30 seconds for this to be true. Another `freezeId` while frozen gets 409 `ALREADY_FROZEN`, so two devices can't move one account. A `freezeId` whose hour is over gets 409 `FREEZE_ENDED`: choose a new one.
+        - `moved`: needs the `freezeId` and the write token. If the hour is over, 409 `FREEZE_ENDED`: entries may have come in, so the app starts again from reading. From then on the old server answers 503 `ACCOUNT_MOVED`.
+        - `open` from `frozen`: needs the `freezeId`. It also empties the vault if it was made after the freeze began, so the next try starts clean. Then it needs the write token too, or freezing and giving up would erase a history without the key.
+        - `open` from `moved` (going back): needs the write token, and is refused with 409 `COPIES_DELETED` once the readable rows are gone. The app then writes entries made since the move back by the old requests.
+      security:
+      - BearerAuth: []
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - to
+              properties:
+                to:
+                  type: string
+                  enum:
+                  - frozen
+                  - moved
+                  - open
+                freezeId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: New state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Move'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '409':
+          description: '`ALREADY_FROZEN`, `FREEZE_ENDED`, `ALREADY_MOVED` or `COPIES_DELETED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Enter your JWT token in the format: Bearer <token>'
+    VaultWriteToken:
+      type: apiKey
+      in: header
+      name: Vault-Write-Token
+      description: Proves that the device has the account key. 32 bytes, base64. The server stores only its SHA-256
+        and compares in constant time. Never logged.
+    VaultId:
+      type: apiKey
+      in: header
+      name: Vault-Id
+      description: Only for reading and stopping a removal, which work without being signed in. Never logged.
+  responses:
+    NoVault:
+      description: No vault (`VAULT_NOT_FOUND`)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success:
+                type: boolean
+              error:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  generation:
+                    type: string
+                    format: uuid
+                  lastRemovalAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+    MailFailed:
+      description: '`EMAIL_SERVICE_ERROR`: the email could not be sent'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadJson:
+      description: '`INVALID_JSON`'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooLarge:
+      description: '`PAYLOAD_TOO_LARGE`: over 1 MB'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Busy:
+      description: '`TRY_AGAIN`, with `Retry-After`: too many passwords are being checked at once'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Not signed in or session expired
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    WriteTokenRefused:
+      description: '`WRITE_TOKEN_REQUIRED`, `WRITE_TOKEN_WRONG`, or `KEY_REPLACED` when the token belongs to an
+        earlier account key: the device needs a transfer code or the recovery code'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Invalid:
+      description: '`VALIDATION_ERROR`. Details name the field, never its value'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: '`RATE_LIMITED`, with `RateLimit-Reset` in seconds'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Validation failed
+            details:
+              type: array
+              description: 'Only on request validation errors (code VALIDATION_ERROR, HTTP 422): one entry per invalid
+                field, so each message can be shown under its field.'
+              items:
+                type: object
+                properties:
+                  location:
+                    type: string
+                    enum:
+                    - body
+                    - query
+                    - params
+                    example: body
+                  path:
+                    type: string
+                    description: Dot path of the field inside location; empty for the whole object
+                    example: manualTimes.fajr
+                  message:
+                    type: string
+                    example: Time must be in HH:mm format
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+        message:
+          type: string
+    Password:
+      type: string
+      format: password
+      minLength: 8
+      maxLength: 72
+      pattern: ^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{8,72}$
+      example: Secur3Pass!
+      description: 8 to 72 bytes (the server counts bytes, so non-Latin characters count as 2-4 each), containing
+        at least one lowercase letter, one uppercase letter, one digit and one special character (any character
+        that is not a letter or digit; spaces and Unicode are allowed).
+    User:
+      type: object
+      description: The signed-in user as returned by the API (never includes the password).
+      properties:
+        id:
+          type: string
+          example: clxxx123456789
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        isEmailVerified:
+          type: boolean
+          example: true
+        isOnboarded:
+          type: boolean
+          description: True once onboarding has been completed
+          example: false
+        displayName:
+          type: string
+          nullable: true
+          example: Ā'ishah
+        age:
+          type: integer
+          nullable: true
+          description: Optional. New values must be 13 or older; an account saved before that rule may still hold
+            a lower age.
+          example: 25
+        birthDate:
+          type: string
+          format: date-time
+          nullable: true
+          description: Midnight UTC of the date of birth. Asked for only when someone turns on "The time ahead"
+        timeAhead:
+          type: boolean
+          description: The person turned on "The time ahead" (off by default)
+          example: false
+        city:
+          type: string
+          nullable: true
+          example: London
+        country:
+          type: string
+          nullable: true
+          example: United Kingdom
+        latitude:
+          type: number
+          nullable: true
+          example: 51.5074
+        longitude:
+          type: number
+          nullable: true
+          example: -0.1278
+        timezone:
+          type: string
+          nullable: true
+          description: IANA timezone, derived from the coordinates
+          example: Europe/London
+        isActive:
+          type: boolean
+          example: true
+        lastLoginAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+          description: When the account was created. Use it as the account start date, for example to mark days
+            before the person joined.
+        updatedAt:
+          type: string
+          format: date-time
+    Tokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        refreshToken:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+    AuthResponse:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        tokens:
+          $ref: '#/components/schemas/Tokens'
+    RecordId:
+      type: string
+      description: 16 bytes, base64url without padding
+      pattern: ^[A-Za-z0-9_-]{22}$
+    Box:
+      type: string
+      format: byte
+      description: A locked record, base64. Exactly 4,096, 16,384 or 65,536 bytes, as in `FORMAT.md`. The server
+        doesn't look at its first byte, so a newer format needs no change here
+      maxLength: 87384
+    Wrap:
+      type: string
+      format: byte
+      description: A wrapped key, base64. At most 256 bytes
+      maxLength: 344
+    Record:
+      type: object
+      required:
+      - id
+      - revision
+      - keyNumber
+      - box
+      properties:
+        id:
+          $ref: '#/components/schemas/RecordId'
+        revision:
+          type: integer
+          format: int64
+        keyNumber:
+          type: integer
+        box:
+          $ref: '#/components/schemas/Box'
+    Change:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - base
+      - keyNumber
+      - box
+      properties:
+        id:
+          $ref: '#/components/schemas/RecordId'
+        base:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The revision this change was made from. 0 for a new record
+        keyNumber:
+          type: integer
+          minimum: 1
+        box:
+          $ref: '#/components/schemas/Box'
+    Vault:
+      type: object
+      required:
+      - vaultId
+      - version
+      - keyNumber
+      - recoveryWrap
+      - idWrap
+      - previousWrap
+      - removalDue
+      - generation
+      - serverTime
+      properties:
+        vaultId:
+          type: string
+          format: uuid
+          description: Random, chosen by the app at setup
+        version:
+          type: integer
+          description: Goes up by one with every PUT
+        keyNumber:
+          type: integer
+        recoveryWrap:
+          $ref: '#/components/schemas/Wrap'
+        idWrap:
+          $ref: '#/components/schemas/Wrap'
+        previousWrap:
+          type: string
+          format: byte
+          nullable: true
+          description: The account key before this one, wrapped by the present one, while records are being locked
+            again
+        removalDue:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a waiting removal of the vault or the account happens
+        generation:
+          type: string
+          format: uuid
+          description: Changes when the database is restored from a backup
+        serverTime:
+          type: string
+          format: date-time
+    VaultWrite:
+      type: object
+      additionalProperties: false
+      required:
+      - replaces
+      - vaultId
+      - keyNumber
+      - recoveryWrap
+      - idWrap
+      - previousWrap
+      - writeTokenHash
+      properties:
+        replaces:
+          type: integer
+          nullable: true
+        vaultId:
+          type: string
+          format: uuid
+        keyNumber:
+          type: integer
+          minimum: 1
+        recoveryWrap:
+          $ref: '#/components/schemas/Wrap'
+        idWrap:
+          $ref: '#/components/schemas/Wrap'
+        previousWrap:
+          type: string
+          format: byte
+          nullable: true
+          maxLength: 344
+        writeTokenHash:
+          type: string
+          format: byte
+          description: SHA-256 of the write token of this `keyNumber`, base64
+          minLength: 44
+          maxLength: 44
+    CatalogueItem:
+      type: object
+      required:
+      - key
+      - name
+      properties:
+        key:
+          type: string
+          example: dhikr.subhanallah
+        name:
+          type: string
+          description: As shown. The key of a choice is the name that the old server used, such as `PRAYED_ON_TIME`
+        arabicText:
+          type: string
+          nullable: true
+        requiresRakahCount:
+          type: boolean
+        retired:
+          type: boolean
+          description: Not offered any more. Old entries still show its name
+        formerIds:
+          type: array
+          items:
+            type: string
+          description: Ids of this item in today's database. Only needed while accounts move
+    Move:
+      type: object
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - open
+          - frozen
+          - moved
+        freezeId:
+          type: string
+          format: uuid
+          nullable: true
+        frozenUntil:
+          type: string
+          format: date-time
+          nullable: true
+        copiesDeleted:
+          type: boolean

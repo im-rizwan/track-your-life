@@ -1,0 +1,207 @@
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"muhasabah/server/internal/backup"
+
+	"filippo.io/age"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Yesterday's copy is put into a new database, the journal is played back, and a server runs on it.
+func TestRestore(t *testing.T) {
+	ctx := context.Background()
+	w := start(t)
+
+	// Yesterday.
+	keeps, keepsVault, keepsKey := w.withVault()
+	same, changed := newID(), newID()
+	keeps.save(keepsKey, change(same, 0, keepsKey, box(4096)), change(changed, 0, keepsKey, box(4096))).results()
+	deleted, deletedVault, deletedKey := w.withVault()
+	removed, removedVault, removedKey := w.withVault()
+	stops, stopsVault, stopsKey := w.withVault()
+	stops.send("POST", "/api/v2/vault/removal", nil).is(202)
+	waits, _, _ := w.withVault()
+	waits.send("POST", "/api/v2/vault/removal", nil).is(202)
+	w.sendMail()
+	newKeys, newKeysVault, oldKey := w.withVault()
+	locked := newID()
+	newKeys.save(oldKey, change(locked, 0, oldKey, box(4096))).saved()
+	moves, movesVault, movesKey := w.withVault()
+	password, email := w.person(), w.person()
+	late := w.person() // sets its vault up after the copy
+	w.runJobs()
+
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	var copied bytes.Buffer
+	must(t, backup.Copy(ctx, databaseURL(w.name), pair.Recipient().String(), &copied))
+
+	// Today.
+	last := keeps.save(keepsKey, change(changed, 2, keepsKey, box(4096))).saved()
+	todays := newID()
+	last = max(last, keeps.save(keepsKey, change(todays, 0, keepsKey, box(4096))).saved())
+	deleted.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": deleted.askToDelete()}, deletedKey.header()).is(200)
+	removed.send("POST", "/api/v2/vault/removal", nil, removedKey.header()).is(200)
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(stopsVault, stopsKey)).is(200)
+	newKey2 := newKey(2)
+	put := setup(newKeysVault, newKey2)
+	put["replaces"], put["previousWrap"] = 1, wrap()
+	newKeys.send("PUT", "/api/v2/vault", put, oldKey.header()).is(200)
+	newKeys.save(newKey2, change(locked, 1, newKey2, box(4096))).saved()
+	finish := setup(newKeysVault, newKey2)
+	finish["replaces"] = 2
+	newKeys.send("PUT", "/api/v2/vault", finish, newKey2.header()).is(200)
+	moves.move("frozen", freezeA).is(200)
+	moves.move("moved", freezeA, movesKey.header()).is(200)
+	password.send("PUT", "/api/v1/auth/password", object{"currentPassword": goodPassword, "newPassword": "Fresh@12345"}).is(200)
+	newEmail := "new_" + email.email
+	email.send("POST", "/api/v1/users/email/request", object{"newEmail": newEmail, "password": goodPassword}).is(200)
+	email.send("POST", "/api/v1/users/email/confirm", object{"otp": w.mail.to(newEmail)[0].Code}).is(200)
+	lateKey, lateVault := newKey(1), "7a1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5"
+	late.send("PUT", "/api/v2/vault", setup(lateVault, lateKey)).is(201)
+
+	// The copy opens only with the secret half, and not if a single byte is missing.
+	other, _ := age.GenerateX25519Identity()
+	if backup.Unlock(bytes.NewReader(copied.Bytes()), other.String(), &bytes.Buffer{}) == nil {
+		t.Fatal("another key opened the copy")
+	}
+	if backup.Unlock(bytes.NewReader(copied.Bytes()[:copied.Len()-1]), pair.String(), &bytes.Buffer{}) == nil {
+		t.Fatal("a copy that was cut short was taken")
+	}
+	file := filepath.Join(t.TempDir(), "copy")
+	out, err := os.Create(file)
+	must(t, err)
+	must(t, backup.Unlock(&copied, pair.String(), out))
+	must(t, out.Close())
+
+	r := &world{t: t, name: "go_" + short() + "_test", mail: &mailbox{}, logs: &syncBuffer{}}
+	admin, err := pgx.Connect(ctx, postgres)
+	must(t, err)
+	_, err = admin.Exec(ctx, `CREATE DATABASE `+r.name)
+	must(t, err)
+	admin.Close(ctx)
+	t.Cleanup(func() {
+		if admin, err := pgx.Connect(ctx, postgres); err == nil {
+			admin.Exec(ctx, `DROP DATABASE IF EXISTS `+r.name+` WITH (FORCE)`)
+			admin.Close(ctx)
+		}
+	})
+	started := time.Now()
+	must(t, backup.Restore(ctx, databaseURL(r.name), file))
+	if backup.Restore(ctx, databaseURL(r.name), file) == nil {
+		t.Fatal("a database with something in it was written over")
+	}
+	restored, err := pgx.Connect(ctx, databaseURL(r.name))
+	must(t, err)
+	var n int
+	must(t, restored.QueryRow(ctx, `SELECT (SELECT count(*) FROM "RefreshToken") + (SELECT count(*) FROM "OtpToken")`).Scan(&n))
+	if n != 0 {
+		t.Fatal("the copy holds sessions or codes")
+	}
+	present, err := pgx.Connect(ctx, databaseURL(w.name))
+	must(t, err)
+	notes, err := backup.PlayBack(ctx, restored, present)
+	must(t, err)
+	t.Log(time.Since(started), notes)
+	restored.Close(ctx)
+	present.Close(ctx)
+	r.db, err = pgxpool.New(ctx, databaseURL(r.name))
+	must(t, err)
+	t.Cleanup(r.db.Close)
+	r.run()
+
+	// Everyone was signed out, and signs in again.
+	keeps.send("GET", "/api/v2/vault", nil).is(200) // still on the present server
+	for _, p := range []*person{keeps, deleted, removed, stops, waits, newKeys, moves, password, email, late} {
+		p.w = r
+		p.send("GET", "/api/v2/vault", nil).is(401)
+	}
+	login := func(email, password string) *answer {
+		return r.send("POST", "/api/v1/auth/login", object{"email": email, "password": password}, nil)
+	}
+	login(deleted.email, goodPassword).is(401)
+	login(password.email, goodPassword).is(401)
+	login(password.email, "Fresh@12345").is(200)
+	login(email.email, goodPassword).is(401)
+	login(newEmail, goodPassword).is(200)
+	for _, p := range []*person{keeps, removed, stops, waits, newKeys, moves, late} {
+		login(p.email, goodPassword).is(200)
+		p.signIn()
+	}
+	if one[int](r, `SELECT count(*) FROM vault.vault WHERE vault_id = $1`, deletedVault) != 0 {
+		t.Error("the deleted account's vault is back")
+	}
+
+	// A phone finds out, reads from the start and sends what is missing.
+	if keeps.send("GET", "/api/v2/records?after=9999999", nil).is(409, "CURSOR_AHEAD"); keepsVault == "" {
+		t.Fatal()
+	}
+	records, _ := keeps.all("0")
+	if len(records) != 2 {
+		t.Fatal(len(records), "records in yesterday's copy")
+	}
+	if rev := keeps.save(keepsKey, change(todays, last, keepsKey, box(4096))).saved(); rev <= last {
+		t.Fatal("revision", rev, "was given out twice")
+	}
+	if got := keeps.save(keepsKey, change(changed, 3, keepsKey, box(4096))).results()[0]; got["status"] != "conflict" {
+		t.Fatal(got)
+	}
+
+	// Erased on purpose stays erased, and says so.
+	if removed.send("GET", "/api/v2/vault", nil).is(404).problem()["lastRemovalAt"] == nil {
+		t.Error("a phone would send the erased history back")
+	}
+	removed.send("PUT", "/api/v2/vault", setup(removedVault, removedKey)).is(409, "VAULT_REMOVED")
+
+	// The stopped removal stays stopped. The one that still waits gets seven days and a notice of its own.
+	if stops.send("GET", "/api/v2/vault", nil).is(200).data()["removalDue"] != nil {
+		t.Error("a stopped removal is back")
+	}
+	stops.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
+	if !one[bool](r, `SELECT count(*) = 1 AND bool_and(notified_at IS NULL AND due_at > now() + interval '6 days 23 hours') FROM vault.removal`) {
+		t.Error("the waiting removal doesn't start again")
+	}
+	r.sendMail()
+	if l := r.mail.to(waits.email); len(l) != 1 || !strings.Contains(l[0].Subject, "will be erased") {
+		t.Error("no new notice", l)
+	}
+
+	// The new key is there, the old one is refused, and the old record can still be opened.
+	d := newKeys.send("GET", "/api/v2/vault", nil).is(200).data()
+	if d["keyNumber"] != 2.0 || d["previousWrap"] != put["previousWrap"] || d["recoveryWrap"] != finish["recoveryWrap"] || d["version"] != 3.0 {
+		t.Error("the key change was undone", d)
+	}
+	newKeys.save(oldKey, change(newID(), 0, oldKey, box(4096))).is(403, "KEY_REPLACED")
+	newKeys.save(newKey2, change(locked, 1, newKey2, box(4096))).saved()
+
+	if moves.send("GET", "/api/v2/move", nil).is(200).data()["state"] != "moved" || movesVault == "" {
+		t.Error("the finished move was undone")
+	}
+	if late.send("GET", "/api/v2/vault", nil).is(200).data()["vaultId"] != lateVault {
+		t.Error("the vault from after the copy is missing")
+	}
+	// New lines of the journal don't take numbers that were used.
+	late.send("POST", "/api/v2/vault/removal", nil, lateKey.header()).is(200)
+	r.checkSizes(keeps)
+	r.runJobs()
+}
+
+func TestPlayBackRefusesARunningServer(t *testing.T) {
+	w := start(t)
+	w.person()
+	db, err := pgx.Connect(context.Background(), databaseURL(w.name))
+	must(t, err)
+	defer db.Close(context.Background())
+	if _, err := backup.PlayBack(context.Background(), db, nil); err == nil {
+		t.Fatal("the server was still running")
+	}
+}

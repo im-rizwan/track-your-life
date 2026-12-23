@@ -15,10 +15,11 @@ import (
 
 // Web is the outside of the server: what happens to every request before a part sees it.
 type Web struct {
-	Config  Config
-	Log     *slog.Logger
-	General *GeneralLimiter
-	Mux     *http.ServeMux
+	Config   Config
+	Log      *slog.Logger
+	General  *GeneralLimiter
+	Mux      *http.ServeMux
+	Patterns []string // everything added, for a test
 }
 
 type requestKey struct{}
@@ -41,6 +42,7 @@ func Info(r *http.Request) *Request {
 
 // Handle adds one kind of request, such as "GET /api/v2/vault".
 func (s *Web) Handle(pattern string, h Handler) {
+	s.Patterns = append(s.Patterns, pattern)
 	s.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		info := Info(r)
 		info.Pattern = pattern

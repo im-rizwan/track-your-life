@@ -87,3 +87,26 @@ func (j *Jobs) runIfDue(ctx context.Context, job Job) error {
 		return nil
 	})
 }
+
+// JournalKept is how long the journal goes back, and so how old a copy may be that is restored.
+const JournalKept = 8 * 24 * time.Hour
+
+// CleanJournal removes what no restore needs any more.
+func CleanJournal(ctx context.Context, db *pgxpool.Pool) error {
+	_, err := db.Exec(ctx, `DELETE FROM platform.journal WHERE created_at < now() - $1::interval`, JournalKept)
+	return err
+}
+
+// WatchSize warns while there is still time to do something: a full database takes no entries.
+func WatchSize(ctx context.Context, db *pgxpool.Pool, log *slog.Logger, most int64) error {
+	var size int64
+	if err := db.QueryRow(ctx, `SELECT pg_database_size(current_database())`).Scan(&size); err != nil {
+		return err
+	}
+	if full := size * 100 / most; full >= 70 {
+		log.Error("the database is filling up", "percent", full, "mb", size>>20)
+	} else {
+		log.Info("database size", "percent", full, "mb", size>>20)
+	}
+	return nil
+}

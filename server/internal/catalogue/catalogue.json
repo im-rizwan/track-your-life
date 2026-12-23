@@ -1,0 +1,2520 @@
+{
+ "version": 1,
+ "surahs": [
+  {
+   "number": 1,
+   "name": "Al-Fatihah",
+   "arabicName": "الفاتحة",
+   "meaning": "The Opening",
+   "verseCount": 7,
+   "juzStart": 1,
+   "juzEnd": 1
+  },
+  {
+   "number": 2,
+   "name": "Al-Baqarah",
+   "arabicName": "البقرة",
+   "meaning": "The Cow",
+   "verseCount": 286,
+   "juzStart": 1,
+   "juzEnd": 3
+  },
+  {
+   "number": 3,
+   "name": "Al-'Imran",
+   "arabicName": "آل عمران",
+   "meaning": "The Family of Imran",
+   "verseCount": 200,
+   "juzStart": 3,
+   "juzEnd": 4
+  },
+  {
+   "number": 4,
+   "name": "An-Nisa",
+   "arabicName": "النساء",
+   "meaning": "The Women",
+   "verseCount": 176,
+   "juzStart": 4,
+   "juzEnd": 6
+  },
+  {
+   "number": 5,
+   "name": "Al-Maidah",
+   "arabicName": "المائدة",
+   "meaning": "The Table Spread",
+   "verseCount": 120,
+   "juzStart": 6,
+   "juzEnd": 7
+  },
+  {
+   "number": 6,
+   "name": "Al-An'am",
+   "arabicName": "الأنعام",
+   "meaning": "The Cattle",
+   "verseCount": 165,
+   "juzStart": 7,
+   "juzEnd": 8
+  },
+  {
+   "number": 7,
+   "name": "Al-A'raf",
+   "arabicName": "الأعراف",
+   "meaning": "The Heights",
+   "verseCount": 206,
+   "juzStart": 8,
+   "juzEnd": 9
+  },
+  {
+   "number": 8,
+   "name": "Al-Anfal",
+   "arabicName": "الأنفال",
+   "meaning": "The Spoils of War",
+   "verseCount": 75,
+   "juzStart": 9,
+   "juzEnd": 10
+  },
+  {
+   "number": 9,
+   "name": "At-Tawbah",
+   "arabicName": "التوبة",
+   "meaning": "The Repentance",
+   "verseCount": 129,
+   "juzStart": 10,
+   "juzEnd": 11
+  },
+  {
+   "number": 10,
+   "name": "Yunus",
+   "arabicName": "يونس",
+   "meaning": "Jonah",
+   "verseCount": 109,
+   "juzStart": 11,
+   "juzEnd": 11
+  },
+  {
+   "number": 11,
+   "name": "Hud",
+   "arabicName": "هود",
+   "meaning": "Hud",
+   "verseCount": 123,
+   "juzStart": 11,
+   "juzEnd": 12
+  },
+  {
+   "number": 12,
+   "name": "Yusuf",
+   "arabicName": "يوسف",
+   "meaning": "Joseph",
+   "verseCount": 111,
+   "juzStart": 12,
+   "juzEnd": 13
+  },
+  {
+   "number": 13,
+   "name": "Ar-Ra'd",
+   "arabicName": "الرعد",
+   "meaning": "The Thunder",
+   "verseCount": 43,
+   "juzStart": 13,
+   "juzEnd": 13
+  },
+  {
+   "number": 14,
+   "name": "Ibrahim",
+   "arabicName": "ابراهيم",
+   "meaning": "Abraham",
+   "verseCount": 52,
+   "juzStart": 13,
+   "juzEnd": 13
+  },
+  {
+   "number": 15,
+   "name": "Al-Hijr",
+   "arabicName": "الحجر",
+   "meaning": "The Rocky Tract",
+   "verseCount": 99,
+   "juzStart": 14,
+   "juzEnd": 14
+  },
+  {
+   "number": 16,
+   "name": "An-Nahl",
+   "arabicName": "النحل",
+   "meaning": "The Bee",
+   "verseCount": 128,
+   "juzStart": 14,
+   "juzEnd": 14
+  },
+  {
+   "number": 17,
+   "name": "Al-Isra'",
+   "arabicName": "الإسراء",
+   "meaning": "The Night Journey",
+   "verseCount": 111,
+   "juzStart": 15,
+   "juzEnd": 15
+  },
+  {
+   "number": 18,
+   "name": "Al-Kahf",
+   "arabicName": "الكهف",
+   "meaning": "The Cave",
+   "verseCount": 110,
+   "juzStart": 15,
+   "juzEnd": 16
+  },
+  {
+   "number": 19,
+   "name": "Maryam",
+   "arabicName": "مريم",
+   "meaning": "Mary",
+   "verseCount": 98,
+   "juzStart": 16,
+   "juzEnd": 16
+  },
+  {
+   "number": 20,
+   "name": "Ta-Ha",
+   "arabicName": "طه",
+   "meaning": "Ta-Ha",
+   "verseCount": 135,
+   "juzStart": 16,
+   "juzEnd": 16
+  },
+  {
+   "number": 21,
+   "name": "Al-Anbiya'",
+   "arabicName": "الأنبياء",
+   "meaning": "The Prophets",
+   "verseCount": 112,
+   "juzStart": 17,
+   "juzEnd": 17
+  },
+  {
+   "number": 22,
+   "name": "Al-Hajj",
+   "arabicName": "الحج",
+   "meaning": "The Pilgrimage",
+   "verseCount": 78,
+   "juzStart": 17,
+   "juzEnd": 17
+  },
+  {
+   "number": 23,
+   "name": "Al-Mu'minun",
+   "arabicName": "المؤمنون",
+   "meaning": "The Believers",
+   "verseCount": 118,
+   "juzStart": 18,
+   "juzEnd": 18
+  },
+  {
+   "number": 24,
+   "name": "An-Nur",
+   "arabicName": "النور",
+   "meaning": "The Light",
+   "verseCount": 64,
+   "juzStart": 18,
+   "juzEnd": 18
+  },
+  {
+   "number": 25,
+   "name": "Al-Furqan",
+   "arabicName": "الفرقان",
+   "meaning": "The Criterion",
+   "verseCount": 77,
+   "juzStart": 18,
+   "juzEnd": 19
+  },
+  {
+   "number": 26,
+   "name": "Ash-Shu'ara'",
+   "arabicName": "الشعراء",
+   "meaning": "The Poets",
+   "verseCount": 227,
+   "juzStart": 19,
+   "juzEnd": 19
+  },
+  {
+   "number": 27,
+   "name": "An-Naml",
+   "arabicName": "النمل",
+   "meaning": "The Ant",
+   "verseCount": 93,
+   "juzStart": 19,
+   "juzEnd": 20
+  },
+  {
+   "number": 28,
+   "name": "Al-Qasas",
+   "arabicName": "القصص",
+   "meaning": "The Stories",
+   "verseCount": 88,
+   "juzStart": 20,
+   "juzEnd": 20
+  },
+  {
+   "number": 29,
+   "name": "Al-'Ankabut",
+   "arabicName": "العنكبوت",
+   "meaning": "The Spider",
+   "verseCount": 69,
+   "juzStart": 20,
+   "juzEnd": 21
+  },
+  {
+   "number": 30,
+   "name": "Ar-Rum",
+   "arabicName": "الروم",
+   "meaning": "The Romans",
+   "verseCount": 60,
+   "juzStart": 21,
+   "juzEnd": 21
+  },
+  {
+   "number": 31,
+   "name": "Luqman",
+   "arabicName": "لقمان",
+   "meaning": "Luqman",
+   "verseCount": 34,
+   "juzStart": 21,
+   "juzEnd": 21
+  },
+  {
+   "number": 32,
+   "name": "As-Sajdah",
+   "arabicName": "السجدة",
+   "meaning": "The Prostration",
+   "verseCount": 30,
+   "juzStart": 21,
+   "juzEnd": 21
+  },
+  {
+   "number": 33,
+   "name": "Al-Ahzab",
+   "arabicName": "الأحزاب",
+   "meaning": "The Combined Forces",
+   "verseCount": 73,
+   "juzStart": 21,
+   "juzEnd": 22
+  },
+  {
+   "number": 34,
+   "name": "Saba'",
+   "arabicName": "سبأ",
+   "meaning": "Sheba",
+   "verseCount": 54,
+   "juzStart": 22,
+   "juzEnd": 22
+  },
+  {
+   "number": 35,
+   "name": "Fatir",
+   "arabicName": "فاطر",
+   "meaning": "The Originator",
+   "verseCount": 45,
+   "juzStart": 22,
+   "juzEnd": 22
+  },
+  {
+   "number": 36,
+   "name": "Ya-Sin",
+   "arabicName": "يس",
+   "meaning": "Ya-Sin",
+   "verseCount": 83,
+   "juzStart": 22,
+   "juzEnd": 23
+  },
+  {
+   "number": 37,
+   "name": "As-Saffat",
+   "arabicName": "الصافات",
+   "meaning": "Those Who Set the Ranks",
+   "verseCount": 182,
+   "juzStart": 23,
+   "juzEnd": 23
+  },
+  {
+   "number": 38,
+   "name": "Sad",
+   "arabicName": "ص",
+   "meaning": "The Letter Sad",
+   "verseCount": 88,
+   "juzStart": 23,
+   "juzEnd": 23
+  },
+  {
+   "number": 39,
+   "name": "Az-Zumar",
+   "arabicName": "الزمر",
+   "meaning": "The Troops",
+   "verseCount": 75,
+   "juzStart": 23,
+   "juzEnd": 24
+  },
+  {
+   "number": 40,
+   "name": "Ghafir",
+   "arabicName": "غافر",
+   "meaning": "The Forgiver",
+   "verseCount": 85,
+   "juzStart": 24,
+   "juzEnd": 24
+  },
+  {
+   "number": 41,
+   "name": "Fussilat",
+   "arabicName": "فصلت",
+   "meaning": "Explained in Detail",
+   "verseCount": 54,
+   "juzStart": 24,
+   "juzEnd": 25
+  },
+  {
+   "number": 42,
+   "name": "Ash-Shura",
+   "arabicName": "الشورى",
+   "meaning": "The Consultation",
+   "verseCount": 53,
+   "juzStart": 25,
+   "juzEnd": 25
+  },
+  {
+   "number": 43,
+   "name": "Az-Zukhruf",
+   "arabicName": "الزخرف",
+   "meaning": "The Ornaments of Gold",
+   "verseCount": 89,
+   "juzStart": 25,
+   "juzEnd": 25
+  },
+  {
+   "number": 44,
+   "name": "Ad-Dukhan",
+   "arabicName": "الدخان",
+   "meaning": "The Smoke",
+   "verseCount": 59,
+   "juzStart": 25,
+   "juzEnd": 25
+  },
+  {
+   "number": 45,
+   "name": "Al-Jathiyah",
+   "arabicName": "الجاثية",
+   "meaning": "The Crouching",
+   "verseCount": 37,
+   "juzStart": 25,
+   "juzEnd": 25
+  },
+  {
+   "number": 46,
+   "name": "Al-Ahqaf",
+   "arabicName": "الأحقاف",
+   "meaning": "The Wind-Curved Sandhills",
+   "verseCount": 35,
+   "juzStart": 26,
+   "juzEnd": 26
+  },
+  {
+   "number": 47,
+   "name": "Muhammad",
+   "arabicName": "محمد",
+   "meaning": "Muhammad",
+   "verseCount": 38,
+   "juzStart": 26,
+   "juzEnd": 26
+  },
+  {
+   "number": 48,
+   "name": "Al-Fath",
+   "arabicName": "الفتح",
+   "meaning": "The Victory",
+   "verseCount": 29,
+   "juzStart": 26,
+   "juzEnd": 26
+  },
+  {
+   "number": 49,
+   "name": "Al-Hujurat",
+   "arabicName": "الحجرات",
+   "meaning": "The Rooms",
+   "verseCount": 18,
+   "juzStart": 26,
+   "juzEnd": 26
+  },
+  {
+   "number": 50,
+   "name": "Qaf",
+   "arabicName": "ق",
+   "meaning": "The Letter Qaf",
+   "verseCount": 45,
+   "juzStart": 26,
+   "juzEnd": 26
+  },
+  {
+   "number": 51,
+   "name": "Adh-Dhariyat",
+   "arabicName": "الذاريات",
+   "meaning": "The Winnowing Winds",
+   "verseCount": 60,
+   "juzStart": 26,
+   "juzEnd": 27
+  },
+  {
+   "number": 52,
+   "name": "At-Tur",
+   "arabicName": "الطور",
+   "meaning": "The Mount",
+   "verseCount": 49,
+   "juzStart": 27,
+   "juzEnd": 27
+  },
+  {
+   "number": 53,
+   "name": "An-Najm",
+   "arabicName": "النجم",
+   "meaning": "The Star",
+   "verseCount": 62,
+   "juzStart": 27,
+   "juzEnd": 27
+  },
+  {
+   "number": 54,
+   "name": "Al-Qamar",
+   "arabicName": "القمر",
+   "meaning": "The Moon",
+   "verseCount": 55,
+   "juzStart": 27,
+   "juzEnd": 27
+  },
+  {
+   "number": 55,
+   "name": "Ar-Rahman",
+   "arabicName": "الرحمن",
+   "meaning": "The Most Merciful",
+   "verseCount": 78,
+   "juzStart": 27,
+   "juzEnd": 27
+  },
+  {
+   "number": 56,
+   "name": "Al-Waqi'ah",
+   "arabicName": "الواقعة",
+   "meaning": "The Inevitable",
+   "verseCount": 96,
+   "juzStart": 27,
+   "juzEnd": 27
+  },
+  {
+   "number": 57,
+   "name": "Al-Hadid",
+   "arabicName": "الحديد",
+   "meaning": "The Iron",
+   "verseCount": 29,
+   "juzStart": 27,
+   "juzEnd": 27
+  },
+  {
+   "number": 58,
+   "name": "Al-Mujadila",
+   "arabicName": "المجادلة",
+   "meaning": "The Pleading Woman",
+   "verseCount": 22,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 59,
+   "name": "Al-Hashr",
+   "arabicName": "الحشر",
+   "meaning": "The Exile",
+   "verseCount": 24,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 60,
+   "name": "Al-Mumtahanah",
+   "arabicName": "الممتحنة",
+   "meaning": "The Woman to Be Examined",
+   "verseCount": 13,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 61,
+   "name": "As-Saf",
+   "arabicName": "الصف",
+   "meaning": "The Ranks",
+   "verseCount": 14,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 62,
+   "name": "Al-Jumu'ah",
+   "arabicName": "الجمعة",
+   "meaning": "Friday",
+   "verseCount": 11,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 63,
+   "name": "Al-Munafiqun",
+   "arabicName": "المنافقون",
+   "meaning": "The Hypocrites",
+   "verseCount": 11,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 64,
+   "name": "At-Taghabun",
+   "arabicName": "التغابن",
+   "meaning": "The Mutual Disillusion",
+   "verseCount": 18,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 65,
+   "name": "At-Talaq",
+   "arabicName": "الطلاق",
+   "meaning": "The Divorce",
+   "verseCount": 12,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 66,
+   "name": "At-Tahrim",
+   "arabicName": "التحريم",
+   "meaning": "The Prohibition",
+   "verseCount": 12,
+   "juzStart": 28,
+   "juzEnd": 28
+  },
+  {
+   "number": 67,
+   "name": "Al-Mulk",
+   "arabicName": "الملك",
+   "meaning": "The Sovereignty",
+   "verseCount": 30,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 68,
+   "name": "Al-Qalam",
+   "arabicName": "القلم",
+   "meaning": "The Pen",
+   "verseCount": 52,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 69,
+   "name": "Al-Haqqah",
+   "arabicName": "الحاقة",
+   "meaning": "The Reality",
+   "verseCount": 52,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 70,
+   "name": "Al-Ma'arij",
+   "arabicName": "المعارج",
+   "meaning": "The Ascending Stairways",
+   "verseCount": 44,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 71,
+   "name": "Nuh",
+   "arabicName": "نوح",
+   "meaning": "Noah",
+   "verseCount": 28,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 72,
+   "name": "Al-Jinn",
+   "arabicName": "الجن",
+   "meaning": "The Jinn",
+   "verseCount": 28,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 73,
+   "name": "Al-Muzzammil",
+   "arabicName": "المزمل",
+   "meaning": "The Enwrapped One",
+   "verseCount": 20,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 74,
+   "name": "Al-Muddaththir",
+   "arabicName": "المدثر",
+   "meaning": "The Cloaked One",
+   "verseCount": 56,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 75,
+   "name": "Al-Qiyamah",
+   "arabicName": "القيامة",
+   "meaning": "The Resurrection",
+   "verseCount": 40,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 76,
+   "name": "Al-Insan",
+   "arabicName": "الإنسان",
+   "meaning": "Man",
+   "verseCount": 31,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 77,
+   "name": "Al-Mursalat",
+   "arabicName": "المرسلات",
+   "meaning": "The Emissaries",
+   "verseCount": 50,
+   "juzStart": 29,
+   "juzEnd": 29
+  },
+  {
+   "number": 78,
+   "name": "An-Naba'",
+   "arabicName": "النبأ",
+   "meaning": "The Tidings",
+   "verseCount": 40,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 79,
+   "name": "An-Nazi'at",
+   "arabicName": "النازعات",
+   "meaning": "Those Who Pull Out",
+   "verseCount": 46,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 80,
+   "name": "'Abasa",
+   "arabicName": "عبس",
+   "meaning": "He Frowned",
+   "verseCount": 42,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 81,
+   "name": "At-Takwir",
+   "arabicName": "التكوير",
+   "meaning": "The Folding Up",
+   "verseCount": 29,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 82,
+   "name": "Al-Infitar",
+   "arabicName": "الإنفطار",
+   "meaning": "The Cleaving",
+   "verseCount": 19,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 83,
+   "name": "Al-Mutaffifin",
+   "arabicName": "المطففين",
+   "meaning": "The Defrauders",
+   "verseCount": 36,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 84,
+   "name": "Al-Inshiqaq",
+   "arabicName": "الانشقاق",
+   "meaning": "The Splitting Open",
+   "verseCount": 25,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 85,
+   "name": "Al-Buruj",
+   "arabicName": "البروج",
+   "meaning": "The Constellations",
+   "verseCount": 22,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 86,
+   "name": "At-Tariq",
+   "arabicName": "الطارق",
+   "meaning": "The Night Visitor",
+   "verseCount": 17,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 87,
+   "name": "Al-A'la",
+   "arabicName": "الأعلى",
+   "meaning": "The Most High",
+   "verseCount": 19,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 88,
+   "name": "Al-Ghashiyah",
+   "arabicName": "الغاشية",
+   "meaning": "The Overwhelming",
+   "verseCount": 26,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 89,
+   "name": "Al-Fajr",
+   "arabicName": "الفجر",
+   "meaning": "The Dawn",
+   "verseCount": 30,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 90,
+   "name": "Al-Balad",
+   "arabicName": "البلد",
+   "meaning": "The City",
+   "verseCount": 20,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 91,
+   "name": "Ash-Shams",
+   "arabicName": "الشمس",
+   "meaning": "The Sun",
+   "verseCount": 15,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 92,
+   "name": "Al-Layl",
+   "arabicName": "الليل",
+   "meaning": "The Night",
+   "verseCount": 21,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 93,
+   "name": "Ad-Duha",
+   "arabicName": "الضحى",
+   "meaning": "The Morning Hours",
+   "verseCount": 11,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 94,
+   "name": "Ash-Sharh",
+   "arabicName": "الشرح",
+   "meaning": "The Relief",
+   "verseCount": 8,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 95,
+   "name": "At-Tin",
+   "arabicName": "التين",
+   "meaning": "The Fig",
+   "verseCount": 8,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 96,
+   "name": "Al-'Alaq",
+   "arabicName": "العلق",
+   "meaning": "The Clinging Clot",
+   "verseCount": 19,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 97,
+   "name": "Al-Qadr",
+   "arabicName": "القدر",
+   "meaning": "The Night of Power",
+   "verseCount": 5,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 98,
+   "name": "Al-Bayyinah",
+   "arabicName": "البينة",
+   "meaning": "The Clear Proof",
+   "verseCount": 8,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 99,
+   "name": "Az-Zalzalah",
+   "arabicName": "الزلزلة",
+   "meaning": "The Earthquake",
+   "verseCount": 8,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 100,
+   "name": "Al-'Adiyat",
+   "arabicName": "العاديات",
+   "meaning": "The Chargers",
+   "verseCount": 11,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 101,
+   "name": "Al-Qari'ah",
+   "arabicName": "القارعة",
+   "meaning": "The Striking Calamity",
+   "verseCount": 11,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 102,
+   "name": "At-Takathur",
+   "arabicName": "التكاثر",
+   "meaning": "The Rivalry in Increase",
+   "verseCount": 8,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 103,
+   "name": "Al-'Asr",
+   "arabicName": "العصر",
+   "meaning": "Time",
+   "verseCount": 3,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 104,
+   "name": "Al-Humazah",
+   "arabicName": "الهمزة",
+   "meaning": "The Slanderer",
+   "verseCount": 9,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 105,
+   "name": "Al-Fil",
+   "arabicName": "الفيل",
+   "meaning": "The Elephant",
+   "verseCount": 5,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 106,
+   "name": "Quraysh",
+   "arabicName": "قريش",
+   "meaning": "Quraysh",
+   "verseCount": 4,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 107,
+   "name": "Al-Ma'un",
+   "arabicName": "الماعون",
+   "meaning": "Small Kindnesses",
+   "verseCount": 7,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 108,
+   "name": "Al-Kawthar",
+   "arabicName": "الكوثر",
+   "meaning": "The Abundance",
+   "verseCount": 3,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 109,
+   "name": "Al-Kafirun",
+   "arabicName": "الكافرون",
+   "meaning": "The Disbelievers",
+   "verseCount": 6,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 110,
+   "name": "An-Nasr",
+   "arabicName": "النصر",
+   "meaning": "The Help",
+   "verseCount": 3,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 111,
+   "name": "Al-Masad",
+   "arabicName": "المسد",
+   "meaning": "The Palm Fibre",
+   "verseCount": 5,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 112,
+   "name": "Al-Ikhlas",
+   "arabicName": "الإخلاص",
+   "meaning": "Sincerity",
+   "verseCount": 4,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 113,
+   "name": "Al-Falaq",
+   "arabicName": "الفلق",
+   "meaning": "The Daybreak",
+   "verseCount": 5,
+   "juzStart": 30,
+   "juzEnd": 30
+  },
+  {
+   "number": 114,
+   "name": "An-Nas",
+   "arabicName": "الناس",
+   "meaning": "Mankind",
+   "verseCount": 6,
+   "juzStart": 30,
+   "juzEnd": 30
+  }
+ ],
+ "juzz": [
+  {
+   "number": 1
+  },
+  {
+   "number": 2
+  },
+  {
+   "number": 3
+  },
+  {
+   "number": 4
+  },
+  {
+   "number": 5
+  },
+  {
+   "number": 6
+  },
+  {
+   "number": 7
+  },
+  {
+   "number": 8
+  },
+  {
+   "number": 9
+  },
+  {
+   "number": 10
+  },
+  {
+   "number": 11
+  },
+  {
+   "number": 12
+  },
+  {
+   "number": 13
+  },
+  {
+   "number": 14
+  },
+  {
+   "number": 15
+  },
+  {
+   "number": 16
+  },
+  {
+   "number": 17
+  },
+  {
+   "number": 18
+  },
+  {
+   "number": 19
+  },
+  {
+   "number": 20
+  },
+  {
+   "number": 21
+  },
+  {
+   "number": 22
+  },
+  {
+   "number": 23
+  },
+  {
+   "number": 24
+  },
+  {
+   "number": 25
+  },
+  {
+   "number": 26
+  },
+  {
+   "number": 27
+  },
+  {
+   "number": 28
+  },
+  {
+   "number": 29
+  },
+  {
+   "number": 30
+  }
+ ],
+ "countries": [
+  {
+   "name": "Afghanistan",
+   "code": "AF"
+  },
+  {
+   "name": "Åland Islands",
+   "code": "AX"
+  },
+  {
+   "name": "Albania",
+   "code": "AL"
+  },
+  {
+   "name": "Algeria",
+   "code": "DZ"
+  },
+  {
+   "name": "American Samoa",
+   "code": "AS"
+  },
+  {
+   "name": "Andorra",
+   "code": "AD"
+  },
+  {
+   "name": "Angola",
+   "code": "AO"
+  },
+  {
+   "name": "Anguilla",
+   "code": "AI"
+  },
+  {
+   "name": "Antarctica",
+   "code": "AQ"
+  },
+  {
+   "name": "Antigua and Barbuda",
+   "code": "AG"
+  },
+  {
+   "name": "Argentina",
+   "code": "AR"
+  },
+  {
+   "name": "Armenia",
+   "code": "AM"
+  },
+  {
+   "name": "Aruba",
+   "code": "AW"
+  },
+  {
+   "name": "Australia",
+   "code": "AU"
+  },
+  {
+   "name": "Austria",
+   "code": "AT"
+  },
+  {
+   "name": "Azerbaijan",
+   "code": "AZ"
+  },
+  {
+   "name": "Bahamas",
+   "code": "BS"
+  },
+  {
+   "name": "Bahrain",
+   "code": "BH"
+  },
+  {
+   "name": "Bangladesh",
+   "code": "BD"
+  },
+  {
+   "name": "Barbados",
+   "code": "BB"
+  },
+  {
+   "name": "Belarus",
+   "code": "BY"
+  },
+  {
+   "name": "Belgium",
+   "code": "BE"
+  },
+  {
+   "name": "Belize",
+   "code": "BZ"
+  },
+  {
+   "name": "Benin",
+   "code": "BJ"
+  },
+  {
+   "name": "Bermuda",
+   "code": "BM"
+  },
+  {
+   "name": "Bhutan",
+   "code": "BT"
+  },
+  {
+   "name": "Bolivia",
+   "code": "BO"
+  },
+  {
+   "name": "Bosnia and Herzegovina",
+   "code": "BA"
+  },
+  {
+   "name": "Botswana",
+   "code": "BW"
+  },
+  {
+   "name": "Bouvet Island",
+   "code": "BV"
+  },
+  {
+   "name": "Brazil",
+   "code": "BR"
+  },
+  {
+   "name": "British Indian Ocean Territory",
+   "code": "IO"
+  },
+  {
+   "name": "British Virgin Islands",
+   "code": "VG"
+  },
+  {
+   "name": "Brunei",
+   "code": "BN"
+  },
+  {
+   "name": "Bulgaria",
+   "code": "BG"
+  },
+  {
+   "name": "Burkina Faso",
+   "code": "BF"
+  },
+  {
+   "name": "Burundi",
+   "code": "BI"
+  },
+  {
+   "name": "Cambodia",
+   "code": "KH"
+  },
+  {
+   "name": "Cameroon",
+   "code": "CM"
+  },
+  {
+   "name": "Canada",
+   "code": "CA"
+  },
+  {
+   "name": "Cape Verde",
+   "code": "CV"
+  },
+  {
+   "name": "Caribbean Netherlands",
+   "code": "BQ"
+  },
+  {
+   "name": "Cayman Islands",
+   "code": "KY"
+  },
+  {
+   "name": "Central African Republic",
+   "code": "CF"
+  },
+  {
+   "name": "Chad",
+   "code": "TD"
+  },
+  {
+   "name": "Chile",
+   "code": "CL"
+  },
+  {
+   "name": "China",
+   "code": "CN"
+  },
+  {
+   "name": "Christmas Island",
+   "code": "CX"
+  },
+  {
+   "name": "Cocos (Keeling) Islands",
+   "code": "CC"
+  },
+  {
+   "name": "Colombia",
+   "code": "CO"
+  },
+  {
+   "name": "Comoros",
+   "code": "KM"
+  },
+  {
+   "name": "Cook Islands",
+   "code": "CK"
+  },
+  {
+   "name": "Costa Rica",
+   "code": "CR"
+  },
+  {
+   "name": "Croatia",
+   "code": "HR"
+  },
+  {
+   "name": "Cuba",
+   "code": "CU"
+  },
+  {
+   "name": "Curaçao",
+   "code": "CW"
+  },
+  {
+   "name": "Cyprus",
+   "code": "CY"
+  },
+  {
+   "name": "Czechia",
+   "code": "CZ"
+  },
+  {
+   "name": "Democratic Republic of the Congo",
+   "code": "CD"
+  },
+  {
+   "name": "Denmark",
+   "code": "DK"
+  },
+  {
+   "name": "Djibouti",
+   "code": "DJ"
+  },
+  {
+   "name": "Dominica",
+   "code": "DM"
+  },
+  {
+   "name": "Dominican Republic",
+   "code": "DO"
+  },
+  {
+   "name": "Ecuador",
+   "code": "EC"
+  },
+  {
+   "name": "Egypt",
+   "code": "EG"
+  },
+  {
+   "name": "El Salvador",
+   "code": "SV"
+  },
+  {
+   "name": "Equatorial Guinea",
+   "code": "GQ"
+  },
+  {
+   "name": "Eritrea",
+   "code": "ER"
+  },
+  {
+   "name": "Estonia",
+   "code": "EE"
+  },
+  {
+   "name": "Eswatini",
+   "code": "SZ"
+  },
+  {
+   "name": "Ethiopia",
+   "code": "ET"
+  },
+  {
+   "name": "Falkland Islands",
+   "code": "FK"
+  },
+  {
+   "name": "Faroe Islands",
+   "code": "FO"
+  },
+  {
+   "name": "Fiji",
+   "code": "FJ"
+  },
+  {
+   "name": "Finland",
+   "code": "FI"
+  },
+  {
+   "name": "France",
+   "code": "FR"
+  },
+  {
+   "name": "French Guiana",
+   "code": "GF"
+  },
+  {
+   "name": "French Polynesia",
+   "code": "PF"
+  },
+  {
+   "name": "French Southern Territories",
+   "code": "TF"
+  },
+  {
+   "name": "Gabon",
+   "code": "GA"
+  },
+  {
+   "name": "Gambia",
+   "code": "GM"
+  },
+  {
+   "name": "Georgia",
+   "code": "GE"
+  },
+  {
+   "name": "Germany",
+   "code": "DE"
+  },
+  {
+   "name": "Ghana",
+   "code": "GH"
+  },
+  {
+   "name": "Gibraltar",
+   "code": "GI"
+  },
+  {
+   "name": "Greece",
+   "code": "GR"
+  },
+  {
+   "name": "Greenland",
+   "code": "GL"
+  },
+  {
+   "name": "Grenada",
+   "code": "GD"
+  },
+  {
+   "name": "Guadeloupe",
+   "code": "GP"
+  },
+  {
+   "name": "Guam",
+   "code": "GU"
+  },
+  {
+   "name": "Guatemala",
+   "code": "GT"
+  },
+  {
+   "name": "Guernsey",
+   "code": "GG"
+  },
+  {
+   "name": "Guinea",
+   "code": "GN"
+  },
+  {
+   "name": "Guinea-Bissau",
+   "code": "GW"
+  },
+  {
+   "name": "Guyana",
+   "code": "GY"
+  },
+  {
+   "name": "Haiti",
+   "code": "HT"
+  },
+  {
+   "name": "Heard Island and McDonald Islands",
+   "code": "HM"
+  },
+  {
+   "name": "Honduras",
+   "code": "HN"
+  },
+  {
+   "name": "Hong Kong",
+   "code": "HK"
+  },
+  {
+   "name": "Hungary",
+   "code": "HU"
+  },
+  {
+   "name": "Iceland",
+   "code": "IS"
+  },
+  {
+   "name": "India",
+   "code": "IN"
+  },
+  {
+   "name": "Indonesia",
+   "code": "ID"
+  },
+  {
+   "name": "Iran",
+   "code": "IR"
+  },
+  {
+   "name": "Iraq",
+   "code": "IQ"
+  },
+  {
+   "name": "Ireland",
+   "code": "IE"
+  },
+  {
+   "name": "Isle of Man",
+   "code": "IM"
+  },
+  {
+   "name": "Israel",
+   "code": "IL"
+  },
+  {
+   "name": "Italy",
+   "code": "IT"
+  },
+  {
+   "name": "Ivory Coast",
+   "code": "CI"
+  },
+  {
+   "name": "Jamaica",
+   "code": "JM"
+  },
+  {
+   "name": "Japan",
+   "code": "JP"
+  },
+  {
+   "name": "Jersey",
+   "code": "JE"
+  },
+  {
+   "name": "Jordan",
+   "code": "JO"
+  },
+  {
+   "name": "Kazakhstan",
+   "code": "KZ"
+  },
+  {
+   "name": "Kenya",
+   "code": "KE"
+  },
+  {
+   "name": "Kiribati",
+   "code": "KI"
+  },
+  {
+   "name": "Kosovo",
+   "code": "XK"
+  },
+  {
+   "name": "Kuwait",
+   "code": "KW"
+  },
+  {
+   "name": "Kyrgyzstan",
+   "code": "KG"
+  },
+  {
+   "name": "Laos",
+   "code": "LA"
+  },
+  {
+   "name": "Latvia",
+   "code": "LV"
+  },
+  {
+   "name": "Lebanon",
+   "code": "LB"
+  },
+  {
+   "name": "Lesotho",
+   "code": "LS"
+  },
+  {
+   "name": "Liberia",
+   "code": "LR"
+  },
+  {
+   "name": "Libya",
+   "code": "LY"
+  },
+  {
+   "name": "Liechtenstein",
+   "code": "LI"
+  },
+  {
+   "name": "Lithuania",
+   "code": "LT"
+  },
+  {
+   "name": "Luxembourg",
+   "code": "LU"
+  },
+  {
+   "name": "Macao",
+   "code": "MO"
+  },
+  {
+   "name": "Madagascar",
+   "code": "MG"
+  },
+  {
+   "name": "Malawi",
+   "code": "MW"
+  },
+  {
+   "name": "Malaysia",
+   "code": "MY"
+  },
+  {
+   "name": "Maldives",
+   "code": "MV"
+  },
+  {
+   "name": "Mali",
+   "code": "ML"
+  },
+  {
+   "name": "Malta",
+   "code": "MT"
+  },
+  {
+   "name": "Marshall Islands",
+   "code": "MH"
+  },
+  {
+   "name": "Martinique",
+   "code": "MQ"
+  },
+  {
+   "name": "Mauritania",
+   "code": "MR"
+  },
+  {
+   "name": "Mauritius",
+   "code": "MU"
+  },
+  {
+   "name": "Mayotte",
+   "code": "YT"
+  },
+  {
+   "name": "Mexico",
+   "code": "MX"
+  },
+  {
+   "name": "Micronesia",
+   "code": "FM"
+  },
+  {
+   "name": "Moldova",
+   "code": "MD"
+  },
+  {
+   "name": "Monaco",
+   "code": "MC"
+  },
+  {
+   "name": "Mongolia",
+   "code": "MN"
+  },
+  {
+   "name": "Montenegro",
+   "code": "ME"
+  },
+  {
+   "name": "Montserrat",
+   "code": "MS"
+  },
+  {
+   "name": "Morocco",
+   "code": "MA"
+  },
+  {
+   "name": "Mozambique",
+   "code": "MZ"
+  },
+  {
+   "name": "Myanmar",
+   "code": "MM"
+  },
+  {
+   "name": "Namibia",
+   "code": "NA"
+  },
+  {
+   "name": "Nauru",
+   "code": "NR"
+  },
+  {
+   "name": "Nepal",
+   "code": "NP"
+  },
+  {
+   "name": "Netherlands",
+   "code": "NL"
+  },
+  {
+   "name": "New Caledonia",
+   "code": "NC"
+  },
+  {
+   "name": "New Zealand",
+   "code": "NZ"
+  },
+  {
+   "name": "Nicaragua",
+   "code": "NI"
+  },
+  {
+   "name": "Niger",
+   "code": "NE"
+  },
+  {
+   "name": "Nigeria",
+   "code": "NG"
+  },
+  {
+   "name": "Niue",
+   "code": "NU"
+  },
+  {
+   "name": "Norfolk Island",
+   "code": "NF"
+  },
+  {
+   "name": "North Korea",
+   "code": "KP"
+  },
+  {
+   "name": "North Macedonia",
+   "code": "MK"
+  },
+  {
+   "name": "Northern Mariana Islands",
+   "code": "MP"
+  },
+  {
+   "name": "Norway",
+   "code": "NO"
+  },
+  {
+   "name": "Oman",
+   "code": "OM"
+  },
+  {
+   "name": "Pakistan",
+   "code": "PK"
+  },
+  {
+   "name": "Palau",
+   "code": "PW"
+  },
+  {
+   "name": "Palestine",
+   "code": "PS"
+  },
+  {
+   "name": "Panama",
+   "code": "PA"
+  },
+  {
+   "name": "Papua New Guinea",
+   "code": "PG"
+  },
+  {
+   "name": "Paraguay",
+   "code": "PY"
+  },
+  {
+   "name": "Peru",
+   "code": "PE"
+  },
+  {
+   "name": "Philippines",
+   "code": "PH"
+  },
+  {
+   "name": "Pitcairn Islands",
+   "code": "PN"
+  },
+  {
+   "name": "Poland",
+   "code": "PL"
+  },
+  {
+   "name": "Portugal",
+   "code": "PT"
+  },
+  {
+   "name": "Puerto Rico",
+   "code": "PR"
+  },
+  {
+   "name": "Qatar",
+   "code": "QA"
+  },
+  {
+   "name": "Republic of the Congo",
+   "code": "CG"
+  },
+  {
+   "name": "Réunion",
+   "code": "RE"
+  },
+  {
+   "name": "Romania",
+   "code": "RO"
+  },
+  {
+   "name": "Russia",
+   "code": "RU"
+  },
+  {
+   "name": "Rwanda",
+   "code": "RW"
+  },
+  {
+   "name": "Saint Barthélemy",
+   "code": "BL"
+  },
+  {
+   "name": "Saint Helena",
+   "code": "SH"
+  },
+  {
+   "name": "Saint Kitts and Nevis",
+   "code": "KN"
+  },
+  {
+   "name": "Saint Lucia",
+   "code": "LC"
+  },
+  {
+   "name": "Saint Martin",
+   "code": "MF"
+  },
+  {
+   "name": "Saint Pierre and Miquelon",
+   "code": "PM"
+  },
+  {
+   "name": "Saint Vincent and the Grenadines",
+   "code": "VC"
+  },
+  {
+   "name": "Samoa",
+   "code": "WS"
+  },
+  {
+   "name": "San Marino",
+   "code": "SM"
+  },
+  {
+   "name": "São Tomé and Príncipe",
+   "code": "ST"
+  },
+  {
+   "name": "Saudi Arabia",
+   "code": "SA"
+  },
+  {
+   "name": "Senegal",
+   "code": "SN"
+  },
+  {
+   "name": "Serbia",
+   "code": "RS"
+  },
+  {
+   "name": "Seychelles",
+   "code": "SC"
+  },
+  {
+   "name": "Sierra Leone",
+   "code": "SL"
+  },
+  {
+   "name": "Singapore",
+   "code": "SG"
+  },
+  {
+   "name": "Sint Maarten",
+   "code": "SX"
+  },
+  {
+   "name": "Slovakia",
+   "code": "SK"
+  },
+  {
+   "name": "Slovenia",
+   "code": "SI"
+  },
+  {
+   "name": "Solomon Islands",
+   "code": "SB"
+  },
+  {
+   "name": "Somalia",
+   "code": "SO"
+  },
+  {
+   "name": "South Africa",
+   "code": "ZA"
+  },
+  {
+   "name": "South Georgia and the South Sandwich Islands",
+   "code": "GS"
+  },
+  {
+   "name": "South Korea",
+   "code": "KR"
+  },
+  {
+   "name": "South Sudan",
+   "code": "SS"
+  },
+  {
+   "name": "Spain",
+   "code": "ES"
+  },
+  {
+   "name": "Sri Lanka",
+   "code": "LK"
+  },
+  {
+   "name": "Sudan",
+   "code": "SD"
+  },
+  {
+   "name": "Suriname",
+   "code": "SR"
+  },
+  {
+   "name": "Svalbard and Jan Mayen",
+   "code": "SJ"
+  },
+  {
+   "name": "Sweden",
+   "code": "SE"
+  },
+  {
+   "name": "Switzerland",
+   "code": "CH"
+  },
+  {
+   "name": "Syria",
+   "code": "SY"
+  },
+  {
+   "name": "Taiwan",
+   "code": "TW"
+  },
+  {
+   "name": "Tajikistan",
+   "code": "TJ"
+  },
+  {
+   "name": "Tanzania",
+   "code": "TZ"
+  },
+  {
+   "name": "Thailand",
+   "code": "TH"
+  },
+  {
+   "name": "Timor-Leste",
+   "code": "TL"
+  },
+  {
+   "name": "Togo",
+   "code": "TG"
+  },
+  {
+   "name": "Tokelau",
+   "code": "TK"
+  },
+  {
+   "name": "Tonga",
+   "code": "TO"
+  },
+  {
+   "name": "Trinidad and Tobago",
+   "code": "TT"
+  },
+  {
+   "name": "Tunisia",
+   "code": "TN"
+  },
+  {
+   "name": "Turkey",
+   "code": "TR"
+  },
+  {
+   "name": "Turkmenistan",
+   "code": "TM"
+  },
+  {
+   "name": "Turks and Caicos Islands",
+   "code": "TC"
+  },
+  {
+   "name": "Tuvalu",
+   "code": "TV"
+  },
+  {
+   "name": "Uganda",
+   "code": "UG"
+  },
+  {
+   "name": "Ukraine",
+   "code": "UA"
+  },
+  {
+   "name": "United Arab Emirates",
+   "code": "AE"
+  },
+  {
+   "name": "United Kingdom",
+   "code": "GB"
+  },
+  {
+   "name": "United States",
+   "code": "US"
+  },
+  {
+   "name": "United States Minor Outlying Islands",
+   "code": "UM"
+  },
+  {
+   "name": "United States Virgin Islands",
+   "code": "VI"
+  },
+  {
+   "name": "Uruguay",
+   "code": "UY"
+  },
+  {
+   "name": "Uzbekistan",
+   "code": "UZ"
+  },
+  {
+   "name": "Vanuatu",
+   "code": "VU"
+  },
+  {
+   "name": "Vatican City",
+   "code": "VA"
+  },
+  {
+   "name": "Venezuela",
+   "code": "VE"
+  },
+  {
+   "name": "Vietnam",
+   "code": "VN"
+  },
+  {
+   "name": "Wallis and Futuna",
+   "code": "WF"
+  },
+  {
+   "name": "Western Sahara",
+   "code": "EH"
+  },
+  {
+   "name": "Yemen",
+   "code": "YE"
+  },
+  {
+   "name": "Zambia",
+   "code": "ZM"
+  },
+  {
+   "name": "Zimbabwe",
+   "code": "ZW"
+  }
+ ],
+ "choices": {
+  "prayerStatus": [
+   {
+    "key": "PRAYED_ON_TIME",
+    "name": "Prayed on Time"
+   },
+   {
+    "key": "PRAYED_LATE",
+    "name": "Prayed Late"
+   },
+   {
+    "key": "QADA",
+    "name": "Qada"
+   },
+   {
+    "key": "MISSED",
+    "name": "Missed"
+   }
+  ],
+  "quranActivityType": [
+   {
+    "key": "RECITATION",
+    "name": "Recitation"
+   },
+   {
+    "key": "MEMORIZATION",
+    "name": "Memorization"
+   },
+   {
+    "key": "REVISION",
+    "name": "Revision"
+   },
+   {
+    "key": "TAFSIR",
+    "name": "Tafsir"
+   },
+   {
+    "key": "TRANSLATION",
+    "name": "Translation"
+   },
+   {
+    "key": "LISTENING",
+    "name": "Listening"
+   }
+  ],
+  "taskPriority": [
+   {
+    "key": "HIGH",
+    "name": "High"
+   },
+   {
+    "key": "MEDIUM",
+    "name": "Medium"
+   },
+   {
+    "key": "LOW",
+    "name": "Low"
+   }
+  ],
+  "taskStatus": [
+   {
+    "key": "NOT_STARTED",
+    "name": "Not Started"
+   },
+   {
+    "key": "IN_PROGRESS",
+    "name": "In Progress"
+   },
+   {
+    "key": "COMPLETED",
+    "name": "Completed"
+   }
+  ],
+  "fitnessIntensity": [
+   {
+    "key": "LOW",
+    "name": "Low"
+   },
+   {
+    "key": "MEDIUM",
+    "name": "Medium"
+   },
+   {
+    "key": "HIGH",
+    "name": "High"
+   }
+  ]
+ },
+ "lists": {
+  "prayerLocation": [
+   {
+    "key": "location.home",
+    "name": "Home",
+    "formerNames": [
+     "Home (Individual)"
+    ]
+   },
+   {
+    "key": "location.masjid",
+    "name": "Masjid"
+   },
+   {
+    "key": "location.work",
+    "name": "Work"
+   },
+   {
+    "key": "location.home_jamaah",
+    "name": "Home (Jamaah)",
+    "retired": true
+   }
+  ],
+  "otherPrayerType": [
+   {
+    "key": "prayer.sunnah",
+    "name": "Sunnah",
+    "requiresRakahCount": true
+   },
+   {
+    "key": "prayer.witr",
+    "name": "Witr",
+    "requiresRakahCount": true
+   },
+   {
+    "key": "prayer.duha",
+    "name": "Duha",
+    "requiresRakahCount": true
+   },
+   {
+    "key": "prayer.tahajjud",
+    "name": "Tahajjud",
+    "requiresRakahCount": true
+   },
+   {
+    "key": "prayer.istikhara",
+    "name": "Istikhara",
+    "requiresRakahCount": true
+   },
+   {
+    "key": "prayer.eid",
+    "name": "Eid",
+    "retired": true
+   }
+  ],
+  "dhikrType": [
+   {
+    "key": "dhikr.subhanallah",
+    "name": "Subhanallah",
+    "arabicText": "سُبْحَانَ اللَّهِ"
+   },
+   {
+    "key": "dhikr.alhamdulillah",
+    "name": "Alhamdulillah",
+    "arabicText": "الْحَمْدُ لِلَّهِ"
+   },
+   {
+    "key": "dhikr.allahu_akbar",
+    "name": "Allahu akbar",
+    "arabicText": "اللَّهُ أَكْبَرُ"
+   },
+   {
+    "key": "dhikr.istighfar",
+    "name": "Istighfar",
+    "arabicText": "أَسْتَغْفِرُ اللَّهَ"
+   },
+   {
+    "key": "dhikr.salawat",
+    "name": "Salawat",
+    "arabicText": "اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ"
+   }
+  ],
+  "fastingType": [
+   {
+    "key": "fasting.monday_or_thursday",
+    "name": "Monday or Thursday"
+   },
+   {
+    "key": "fasting.white_days",
+    "name": "White days",
+    "formerNames": [
+     "Ayyam Al Bidh"
+    ]
+   },
+   {
+    "key": "fasting.making_up_a_ramadan_fast",
+    "name": "Making up a Ramadan fast"
+   },
+   {
+    "key": "fasting.ramadan",
+    "name": "Ramadan"
+   },
+   {
+    "key": "fasting.arafah",
+    "name": "Arafah"
+   },
+   {
+    "key": "fasting.ashura",
+    "name": "Ashura"
+   },
+   {
+    "key": "fasting.shawwal_six",
+    "name": "Shawwal six"
+   }
+  ],
+  "charityType": [
+   {
+    "key": "charity.sadaqah",
+    "name": "Sadaqah"
+   },
+   {
+    "key": "charity.zakat",
+    "name": "Zakat",
+    "formerNames": [
+     "Zakah"
+    ]
+   },
+   {
+    "key": "charity.sadaqah_jariyah",
+    "name": "Sadaqah jariyah"
+   },
+   {
+    "key": "charity.helping_someone",
+    "name": "Helping someone"
+   },
+   {
+    "key": "charity.time_given",
+    "name": "Time given"
+   },
+   {
+    "key": "charity.a_kind_word",
+    "name": "A kind word"
+   }
+  ],
+  "islamicStudySubject": [
+   {
+    "key": "subject.tafsir",
+    "name": "Tafsir"
+   },
+   {
+    "key": "subject.hadith",
+    "name": "Hadith",
+    "formerNames": [
+     "Hadith Studies"
+    ]
+   },
+   {
+    "key": "subject.fiqh_of_prayer",
+    "name": "Fiqh of prayer"
+   },
+   {
+    "key": "subject.seerah",
+    "name": "Seerah"
+   },
+   {
+    "key": "subject.aqeedah",
+    "name": "Aqeedah"
+   },
+   {
+    "key": "subject.arabic",
+    "name": "Arabic"
+   },
+   {
+    "key": "subject.fiqh",
+    "name": "Fiqh",
+    "retired": true
+   },
+   {
+    "key": "subject.islamic_history",
+    "name": "Islamic History",
+    "retired": true
+   }
+  ],
+  "studyMode": [
+   {
+    "key": "mode.with_a_teacher",
+    "name": "With a teacher",
+    "formerNames": [
+     "One on One with Teacher"
+    ]
+   },
+   {
+    "key": "mode.class",
+    "name": "Class"
+   },
+   {
+    "key": "mode.book",
+    "name": "Book",
+    "formerNames": [
+     "Reading Book"
+    ]
+   },
+   {
+    "key": "mode.online_lecture",
+    "name": "Online lecture",
+    "formerNames": [
+     "Lecture Video"
+    ]
+   },
+   {
+    "key": "mode.podcast",
+    "name": "Podcast"
+   },
+   {
+    "key": "mode.online_course",
+    "name": "Online Course",
+    "retired": true
+   }
+  ],
+  "fitnessActivity": [
+   {
+    "key": "activity.walking",
+    "name": "Walking"
+   },
+   {
+    "key": "activity.running",
+    "name": "Running"
+   },
+   {
+    "key": "activity.gym",
+    "name": "Gym"
+   },
+   {
+    "key": "activity.swimming",
+    "name": "Swimming"
+   },
+   {
+    "key": "activity.cycling",
+    "name": "Cycling"
+   },
+   {
+    "key": "activity.football",
+    "name": "Football"
+   },
+   {
+    "key": "activity.horse_riding",
+    "name": "Horse Riding",
+    "retired": true
+   }
+  ],
+  "nutritionFood": [
+   {
+    "key": "food.dates",
+    "name": "Dates"
+   },
+   {
+    "key": "food.honey",
+    "name": "Honey"
+   },
+   {
+    "key": "food.water",
+    "name": "Water"
+   },
+   {
+    "key": "food.black_seed",
+    "name": "Black seed"
+   },
+   {
+    "key": "food.olive_oil",
+    "name": "Olive oil"
+   },
+   {
+    "key": "food.milk",
+    "name": "Milk"
+   }
+  ],
+  "fitrahPractice": [
+   {
+    "key": "fitrah.miswak",
+    "name": "Miswak"
+   },
+   {
+    "key": "fitrah.clipping_nails",
+    "name": "Clipping nails",
+    "formerNames": [
+     "Trimming Nails"
+    ]
+   },
+   {
+    "key": "fitrah.trimming_the_moustache",
+    "name": "Trimming the moustache"
+   },
+   {
+    "key": "fitrah.removing_underarm_hair",
+    "name": "Removing underarm hair"
+   },
+   {
+    "key": "fitrah.removing_pubic_hair",
+    "name": "Removing pubic hair"
+   },
+   {
+    "key": "fitrah.ghusl",
+    "name": "Ghusl",
+    "retired": true
+   }
+  ]
+ }
+}

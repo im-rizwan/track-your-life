@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"muhasabah/server/internal/accounts"
+	"muhasabah/server/internal/catalogue"
 	"muhasabah/server/internal/mail"
 	"muhasabah/server/internal/oldserver"
 	"muhasabah/server/internal/platform"
@@ -23,6 +24,7 @@ type App struct {
 	Jobs    *platform.Jobs
 	Mail    *mail.Service
 
+	web      *platform.Web
 	log      *slog.Logger
 	accounts *accounts.Service
 	pools    []*pgxpool.Pool
@@ -77,6 +79,12 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 	health(web, platformDB)
 	people.Routes(web)
 	locked.Routes(web)
+	same, err := catalogue.New(ctx, catalogueDB, log)
+	if err != nil {
+		a.Close()
+		return nil, err
+	}
+	same.Routes(web)
 	if err := oldserver.Routes(web, people); err != nil {
 		a.Close()
 		return nil, err
@@ -85,11 +93,14 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		platform.NotFoundPage(w, r)
 		return nil
 	})
-	_ = catalogueDB
-	a.Handler = web
+	a.Handler, a.web = web, web
 
 	a.Jobs = &platform.Jobs{Log: log, List: []platform.Job{
 		{Name: "clean limits", Every: 20 * time.Hour, DB: platformDB, Run: limits.Clean},
+		{Name: "watch size", Every: 20 * time.Hour, DB: platformDB, Run: func(ctx context.Context) error {
+			return platform.WatchSize(ctx, platformDB, log, cfg.DatabaseMaxBytes)
+		}},
+		{Name: "clean journal", Every: 20 * time.Hour, DB: platformDB, Run: func(ctx context.Context) error { return platform.CleanJournal(ctx, platformDB) }},
 		{Name: "clean accounts", Every: 20 * time.Hour, DB: accountsDB, Run: people.Clean},
 		{Name: "clean vault", Every: 20 * time.Hour, DB: vaultDB, Run: locked.Clean},
 		{Name: "waiting removals", Every: 50 * time.Minute, DB: vaultDB, Run: locked.RemoveDue},
@@ -119,3 +130,6 @@ func (a *App) Close() {
 		pool.Close()
 	}
 }
+
+// Patterns lists the requests that this server knows, for a test that compares them with openapi.yaml.
+func (a *App) Patterns() []string { return a.web.Patterns }
