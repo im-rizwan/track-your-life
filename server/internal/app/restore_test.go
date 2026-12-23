@@ -603,6 +603,8 @@ func TestAnOrdinaryRestoreLosesNobody(t *testing.T) {
 	late := w.person() // wants an address that somebody else takes before the 14 days are over
 	late.w.sql(`INSERT INTO accounts.email_change (user_id, new_email, due_at) VALUES ($1, $2, now())`, late.id, moves.email)
 	w.signUp("half_"+moves.email, goodPassword)
+	w.sql(`DELETE FROM mail.outbox`)
+	w.sql(`INSERT INTO mail.outbox (user_id, kind, next_try_at) VALUES ($1, 'key_changed', now() + interval '1 day')`, a.id) // has gone since
 	copied := w.openCopy(pair)
 
 	signUp := func(email string) (p *person, vault string, k key) {
@@ -751,6 +753,9 @@ func TestTwoVaultsInTwoLives(t *testing.T) {
 			t.Error("a box that no key of theirs opens")
 		}
 		x.vaultIs(x.vault, x.k)
+		if one[int](right, `SELECT count(*) FROM vault.gone WHERE vault_id = $1::uuid`, x.vault) != 0 {
+			t.Error("the vault that counts is down as erased")
+		}
 	}
 }
 

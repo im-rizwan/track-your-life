@@ -387,7 +387,7 @@ func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
 
 // Copies of any life come back in any order, with the present database or without it.
 func TestAnyCopyAfterAnyOther(t *testing.T) {
-	for seed := range uint64(games) {
+	for seed := range uint64(4 * games) {
 		g, l := newGame(t, seed)
 		copies := []*life{}
 		for range 8 {
@@ -479,6 +479,12 @@ func (g *game) check(right, late, wrong *life, notes string) {
 			ended := w.was.What == "vault" && got == "" || w.was.What == p.Email || last(id, "moves to", "dropped").at.After(w.was.AskedAt) && !slices.Contains([]string{"vault", "account"}, w.was.What)
 			if w.was.User != "" && w.is.User == "" && !ended && !isNamed(p.Email) {
 				g.wrong("what %s wanted (%s) is dropped, and nothing says so\n%s", id, w.was.What, notes)
+			}
+		}
+		for _, l := range []*life{late, wrong} {
+			q := l.people[id]
+			if l.removal[id].What == "account" && got != "" && *q.VaultID == *p.VaultID && last(id, "stops").who == "" && right.removal[id].What != "account" {
+				g.wrong("%s wanted to leave, and only %q waits", id, right.removal[id].What)
 			}
 		}
 		if w := right.removal[id]; w.User != "" && w != late.removal[id] && w != wrong.removal[id] {
