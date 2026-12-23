@@ -61,23 +61,23 @@ func lives(ctx context.Context, db interface {
 	return generation, until, err
 }
 
-// together says if this one has lived on after the last moment that both databases have in common.
-func together(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time) (apart bool, err error) {
-	var common time.Time
+// together gives the last moment that both databases have in common. In an ordinary restore that is the moment
+// of the copy.
+func together(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time) (common time.Time, err error) {
 	generation, here, err := lives(ctx, tx)
 	if err != nil {
-		return false, err
+		return common, err
 	}
 	there, other, err := lives(ctx, present)
 	if err != nil {
-		return false, err
+		return common, err
 	}
 	var done bool
 	if err := tx.QueryRow(ctx, `SELECT coalesce(joined_with = $1::uuid, false) FROM platform.meta`, there).Scan(&done); err != nil {
-		return false, err
+		return common, err
 	}
 	if done {
-		return false, errors.New("this database has been made ready with that present one already. Again, it would undo what has happened since")
+		return common, errors.New("this database has been made ready with that present one already. Again, it would undo what has happened since")
 	}
 	here[generation], other[there] = copied, time.Now()
 	for g, t := range here {
@@ -91,14 +91,14 @@ func together(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Tim
 		}
 	}
 	if common.IsZero() {
-		return false, errors.New("these two have never been one database. Is PRESENT_DATABASE_URL right?")
+		return common, errors.New("these two have never been one database. Is PRESENT_DATABASE_URL right?")
 	}
 	// Until then both journals together say everything. Copies are kept for 7 days, so it can't be longer ago.
 	if copied.Sub(common) > platform.JournalKept {
-		return false, fmt.Errorf("the present database was brought back from %s, more than 8 days before this copy, and the journal doesn't go back that far. "+
+		return common, fmt.Errorf("the present database was brought back from %s, more than 8 days before this copy, and the journal doesn't go back that far. "+
 			"Deleted accounts could come back. Stay with the present one, or give the word lost for it", common.Format("2 January"))
 	}
-	return common.Before(copied), nil
+	return common, nil
 }
 
 // errHidden names whoever has another key or another vault in the present database, made after the two parted.

@@ -698,7 +698,7 @@ func TestADroppedWishIsNamed(t *testing.T) {
 	notes, err := right.playBack(wrong, false)
 	must(t, err)
 	said := strings.Join(notes, "\n")
-	for _, part := range []string{"2 wishes were waiting", anew.email + ", who wanted the account deleted", stops.email + ", who wanted the entries erased"} {
+	for _, part := range []string{"2 things that people asked for", anew.email + ", who wanted the account deleted", stops.email + ", who wanted the entries erased"} {
 		if !strings.Contains(said, part) {
 			t.Errorf("it doesn't say %q: %s", part, said)
 		}

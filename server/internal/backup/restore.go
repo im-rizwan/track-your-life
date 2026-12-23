@@ -126,7 +126,7 @@ func PlayBack(ctx context.Context, restored, present *pgx.Conn, o Options) (note
 
 // join takes over from the present database what a restore must not undo.
 func join(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time, goOn bool) (notes []string, err error) {
-	apart, err := together(ctx, tx, present, copied)
+	common, err := together(ctx, tx, present, copied)
 	if err != nil {
 		return nil, err
 	}
@@ -138,8 +138,8 @@ func join(ctx context.Context, tx pgx.Tx, present *pgx.Conn, copied time.Time, g
 	if err != nil {
 		return nil, err
 	}
-	r := decide(here, there)
-	if apart {
+	r := decide(here, there, common)
+	if common.Before(copied) { // this one lived on after they parted
 		if len(r.hidden) > 0 && !goOn {
 			return nil, errHidden(r.hidden)
 		}

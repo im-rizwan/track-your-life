@@ -31,8 +31,9 @@ import (
 //	 7. Waiting      A wish to erase or to delete waits on if its vault is still the one that counts and there is no
 //	                 hold. A wish to change the address waits on if there is no hold and no newer change, and if
 //	                 it wasn't dropped because somebody else had that address. Of two the newer one counts, but
-//	                 deleting the account goes before erasing. The 14 days begin again, with a new notice. A wish
-//	                 of the present database that can't wait on is named.
+//	                 deleting the account goes before erasing. The 14 days begin again, with a new notice. If
+//	                 what ends a wish was done where nobody could know of it, the wish is named. So is whoever
+//	                 erased one vault and has another here.
 //	 8. Journal      What of both still says something about the result. So the next restore sees one history.
 //	 9. Emails       Those that wait in the present database, and of each day's count the higher one.
 //	10. The rest     The list of app versions and the notices in the app: as in the copy. Everybody signs in again.
@@ -114,8 +115,8 @@ func (r *result) say(n int, format string, names []string) {
 	r.notes = append(r.notes, text)
 }
 
-// decide works out the rules above. It changes nothing.
-func decide(here, there *side) *result {
+// decide works out the rules above. It changes nothing. common is the last moment that both have in common.
+func decide(here, there *side, common time.Time) *result {
 	r := &result{changed: map[string]*person{}, vaults: map[string]line{}, holds: map[string]time.Time{}}
 	lines := oneHistory(here.lines, there.lines)
 	newest := map[string]line{} // by kind and account
@@ -269,6 +270,8 @@ func decide(here, there *side) *result {
 	// 7. Waiting
 	removals, addresses := map[string]wish{}, map[string]wish{}
 	var dropped []string
+	// Whoever ended a wish knew of it, unless it was asked for in the other database after the two had parted.
+	unknown := func(s *side, w wish) bool { return s == there || w.AskedAt.After(common) }
 	for _, s := range []*side{here, there} {
 		for id, w := range s.removal {
 			p := final[id]
@@ -276,7 +279,7 @@ func decide(here, there *side) *result {
 				continue
 			}
 			if held(id) || vaultOf[id] != *s.people[id].VaultID {
-				if s == there && (w.What == "account" || vaultOf[id] != "") {
+				if unknown(s, w) && (w.What == "account" || vaultOf[id] != "") {
 					dropped = append(dropped, p.Email+wants[w.What])
 				}
 				continue
@@ -291,7 +294,7 @@ func decide(here, there *side) *result {
 				continue
 			}
 			if held(id) {
-				if s == there {
+				if unknown(s, w) {
 					dropped = append(dropped, p.Email+", who wanted another address")
 				}
 				continue
@@ -299,6 +302,14 @@ func decide(here, there *side) *result {
 			if old, ok := addresses[id]; !ok || w.AskedAt.After(old.AskedAt) {
 				addresses[id] = w
 			}
+		}
+	}
+	for id, p := range final { // who erased one vault and has another here
+		if q := there.people[id]; q == nil || q.VaultID != nil || vaultOf[id] == "" {
+			continue
+		}
+		if x := newest["vault_removed "+id]; x.present && x.onPurpose() && x.CreatedAt.After(newest["vault_put "+id].CreatedAt) {
+			dropped = append(dropped, p.Email+", who erased their entries")
 		}
 	}
 	r.removal, r.address = slices.Collect(maps.Values(removals)), slices.Collect(maps.Values(addresses))
@@ -337,7 +348,7 @@ func decide(here, there *side) *result {
 	r.say(len(r.removal)+len(r.address), "%d wishes to erase, to delete or to change an address are waiting. Their 14 days begin again, with a new notice.", nil)
 	r.say(len(left), "CHECK: %d accounts signed up since with an address that another account has. They are NOT taken over. If it is one person with two accounts, their entries are on their phone. Write to:", left)
 	r.say(len(kept), "CHECK: %d accounts keep their address from the copy, because the newer one belongs to another account now. Write to both addresses:", kept)
-	r.say(len(dropped), "CHECK: %d wishes were waiting in the present database and are dropped, because of what the person did before this copy: they stopped one, or have another vault. They were told that it would happen. Write to:", dropped)
+	r.say(len(dropped), "CHECK: %d things that people asked for in one of the two don't hold, because in the other they stopped it or have another vault. They were told that it would happen, or that it had. Write to:", dropped)
 	r.say(len(usedAgain), "CHECK: %d accounts had been deleted before this copy, and were used again on the wrong one. They stay deleted. Write to:", usedAgain)
 	return r
 }

@@ -119,7 +119,7 @@ TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-�
 | Address | The newest. If two people want the same, one goes back to the address in the copy. Somebody new who has no other address isn't taken over. **It names them** |
 | Vault and keys | The newest keys. What was erased stays erased |
 | Entries | Those of the copy. The phones send the rest |
-| What waits 14 days | Goes on, and the 14 days begin again. Not if a device stopped it, or if the person has another vault now. Then **it names them** |
+| What waits 14 days | Goes on, and the 14 days begin again. Not if a device stopped it, or if the person has another vault now. If they couldn't know that, **it names them** |
 | Emails | Those that the present database still had to send |
 | App versions, notices in the app | As in the copy. Set them again if you changed them since |
 

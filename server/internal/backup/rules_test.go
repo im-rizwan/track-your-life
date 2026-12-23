@@ -20,6 +20,33 @@ import (
 type life struct {
 	*side
 	did []deed // everything that happened, also before the copy that this life began with
+
+	name   string               // as platform.meta and platform.earlier_life have it
+	until  map[string]time.Time // up to when it holds each earlier life
+	copied time.Time
+}
+
+// again is the life that a copy begins when it is brought back.
+func (g *game) again(c *life) *life {
+	l := c.copy(c.copied)
+	l.until[l.name], l.name = l.copied, g.name("life")
+	return l
+}
+
+func common(old, present *life, now time.Time) (last time.Time) {
+	here, there := maps.Clone(old.until), maps.Clone(present.until)
+	here[old.name], there[present.name] = old.copied, now
+	for name, t := range here {
+		if u, ok := there[name]; ok {
+			if u.Before(t) {
+				t = u
+			}
+			if t.After(last) {
+				last = t
+			}
+		}
+	}
+	return last
 }
 
 type deed struct {
@@ -42,8 +69,8 @@ func (g *game) name(kind string) string {
 	return fmt.Sprint(kind, g.n)
 }
 
-func (l *life) copy() *life {
-	c := &life{&side{people: map[string]*person{}, lines: slices.Clone(l.lines), holds: maps.Clone(l.holds), removal: maps.Clone(l.removal), address: maps.Clone(l.address)}, slices.Clone(l.did)}
+func (l *life) copy(at time.Time) *life {
+	c := &life{&side{people: map[string]*person{}, lines: slices.Clone(l.lines), holds: maps.Clone(l.holds), removal: maps.Clone(l.removal), address: maps.Clone(l.address)}, slices.Clone(l.did), l.name, maps.Clone(l.until), at}
 	for id, p := range l.people {
 		q := *p
 		c.people[id] = &q
@@ -189,8 +216,8 @@ func (g *game) act(l *life) {
 
 // restore does in memory what apply does in a database.
 func (g *game) restore(old, present *life) (*life, *result) {
-	c := old.copy()
-	r := decide(old.side, present.side)
+	c := g.again(old)
+	r := decide(old.side, present.side, common(old, present, g.now()))
 	for _, id := range r.delete {
 		delete(c.people, id)
 		delete(c.holds, id)
@@ -263,7 +290,7 @@ func settle(c, old, present *life) {
 			}
 		}
 		if move.thing != p.Email { // somebody else has it
-			c.did = append(c.did, deed{move.at, id, "moves to", p.Email})
+			c.did = append(c.did, deed{move.at.Add(time.Microsecond), id, "moves to", p.Email}) // as the journal has it
 		}
 	}
 	slices.SortStableFunc(c.did, func(a, b deed) int { return a.at.Compare(b.at) })
@@ -291,7 +318,7 @@ func (g *game) wrong(format string, args ...any) {
 
 func newGame(t *testing.T, seed uint64) (*game, *life) {
 	g := &game{t: t, seed: seed, r: rand.New(rand.NewPCG(seed, 1)), clock: time.Now().Add(-24 * time.Hour)}
-	return g, &life{side: &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}}}
+	return g, &life{side: &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}}, name: "the first", until: map[string]time.Time{}}
 }
 
 // GAMES=100000 for a long run.
@@ -306,13 +333,13 @@ var games = func() int {
 func TestAnOrdinaryRestoreChangesNothing(t *testing.T) {
 	for seed := range uint64(games) {
 		g, l := newGame(t, seed)
-		copies := []*life{l.copy()}
+		copies := []*life{l.copy(g.now())}
 		for range 3 {
 			for range 2 + g.r.IntN(4) {
 				for range g.r.IntN(12) {
 					g.act(l)
 				}
-				copies = append(copies, l.copy())
+				copies = append(copies, l.copy(g.now()))
 				g.story = append(g.story, fmt.Sprint("copy ", len(copies)-1))
 			}
 			for range g.r.IntN(12) {
@@ -334,7 +361,13 @@ func (g *game) ordinary(l *life, copies []*life) {
 		if got := back.picture(); !maps.Equal(got, want) {
 			g.wrong("copy %d\n got %v\nwant %v\n", n, got, want)
 		}
-		if notes := strings.Join(r.notes, "\n"); strings.Contains(notes, "CHECK") {
+		// A copy from before an earlier restore may name somebody who did know: only the generations tell, and
+		// those say what a database holds of the entries.
+		notes := strings.Join(r.notes, "\n")
+		if c.name != l.name {
+			notes = strings.Replace(notes, "CHECK", "", strings.Count(notes, "don't hold"))
+		}
+		if strings.Contains(notes, "CHECK") {
 			g.wrong("copy %d: %s", n, notes)
 		}
 	}
@@ -351,26 +384,26 @@ func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
 			}
 		}
 		some(l)
-		first := l.copy()
+		first := l.copy(g.now())
 		some(l)
-		early := l.copy()
+		early := l.copy(g.now())
 		g.story = append(g.story, "early copy")
 		some(l)
-		late := l.copy()
+		late := l.copy(g.now())
 		g.story = append(g.story, "late copy, and the early one comes back")
-		wrong := early.copy()
+		wrong := g.again(early)
 		some(wrong)
 		g.story = append(g.story, "the late one comes back")
 		right, r := g.restore(late, wrong)
 		notes := strings.Join(r.notes, "\n")
 		g.check(right, late, wrong, notes)
-		for _, word := range []string{"NOT taken over", "keep their address", "are dropped", "stay deleted"} {
+		for _, word := range []string{"NOT taken over", "keep their address", "don't hold", "stay deleted"} {
 			if strings.Contains(notes, word) {
 				named[word]++
 			}
 		}
 		// And life goes on. From here every restore is an ordinary one, from a copy of any of the lives before.
-		later := right.copy()
+		later := right.copy(g.now())
 		some(right)
 		g.ordinary(right, []*life{later})
 		for _, c := range []*life{first, early, late} {
@@ -394,7 +427,7 @@ func TestAnyCopyAfterAnyOther(t *testing.T) {
 			for range g.r.IntN(10) {
 				g.act(l)
 			}
-			copies = append(copies, l.copy())
+			copies = append(copies, l.copy(g.now()))
 			g.story = append(g.story, fmt.Sprint("copy ", len(copies)-1))
 			for range g.r.IntN(5) {
 				g.act(l)
@@ -403,7 +436,7 @@ func TestAnyCopyAfterAnyOther(t *testing.T) {
 			switch g.r.IntN(3) {
 			case 0:
 				g.story = append(g.story, fmt.Sprint("lost, and copy ", n))
-				l = copies[n].copy()
+				l = g.again(copies[n])
 			case 1:
 				g.story = append(g.story, fmt.Sprint("copy ", n, " comes back"))
 				right, r := g.restore(copies[n], l)
@@ -472,10 +505,19 @@ func (g *game) check(right, late, wrong *life, notes string) {
 		if got != want {
 			g.wrong("%s has the vault %q and not %q", id, got, want)
 		}
+		if q := wrong.people[id]; q != nil && q.VaultID == nil && got != "" && last(id, "erases").at.After(common(late, wrong, g.clock)) && last(id, "erases").at.After(last(id, "vault").at) && !isNamed(p.Email) {
+			g.wrong("%s erased everything, has a vault again, and nothing says so\n%s", id, notes)
+		}
 		if held := last(id, "stops").who != ""; held && (right.removal[id].User != "" || right.address[id].User != "") {
 			g.wrong("%s stopped it, and it waits", id)
 		}
-		for _, w := range []struct{ was, is wish }{{wrong.removal[id], right.removal[id]}, {wrong.address[id], right.address[id]}} {
+		wishes := []struct{ was, is wish }{{wrong.removal[id], right.removal[id]}, {wrong.address[id], right.address[id]}}
+		for i, w := range []wish{late.removal[id], late.address[id]} {
+			if w.AskedAt.After(common(late, wrong, g.clock)) { // nobody could know of it on the wrong copy
+				wishes = append(wishes, struct{ was, is wish }{w, wishes[i].is})
+			}
+		}
+		for _, w := range wishes {
 			ended := w.was.What == "vault" && got == "" || w.was.What == p.Email || last(id, "moves to", "dropped").at.After(w.was.AskedAt) && !slices.Contains([]string{"vault", "account"}, w.was.What)
 			if w.was.User != "" && w.is.User == "" && !ended && !isNamed(p.Email) {
 				g.wrong("what %s wanted (%s) is dropped, and nothing says so\n%s", id, w.was.What, notes)
