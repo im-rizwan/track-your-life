@@ -119,7 +119,7 @@ func (s *Service) login(c *call) error {
 	if err := noteSignIn(ctx, s.db, user.ID); err != nil {
 		return err
 	}
-	tokens, err := s.startSession(ctx, s.db, user, platform.Meta(c.r))
+	tokens, err := s.startSessionWithPassword(ctx, s.db, user, platform.Meta(c.r))
 	if err != nil {
 		return err
 	}
@@ -158,48 +158,64 @@ func errDeactivated() error {
 	return platform.Unauthorized("ACCOUNT_DEACTIVATED", "Account is deactivated")
 }
 
-// startSession signs a device in.
-func (s *Service) startSession(ctx context.Context, db database, user *User, meta platform.ClientMeta) (Tokens, error) {
-	id := platform.NewUUID()
-	pair, expires, err := s.tokens.pair(user, id)
+// startSessionWithPassword signs a device in on which the password was just typed.
+func (s *Service) startSessionWithPassword(ctx context.Context, db database, user *User, meta platform.ClientMeta) (Tokens, error) {
+	pair, id, err := s.openSession(ctx, db, user, meta)
 	if err != nil {
 		return Tokens{}, err
 	}
-	return pair, addSession(ctx, db, id, user.ID, pair.RefreshToken, expires, meta)
+	return pair, notePassword(ctx, db, id)
+}
+
+// startSession signs a device in.
+func (s *Service) startSession(ctx context.Context, db database, user *User, meta platform.ClientMeta) (Tokens, error) {
+	pair, _, err := s.openSession(ctx, db, user, meta)
+	return pair, err
+}
+
+func (s *Service) openSession(ctx context.Context, db database, user *User, meta platform.ClientMeta) (Tokens, string, error) {
+	id := platform.NewUUID()
+	pair, expires, err := s.tokens.pair(user, id)
+	if err != nil {
+		return Tokens{}, "", err
+	}
+	return pair, id, addSession(ctx, db, id, user.ID, pair.RefreshToken, expires, meta)
 }
 
 // authenticate finds the person behind an access token. Beyond the signature it checks, in the
 // database, that the account is active and that neither the account nor this one device was signed out.
-func (s *Service) authenticate(r *http.Request) (*User, string, error) {
+func (s *Service) authenticate(r *http.Request) (user *User, session string, knowsPassword bool, err error) {
 	token := bearer(r)
 	if token == "" {
-		return nil, "", errNoToken()
+		return nil, "", false, errNoToken()
 	}
 	claims, err := s.tokens.readAccess(token)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	ctx := r.Context()
-	user, err := userByID(ctx, s.db, claims.UserID)
+	user, err = userByID(ctx, s.db, claims.UserID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if user == nil {
-		return nil, "", platform.Unauthorized("", "User not found")
+		return nil, "", false, platform.Unauthorized("", "User not found")
 	}
 	if !user.IsActive {
-		return nil, "", platform.Unauthorized("", "Account is deactivated")
+		return nil, "", false, platform.Unauthorized("", "Account is deactivated")
 	}
 	revoked := platform.Unauthorized("SESSION_REVOKED", "Session has been revoked")
 	if claims.Version == nil || *claims.Version != user.tokenVersion {
-		return nil, "", revoked
+		return nil, "", false, revoked
 	}
-	if exists, err := sessionExists(ctx, s.db, claims.Session, user.ID); err != nil {
-		return nil, "", err
-	} else if !exists {
-		return nil, "", revoked
+	exists, knowsPassword, err := sessionState(ctx, s.db, claims.Session, user.ID)
+	if err != nil {
+		return nil, "", false, err
 	}
-	return user, claims.Session, nil
+	if !exists {
+		return nil, "", false, revoked
+	}
+	return user, claims.Session, knowsPassword, nil
 }
 
 func (s *Service) readRefreshToken(c *call) (string, error) {

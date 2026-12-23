@@ -52,6 +52,9 @@ func (s *Service) leaveTransfer(c *call) error {
 		if err := checkToken(v, c.r.Header.Get(tokenHeader)); err != nil {
 			return err
 		}
+		if err := c.needPassword(); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM vault.transfer WHERE user_id = $1 AND expires_at <= now()`, c.user); err != nil {
 			return err
 		}
@@ -73,9 +76,9 @@ func (s *Service) leaveTransfer(c *call) error {
 	return platform.Answer(c.w, http.StatusCreated, map[string]any{"expiresAt": platform.Time(expires)}, "")
 }
 
-// collectTransfer can be repeated until it is confirmed, so that a lost answer doesn't lose the key.
+// collectTransfer can be repeated until the new device says that it has the key, so that a lost answer doesn't lose the key.
 func (s *Service) collectTransfer(c *call) error {
-	id, err := headerID(c.r, "Vault-Transfer")
+	id, err := readIDBody(c)
 	if err != nil {
 		return err
 	}
@@ -96,8 +99,8 @@ func (s *Service) collectTransfer(c *call) error {
 	return platform.OK(c.w, map[string]any{"box": box}, "")
 }
 
-func (s *Service) confirmTransfer(c *call) error {
-	id, err := headerID(c.r, "Vault-Transfer")
+func (s *Service) transferDone(c *call) error {
+	id, err := readIDBody(c)
 	if err != nil {
 		return err
 	}

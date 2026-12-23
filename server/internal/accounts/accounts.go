@@ -34,7 +34,7 @@ type Codes interface {
 	Wake()
 }
 
-// Service answers the 19 requests of this part.
+// Service answers the 20 requests of this part.
 type Service struct {
 	cfg     platform.Config
 	db      *pgxpool.Pool
@@ -97,6 +97,7 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("DELETE "+auth+"/sessions/{id}", s.signedIn(s.endSession))
 	web.Handle("POST "+auth+"/delete-account/initiate", s.signedIn(s.askToDelete, passwordGuesses))
 	web.Handle("POST "+auth+"/delete-account/confirm", s.signedIn(s.confirmDelete, deletionCodes))
+	web.Handle("POST /api/v2/confirm", s.signedIn(s.confirm, passwordGuesses))
 	web.Handle("POST "+users+"/email/request", s.signedIn(s.askToChangeEmail, passwordGuesses, changeRequests))
 	web.Handle("POST "+users+"/email/confirm", s.signedIn(s.confirmChangeEmail, changeCodes))
 }
@@ -139,7 +140,7 @@ func (s *Service) signedIn(h handler, rules ...platform.Rule) platform.Handler {
 		if err != nil {
 			return err
 		}
-		user, session, err := s.authenticate(r)
+		user, session, _, err := s.authenticate(r)
 		if err != nil {
 			return err
 		}
@@ -182,13 +183,14 @@ func emailIn(body any) string {
 	return platform.Cut(platform.NormalEmail(text), 254)
 }
 
-// Identify gives the account and session behind a request, for the other parts.
-func (s *Service) Identify(r *http.Request) (userID string, err error) {
-	user, _, err := s.authenticate(r)
+// Identify gives the account behind a request, for the other parts, and whether its password was typed on
+// this device in the last five minutes.
+func (s *Service) Identify(r *http.Request) (userID string, knowsPassword bool, err error) {
+	user, _, knowsPassword, err := s.authenticate(r)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return user.ID, nil
+	return user.ID, knowsPassword, nil
 }
 
 // AccountOf reads the account from a valid access token without asking the database. Only for counting.
@@ -200,24 +202,25 @@ func (s *Service) AccountOf(r *http.Request) string {
 	return claims.UserID
 }
 
-// CheckPassword asks for the password again. Wrong ones count together with every other guess.
-func (s *Service) CheckPassword(ctx context.Context, h http.Header, userID, password string) error {
-	count, err := s.limits.Take(ctx, h, passwordGuesses, userID)
+// confirm asks for the password again. For five minutes this device may then do what would hurt in the
+// wrong hands: change the key or the code, let another device in, or erase everything. So somebody who
+// only picked up an unlocked phone can't.
+func (s *Service) confirm(c *call) error {
+	f, err := platform.ReadFields(c.body)
 	if err != nil {
 		return err
 	}
-	user, err := userByID(ctx, s.db, userID)
-	if err != nil {
+	password := f.Text("password", 1, 1024, "Password is required")
+	if err := f.Problem(); err != nil {
 		return err
 	}
-	if user == nil {
-		return platform.Unauthorized("", "User not found")
-	}
-	if right, err := s.gate.matches(ctx, user.password, password); err != nil {
+	if right, err := s.gate.matches(c.ctx(), c.user.password, password); err != nil {
 		return err
 	} else if !right {
 		return platform.Forbidden("INVALID_PASSWORD", "Incorrect password")
 	}
-	count.Settle(ctx, http.StatusOK)
-	return nil
+	if err := notePassword(c.ctx(), s.db, c.session); err != nil {
+		return err
+	}
+	return platform.OK(c.w, nil, "")
 }

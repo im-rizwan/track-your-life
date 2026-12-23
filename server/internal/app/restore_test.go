@@ -25,15 +25,16 @@ func TestRestore(t *testing.T) {
 	keeps, keepsVault, keepsKey := w.withVault()
 	same, changed := newID(), newID()
 	keeps.save(keepsKey, change(same, 0, keepsKey, box(4096)), change(changed, 0, keepsKey, box(4096))).results()
+	yesterdaysTag := keeps.putNow(keepsKey, nil, box(16384)).tag()
 	deleted, deletedVault, deletedKey := w.withVault()
 	removed, removedVault, removedKey := w.withVault()
 	stops, stopsVault, stopsKey := w.withVault()
-	stops.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	stops.send("POST", "/api/v2/vault/removal", nil).is(202)
 	waits, _, _ := w.withVault()
-	waits.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	waits.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.sendMail()
 	newKeys, newKeysVault, oldKey := w.withVault()
-	locked := newID()
+	locked, relocked := newID(), newID() // the same record, under the id that each key gives it
 	newKeys.save(oldKey, change(locked, 0, oldKey, box(4096))).saved()
 	password, email := w.person(), w.person()
 	late := w.person() // sets its vault up after the copy
@@ -45,17 +46,20 @@ func TestRestore(t *testing.T) {
 	must(t, backup.Copy(ctx, databaseURL(w.name), pair.Recipient().String(), &copied))
 
 	// Today.
-	last := keeps.save(keepsKey, change(changed, 2, keepsKey, box(4096))).saved()
+	last := keeps.save(keepsKey, change(changed, 1, keepsKey, box(4096))).saved()
+	todaysTag := keeps.putNow(keepsKey, yesterdaysTag, box(16384)).tag()
 	todays := newID()
 	last = max(last, keeps.save(keepsKey, change(todays, 0, keepsKey, box(4096))).saved())
 	deleted.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": deleted.askToDelete()}, deletedKey.header()).is(200)
-	removed.send("POST", "/api/v2/vault/removal", withPassword, removedKey.header()).is(200)
+	removed.typesPassword()
+	removed.send("POST", "/api/v2/vault/removal", nil, removedKey.header()).is(200)
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(stopsVault, stopsKey)).is(200)
 	newKey2 := newKey(2)
 	put := setup(newKeysVault, newKey2)
-	put["replaces"], put["previousWrap"], put["password"] = 1, wrap(), goodPassword
+	put["replaces"], put["previousWrap"] = 1, wrap()
+	newKeys.typesPassword()
 	newKeys.send("PUT", "/api/v2/vault", put, oldKey.header()).is(200)
-	newKeys.save(newKey2, change(locked, 1, newKey2, box(4096))).saved()
+	newKeys.save(newKey2, change(relocked, 0, newKey2, box(4096))).saved()
 	finish := setup(newKeysVault, newKey2)
 	finish["replaces"] = 2
 	newKeys.send("PUT", "/api/v2/vault", finish, newKey2.header()).is(200)
@@ -153,8 +157,17 @@ func TestRestore(t *testing.T) {
 		t.Fatal(got)
 	}
 
+	// Now is yesterday's. A phone that knows today's is told so, reads it, joins, and sends it again.
+	if keeps.putNow(keepsKey, todaysTag, box(16384)).is(200).data()["status"] != "conflict" {
+		t.Error("yesterday's Now was written over")
+	}
+	if now := keeps.send("GET", "/api/v2/records", nil, header{"Vault-Now": todaysTag}).is(200).data()["now"].(object); now["tag"] != yesterdaysTag || now["box"] == nil {
+		t.Error(now["tag"])
+	}
+	keeps.putNow(keepsKey, yesterdaysTag, box(16384)).tag()
+
 	// Erased on purpose stays erased, and says so.
-	if removed.send("GET", "/api/v2/vault", nil).is(404).problem()["lastRemovalAt"] == nil {
+	if removed.send("GET", "/api/v2/vault", nil).is(404).facts()["lastRemovalAt"] == nil {
 		t.Error("a phone would send the erased history back")
 	}
 	removed.send("PUT", "/api/v2/vault", setup(removedVault, removedKey)).is(409, "VAULT_REMOVED")
@@ -163,7 +176,7 @@ func TestRestore(t *testing.T) {
 	if stops.send("GET", "/api/v2/vault", nil).is(200).data()["removalDue"] != nil {
 		t.Error("a stopped removal is back")
 	}
-	stops.send("POST", "/api/v2/vault/removal", withPassword).is(409, "REMOVAL_HELD")
+	stops.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
 	if !one[bool](r, `SELECT count(*) = 1 AND bool_and(notified_at IS NULL AND due_at > now() + interval '13 days 23 hours') FROM vault.removal`) {
 		t.Error("the waiting removal doesn't start again")
 	}
@@ -178,14 +191,21 @@ func TestRestore(t *testing.T) {
 		t.Error("the key change was undone", d)
 	}
 	newKeys.save(oldKey, change(newID(), 0, oldKey, box(4096))).is(403, "KEY_REPLACED")
-	newKeys.save(newKey2, change(locked, 1, newKey2, box(4096))).saved()
+	if list, _ := newKeys.all("0"); len(list) != 1 || list[0]["id"] != locked {
+		t.Error("the old record isn't there")
+	}
+	newKeys.save(newKey2, change(relocked, 2, newKey2, box(4096))).saved()
+	again := setup(newKeysVault, newKey2) // the phone ends the change once more
+	again["replaces"] = 3
+	newKeys.typesPassword()
+	newKeys.send("PUT", "/api/v2/vault", again, newKey2.header()).is(200)
 
 	if late.send("GET", "/api/v2/vault", nil).is(200).data()["vaultId"] != lateVault {
 		t.Error("the vault from after the copy is missing")
 	}
 	// New lines of the journal don't take numbers that were used.
-	late.send("POST", "/api/v2/vault/removal", withPassword, lateKey.header()).is(200)
-	r.checkSizes(keeps)
+	late.typesPassword()
+	late.send("POST", "/api/v2/vault/removal", nil, lateKey.header()).is(200)
 	r.runJobs()
 }
 

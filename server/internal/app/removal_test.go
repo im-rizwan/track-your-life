@@ -29,8 +29,8 @@ func TestRemovalWithoutTheKeyWaits(t *testing.T) {
 	p, vault, k := w.withVault()
 	p.save(k, change(newID(), 0, k, box(4096))).saved()
 
-	due := p.send("POST", "/api/v2/vault/removal", withPassword).is(202).data()["removalDue"].(string)
-	if again := p.send("POST", "/api/v2/vault/removal", withPassword).is(202).data()["removalDue"]; again != due {
+	due := p.send("POST", "/api/v2/vault/removal", nil).is(202).data()["removalDue"].(string)
+	if again := p.send("POST", "/api/v2/vault/removal", nil).is(202).data()["removalDue"]; again != due {
 		t.Fatal("asking twice moved the date")
 	}
 	if p.send("GET", "/api/v2/vault", nil).is(200).data()["removalDue"] != due {
@@ -73,7 +73,7 @@ func TestRemovalWithoutTheKeyWaits(t *testing.T) {
 	if w.vaults() != 0 || one_(w) != 0 {
 		t.Fatal("not removed after the wait")
 	}
-	if p.send("GET", "/api/v2/vault", nil).is(404).problem()["lastRemovalAt"] == nil {
+	if p.send("GET", "/api/v2/vault", nil).is(404).facts()["lastRemovalAt"] == nil {
 		t.Fatal("must read as removed on purpose")
 	}
 	w.send("GET", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(403)
@@ -84,7 +84,7 @@ func TestStoppingARemoval(t *testing.T) {
 	p, vault, k := w.withVault()
 	// Nothing waits: stopping is fine, and holds nothing.
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.sendMail()
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, newKey(1))).is(403, "WRITE_TOKEN_WRONG")
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
@@ -95,15 +95,16 @@ func TestStoppingARemoval(t *testing.T) {
 	if w.send("GET", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200).data()["removalDue"] != nil {
 		t.Fatal("still waiting")
 	}
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(409, "REMOVAL_HELD")
+	p.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
 	w.runJobs()
 	if w.vaults() != 1 {
 		t.Fatal("removed although it was stopped")
 	}
 	// After 30 days it may be asked again. With the key it was possible all along.
 	w.sql(`UPDATE vault.vault SET removal_held_until = now() - interval '1 second'`)
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
-	p.send("POST", "/api/v2/vault/removal", withPassword, k.header()).is(200)
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
+	p.typesPassword()
+	p.send("POST", "/api/v2/vault/removal", nil, k.header()).is(200)
 	if w.vaults() != 0 || one[int](w, `SELECT count(*) FROM vault.removal`) != 0 {
 		t.Fatal("something is left")
 	}
@@ -114,7 +115,7 @@ func TestStopAgainstTheJob(t *testing.T) {
 	w := start(t)
 	for range 15 {
 		p, vault, k := w.withVault()
-		p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+		p.send("POST", "/api/v2/vault/removal", nil).is(202)
 		w.sendMail()
 		w.week()
 		w.sql(`DELETE FROM platform.job_run`)
@@ -187,14 +188,14 @@ func TestDeletingAnAccountWithAVault(t *testing.T) {
 func TestDeletingAfterStartingAgain(t *testing.T) {
 	w := start(t)
 	p, _, _ := w.withVault()
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.sendMail()
 	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '13 days', notified_at = notified_at - interval '13 days'`)
 	p.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": p.askToDelete()}).is(202)
 	if !one[bool](w, `SELECT kind = 'account' AND due_at > now() + interval '13 days 23 hours' AND notified_at IS NULL FROM vault.removal`) {
 		t.Fatal("the account's deletion took over the vault's date")
 	}
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(202) // and the smaller wish changes nothing
+	p.send("POST", "/api/v2/vault/removal", nil).is(202) // and the smaller wish changes nothing
 	if one[string](w, `SELECT kind FROM vault.removal`) != "account" {
 		t.Fatal("the deletion was replaced")
 	}
@@ -208,8 +209,10 @@ func TestNothingIsLeftOfAnAccount(t *testing.T) {
 	id := newID()
 	p.save(k, change(id, 0, k, box(4096))).saved()
 	p.save(k, change(id, 1, k, box(4096))).saved()
+	p.putNow(k, p.putNow(k, nil, box(4096)).tag(), box(4096)).tag()
+	p.typesPassword()
 	p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, k.header()).is(201)
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 	p.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": p.askToDelete()}, k.header()).is(200)
 	w.sendMail()
 
@@ -288,7 +291,7 @@ func TestAStolenMailbox(t *testing.T) {
 	}
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
 	confirm(ask(second)).is(409, "REMOVAL_HELD")
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(409, "REMOVAL_HELD")
+	p.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
 	w.week()
 	w.runJobs()
 	if email() != p.email {

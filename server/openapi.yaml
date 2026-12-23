@@ -9,11 +9,11 @@ info:
 
     - **Answers** use one envelope: `{ success, data, message? }`, or `{ success: false, error: { code, message, details? } }`.
     - **Limits:** strict ones (codes, passwords, emails, sign-ups) are counted in the database, so two copies of the server share them. The general limit (600 requests in 15 minutes for one account, 1,500 for one address when signed out) is counted by each copy.
-    - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v2/records/older`), not the address with its values.
+    - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v1/auth/sessions/{id}`), not the address with its values.
     - **`Idempotency-Key`** is accepted and ignored on the requests listed here, because repeating any of them is safe.
-    - **No ids or cursors in an address.** The hosting company writes every address into its own log. They go in the headers `Vault-Record`, `Vault-Transfer` and `Vault-After`.
-    - **No times beside records.** The server keeps the day of a save, not the time. `revision` still shows how often an account saves.
-    - **The password is asked again** for a new account key and for starting again (403 `PASSWORD_REQUIRED` or `INVALID_PASSWORD`). Five wrong ones in 15 minutes, wherever they are tried, and then 429.
+    - **No ids or cursors in an address.** The hosting company writes every address into its own log. Ids go in the body, the cursor and Now's tag in the headers `Vault-After` and `Vault-Now`.
+    - **Nothing shows how often or when somebody saves.** No time and no date stands beside a box, one request is one revision, and Now has a random tag. `revision` shows on how many days the app was opened.
+    - **The password is asked again** (`POST /v2/confirm`) before a new account key, a new recovery code, a transfer code and starting again.
     - **What waits, waits 14 days:** erasing the vault, deleting the account or changing the email address without the write token. It counts from the moment the notice was really sent. Any device with the key can stop it.
     - **Never kept by a browser or a phone:** answers about a person carry `Cache-Control: no-store` and no `ETag`.
     - **Older versions of the app** sent readable entries to `/v1/tracking`, `/v1/customization`, `/v1/routine`, `/v1/prayer-times`, `/v1/reference`, `/v1/users/profile` and `/v1/users/onboarding`. Those are gone. Reads get 410 `APP_TOO_OLD`, changes get 503 `APP_TOO_OLD` with `Retry-After`. Nothing sent there is read or kept.
@@ -742,6 +742,7 @@ paths:
                         lastUsedAt:
                           type: string
                           format: date-time
+                          description: Only the day is known. The time is its noon
                         current:
                           type: boolean
         '401':
@@ -1197,17 +1198,57 @@ paths:
         '413':
           $ref: '#/components/responses/TooLarge'
       operationId: v1_post_users_email_confirm
+  /v2/confirm:
+    post:
+      operationId: confirmPassword
+      tags:
+      - Accounts
+      summary: Type the password again
+      description: |-
+        For the next five minutes this device, and only this one, may change the key or the recovery code, leave a transfer code, or start again. Signing in with the password, choosing a new one and changing it count too. Without it those requests get 403 `CONFIRM_PASSWORD`.
+
+        Five wrong ones in 15 minutes, together with every other place that asks for the password, and then 429.
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Right
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: '`INVALID_PASSWORD`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Busy'
   /v2/vault:
     get:
       operationId: getVault
       tags:
       - Vault
       summary: Read the vault's locked keys and state
-      description: 'Called before anything else on a device. If a vault exists, the app must never make a new account
-        key. The 404 says why there is none: `lastRemovalAt` is set if one was removed on purpose. A device that
-        holds a key and gets a 404 without it knows that a restore lost the vault, and sets the same vault up again
-        with the same key. A device that gets one with it must not send its copy back: the history was erased. It
-        keeps it until the person decides.'
+      description: |-
+        Called before anything else on a device. If a vault exists, the app must never make a new account key. The 404 says why there is none: `details.lastRemovalAt` is set if one was removed on purpose. A device that holds a key and gets a 404 without it knows that a restore lost the vault, and sets the same vault up again with the same key. A device that gets one with it must not send its copy back: the history was erased. It keeps it until the person decides.
       security:
       - BearerAuth: []
       responses:
@@ -1217,9 +1258,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required:
-                - success
-                - data
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
@@ -1239,20 +1278,18 @@ paths:
       description: |-
         One request, four uses. The server tells them apart by `replaces` and `keyNumber`:
 
-        | Use | `replaces` | `keyNumber` | `previousWrap` | Write token |
-        | --- | --- | --- | --- | --- |
-        | First setup | null | 1 (see below) | null | not sent |
-        | New recovery code | present version | unchanged | unchanged | needed |
-        | New account key | present version | one more | the old key, wrapped by the new one | the **old** token, and `password` |
-        | Key change finished | present version | unchanged | null | needed |
+        | Use | `replaces` | `keyNumber` | `previousWrap` | Write token | Password |
+        | --- | --- | --- | --- | --- | --- |
+        | First setup | null | 1 (see below) | null | not sent | no |
+        | New recovery code | present version | unchanged | unchanged | needed | needed |
+        | New account key | present version | higher | the old key, wrapped by the new one | the **present** key's | needed |
+        | Key change finished | present version | unchanged | null | needed | needed |
 
         - First setup is one step in the database: the first request wins, every other gets 409 `VAULT_EXISTS`. A device that puts back a vault that a restore has lost sends it as it was, so `keyNumber` may be higher than 1 and `previousWrap` may be there. If an answer is lost, the app reads the vault and compares `vaultId` with its own.
-        - A new account key is refused with 409 `KEY_CHANGE_UNFINISHED` while `previousWrap` is still there.
-        - A key change can only be finished when no current record has an older `keyNumber` (409 `OLD_KEY_IN_USE`). Finishing it also deletes older copies locked with the old key, because nobody could open them any more.
-        - A record that no device can open would block the end of a key change for ever. After asking the person, the app sends its id in `setAside`. The record stays as it is, comes back with `setAside: true`, and is whole again as soon as a device saves it with the present key.
+        - A new account key usually has the next number, and is refused with 409 `KEY_CHANGE_UNFINISHED` while `previousWrap` is still there. A number that is higher by more than one is always taken: a phone brings a server up to date that has lost key changes in a restore.
+        - **The end of a key change deletes everything that is still under an older number,** older copies and Now too. The app sends it only when every record it could open is there under the new number. As a net under that, the server counts: if fewer records are under the new number than under the older ones, it refuses with 409 `OLD_KEY_IN_USE` and says `details: { before, there }`. If some records could be opened by nobody, the app asks the person and says how many in `leaving`.
         - The answer, and `GET /v2/vault` after it, hold exactly what was sent. The app tries the new wraps from there before it says that a code or key was replaced.
         - `vaultId` never changes. One that was removed can't be set up again (409 `VAULT_REMOVED`).
-        - `idWrap` must be sent again with a new account key, because the id key is wrapped by the account key. The id key itself never changes.
       security:
       - BearerAuth: []
       - BearerAuth: []
@@ -1270,6 +1307,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
@@ -1281,6 +1319,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
@@ -1293,8 +1332,7 @@ paths:
         '404':
           $ref: '#/components/responses/NoVault'
         '409':
-          description: '`VAULT_EXISTS`, `VAULT_REMOVED`, `VAULT_CHANGED` (`replaces` is out of date), `KEY_CHANGE_UNFINISHED`
-            or `OLD_KEY_IN_USE`'
+          description: '`VAULT_EXISTS`, `VAULT_REMOVED`, `VAULT_CHANGED` (`replaces` is out of date), `KEY_CHANGE_UNFINISHED`, `KEY_CHANGED` (the number is lower than the present one) or `OLD_KEY_IN_USE`'
           content:
             application/json:
               schema:
@@ -1306,26 +1344,13 @@ paths:
   /v2/vault/removal:
     post:
       operationId: startAgain
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-              - password
-              properties:
-                password:
-                  type: string
       tags:
       - Vault
       summary: Start again (removes every record, older copy, transfer and wrapped key)
-      description: With the write token, at once. Without it, 14 days later, and an email goes out first. Nothing
-        is removed until the notice has really been sent and 14 days have passed since. The password is needed either way. Asking again while one
-        is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting
-        removal of the vault, and starts 14 days of its own. For 30 days after a device with the key has stopped
-        a removal, a request without the token gets 409 `REMOVAL_HELD`.
+      description: |-
+        With the write token and the password, at once. Without the token, 14 days later, and an email goes out first; that needs no password. Nothing is removed until the notice has really been sent and 14 days have passed since. Asking again while one is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting removal of the vault, and starts 14 days of its own.
+
+        For 30 days after a device with the key has stopped a removal, a request without the token gets 409 `REMOVAL_HELD`. The request has no body.
       security:
       - BearerAuth: []
       - BearerAuth: []
@@ -1343,13 +1368,13 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
                   data:
                     type: object
-                    required:
-                    - removalDue
+                    required: [removalDue]
                     properties:
                       removalDue:
                         type: string
@@ -1372,10 +1397,9 @@ paths:
       operationId: readRemoval
       tags:
       - Vault
-      summary: Is a removal waiting? Also for a device that is signed out
-      description: Someone who takes over the person's email resets the password, which signs every device out,
-        and the notice goes to the mailbox they hold. The phone still has the key, so it can ask here with the vault's
-        id and the write token, and show "Your history is about to be erased. Is this you?".
+      summary: Is something waiting? Also for a device that is signed out
+      description: |-
+        Someone who takes over the person's email resets the password, which signs every device out, and the notice goes to the mailbox they hold. The phone still has the key, so it can ask here with the vault's id and the write token, and show "Your history is about to be erased. Is this you?".
       security:
       - VaultWriteToken: []
         VaultId: []
@@ -1386,13 +1410,13 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
                   data:
                     type: object
-                    required:
-                    - removalDue
+                    required: [removalDue, emailChangeDue]
                     properties:
                       removalDue:
                         type: string
@@ -1400,9 +1424,8 @@ paths:
                         nullable: true
                       kind:
                         type: string
-                        enum:
-                        - vault
-                        - account
+                        enum: [vault, account]
+                        description: What will be removed. Only there when something will
                       emailChangeDue:
                         type: string
                         format: date-time
@@ -1416,10 +1439,8 @@ paths:
       tags:
       - Vault
       summary: Stop everything that waits, a removal and a change of the email address
-      description: Needs the key, not a session. Always the person's own press, never done by the app by itself.
-        If something was waiting, removals and changes of address without the token are held for 30 days. If nothing was, nothing changes
-        and no hold starts. Someone who has lost every key and is blocked by a person who has the phone has to write
-        to support.
+      description: |-
+        Needs the key, not a session. Always the person's own press, never done by the app by itself. If something was waiting, removals and changes of address without the token are held for 30 days. If nothing was, nothing changes and no hold starts. Someone who has lost every key and is blocked by a person who has the phone has to write to support.
       security:
       - VaultWriteToken: []
         VaultId: []
@@ -1439,11 +1460,13 @@ paths:
       operationId: readRecords
       tags:
       - Vault
-      summary: Records changed since a cursor, oldest change first
-      description: 'Up to 1 MB in one answer, and always at least one record if there is one. The app moves its
-        cursor only from this answer, never from the answer to a save. A cursor beyond the newest revision gets
-        409 `CURSOR_AHEAD`: the server was restored from a backup, so the app starts from the beginning, as it does
-        when `generation` has changed.'
+      summary: What changed since a cursor, and Now
+      description: |-
+        Up to 1 MB of records in one answer, oldest revision first. A page never splits a revision, and holds at least one if there is any.
+
+        - The app moves its cursor only from this answer, never from the answer to a save. A cursor beyond the newest revision gets 409 `CURSOR_AHEAD`: the server was restored from a backup, so the app starts from the beginning, as it does when `generation` has changed.
+        - `now` comes with the last page only (`more` is false). It is null when there is none, and only `{ tag }` when it is the one named in `Vault-Now`. Records and Now are read as they were at one moment.
+        - The cursor and the tag go in headers. In the address they get 422, because the hosting company logs addresses.
       security:
       - BearerAuth: []
       parameters:
@@ -1454,7 +1477,13 @@ paths:
           type: string
           pattern: ^\d{1,18}$
           default: '0'
-        description: The cursor of the last answer. Leave out to read everything. In the address it gets 422
+        description: The cursor of the last answer. Leave it out to read everything
+      - in: header
+        name: Vault-Now
+        required: false
+        schema:
+          $ref: '#/components/schemas/RecordId'
+        description: The tag of the Now that the app has
       responses:
         '200':
           description: Records
@@ -1462,41 +1491,44 @@ paths:
             application/json:
               schema:
                 type: object
-                required:
-                - success
-                - data
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
                   data:
                     type: object
-                    required:
-                    - vaultId
-                    - records
-                    - cursor
-                    - more
-                    - generation
-                    - serverTime
+                    required: [vaultId, keyNumber, records, cursor, more, generation]
                     properties:
                       vaultId:
                         type: string
                         format: uuid
                         description: If it is not the one the device knows, its cursor means nothing here
+                      keyNumber:
+                        type: integer
+                        description: The vault's present one
                       records:
                         type: array
                         items:
                           $ref: '#/components/schemas/Record'
                       cursor:
                         type: string
-                        example: '1204'
+                        example: '204'
                       more:
                         type: boolean
+                      now:
+                        type: object
+                        nullable: true
+                        required: [tag]
+                        properties:
+                          tag:
+                            $ref: '#/components/schemas/RecordId'
+                          keyNumber:
+                            type: integer
+                          box:
+                            $ref: '#/components/schemas/Box'
                       generation:
                         type: string
                         format: uuid
-                      serverTime:
-                        type: string
-                        format: date-time
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1517,17 +1549,15 @@ paths:
       - Vault
       summary: Save changed records
       description: |-
-        Up to 1 MB together, each id at most once. Every change gets its own answer, in the order sent:
+        The app sends this once a day. Up to 1 MB together, each id at most once. **All that one request saves gets the same revision,** one more than the last. Every change gets its own answer, in the order sent:
 
-        - `saved`, with its new `revision`. Also when `base` is out of date but the box is byte for byte the stored one, so a retry is safe. The app keeps the exact box until it is answered.
+        - `saved`, with its `revision`, which is the `base` of the next change. If the box is byte for byte the stored one, nothing is written and the answer has the revision it was stored with, so a retry is safe.
         - `conflict`, with the present record in `current`. Once an answer holds 1 MB, further conflicts come without `current`, and the app reads them with GET.
-        - `full`: the account's space is used up. It is a setting, 20 MB while the database is the free one: about ten years of entries. Changing a record without making it larger still works.
+        - `full`: the account's space is used up. It is a setting, 20 MB while the database is the free one. Changing a record without making it larger still works. During a key change only what is under the new number counts.
 
-        An account can write three times its space a day, after that 429 until the next day.
+        `keyNumber` must be the vault's present one, or 409 `KEY_CHANGED` with `details: { keyNumber }`. A device with a lower number gets the new key first. A device with a higher one knows that the server has an old copy.
 
-        1 MB is counted in bytes of boxes, before base64. The request itself may have 1.5 MB.
-
-        `keyNumber` must be the vault's present one. No `Idempotency-Key` is needed.
+        1 MB is counted in bytes of boxes, before base64. The request itself may have 1.5 MB. An account can send three times its space a day, after that 429 until the next day.
       security:
       - BearerAuth: []
         VaultWriteToken: []
@@ -1538,8 +1568,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required:
-              - changes
+              required: [changes]
               properties:
                 changes:
                   type: array
@@ -1554,35 +1583,30 @@ paths:
             application/json:
               schema:
                 type: object
-                required:
-                - success
-                - data
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
                   data:
                     type: object
-                    required:
-                    - results
-                    - generation
-                    - serverTime
+                    required: [revision, results, generation]
                     properties:
+                      revision:
+                        type: integer
+                        format: int64
+                        nullable: true
+                        description: The one given to this request. Null when nothing new was saved
                       results:
                         type: array
                         items:
                           type: object
-                          required:
-                          - id
-                          - status
+                          required: [id, status]
                           properties:
                             id:
                               $ref: '#/components/schemas/RecordId'
                             status:
                               type: string
-                              enum:
-                              - saved
-                              - conflict
-                              - full
+                              enum: [saved, conflict, full]
                             revision:
                               type: integer
                               format: int64
@@ -1592,15 +1616,18 @@ paths:
                       generation:
                         type: string
                         format: uuid
-                      serverTime:
-                        type: string
-                        format: date-time
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/WriteTokenRefused'
         '404':
           $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`KEY_CHANGED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '413':
           description: '`PAYLOAD_TOO_LARGE`: over 1 MB'
           content:
@@ -1611,22 +1638,104 @@ paths:
           $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /v2/now:
+    put:
+      operationId: putNow
+      tags:
+      - Vault
+      summary: Replace the box Now
+      description: |-
+        Every change goes here at once, and once a day to the records it belongs to. Nothing on the server says how often this box was replaced: its tag is 16 random bytes, new with each save, no date stands beside it, and saving it touches no other row of the account.
+
+        - `saved`, with the new `tag`. Also when nothing is stored, whatever `base` says, and when the box is byte for byte the stored one.
+        - `conflict`: `base` isn't the present tag. The app reads Now, joins, and sends again.
+
+        A copy of Now is kept each time records are saved, not here. So an app stuck in a loop can't push out the good ones.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [keyNumber, box]
+              properties:
+                base:
+                  type: string
+                  nullable: true
+                  pattern: ^[A-Za-z0-9_-]{22}$
+                  description: The tag this change was made from. Null when there was none
+                keyNumber:
+                  type: integer
+                  minimum: 1
+                box:
+                  $ref: '#/components/schemas/Box'
+      responses:
+        '200':
+          description: Saved, or a conflict
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [status, generation]
+                    properties:
+                      status:
+                        type: string
+                        enum: [saved, conflict]
+                      tag:
+                        $ref: '#/components/schemas/RecordId'
+                      generation:
+                        type: string
+                        format: uuid
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`KEY_CHANGED`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /v2/records/older:
-    get:
+    post:
       operationId: olderCopies
       tags:
       - Vault
-      summary: Replaced copies of one record, newest first
-      description: 'To repair a mistake. Kept for 30 days: the five newest, and the last one saved on each earlier day.
-        Thinning them this way means that an app stuck in a loop cannot push out yesterday''s good copy.'
+      summary: Replaced copies of one record, or of Now, newest first
+      description: |-
+        To repair a mistake. Send `{ id }` for a record or `{ now: true }` for Now. Of a record there are the three newest copies and one for each week before that, of Now the three newest, and none is older than 30 days. A record that was copied in the last 16 hours isn't copied again, so an app stuck in a loop can't push out the good ones.
+
+        There is no date in the answer, because the server keeps none. The box itself knows.
       security:
       - BearerAuth: []
-      parameters:
-      - in: header
-        name: Vault-Record
+      requestBody:
         required: true
-        schema:
-          $ref: '#/components/schemas/RecordId'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                now:
+                  type: boolean
       responses:
         '200':
           description: Copies (empty if there are none)
@@ -1634,23 +1743,24 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
                   data:
                     type: object
+                    required: [copies]
                     properties:
                       copies:
                         type: array
                         items:
-                          allOf:
-                          - $ref: '#/components/schemas/Record'
-                          - type: object
-                            properties:
-                              replacedOn:
-                                type: string
-                                format: date
-                                description: The day. The server keeps no time beside a record
+                          type: object
+                          required: [keyNumber, box]
+                          properties:
+                            keyNumber:
+                              type: integer
+                            box:
+                              $ref: '#/components/schemas/Box'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1669,7 +1779,8 @@ paths:
       tags:
       - Vault
       summary: Leave the account key for a new device, locked with a one-time code
-      description: At most three waiting for one account. A fourth replaces the oldest.
+      description: |-
+        Needs the write token and the password. At most three wait for one account. A fourth replaces the oldest.
       security:
       - BearerAuth: []
         VaultWriteToken: []
@@ -1680,9 +1791,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required:
-              - id
-              - box
+              required: [id, box]
               properties:
                 id:
                   $ref: '#/components/schemas/RecordId'
@@ -1695,6 +1804,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
@@ -1720,20 +1830,27 @@ paths:
           $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
-    get:
+  /v2/transfers/collect:
+    post:
       operationId: collectTransfer
       tags:
       - Vault
       summary: Collect it, on the new device
-      description: Can be read again until it is confirmed or has expired, so a lost answer doesn't lose the key.
+      description: |-
+        Can be repeated until the device says that it has the key or the code has run out, so a lost answer doesn't lose the key.
       security:
       - BearerAuth: []
-      parameters:
-      - in: header
-        name: Vault-Transfer
+      requestBody:
         required: true
-        schema:
-          $ref: '#/components/schemas/RecordId'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
       responses:
         '200':
           description: The locked key
@@ -1741,13 +1858,13 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [success, data]
                 properties:
                   success:
                     type: boolean
                   data:
                     type: object
-                    required:
-                    - box
+                    required: [box]
                     properties:
                       box:
                         $ref: '#/components/schemas/Wrap'
@@ -1762,24 +1879,32 @@ paths:
         '422':
           $ref: '#/components/responses/Invalid'
         '429':
-          description: More than 10 unknown codes in 15 minutes for one account (`RATE_LIMITED`)
+          description: 'More than 10 unknown codes in 15 minutes for one account (`RATE_LIMITED`)'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-    delete:
-      operationId: confirmTransfer
+  /v2/transfers/done:
+    post:
+      operationId: transferDone
       tags:
       - Vault
       summary: The new device has the key, so remove it
+      description: |-
+        Removing one that is already gone is fine.
       security:
       - BearerAuth: []
-      parameters:
-      - in: header
-        name: Vault-Transfer
+      requestBody:
         required: true
-        schema:
-          $ref: '#/components/schemas/RecordId'
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
       responses:
         '200':
           description: Removed, or already gone
@@ -1995,13 +2120,16 @@ components:
                     type: string
                   message:
                     type: string
-                  generation:
-                    type: string
-                    format: uuid
-                  lastRemovalAt:
-                    type: string
-                    format: date-time
-                    nullable: true
+                  details:
+                    type: object
+                    properties:
+                      generation:
+                        type: string
+                        format: uuid
+                      lastRemovalAt:
+                        type: string
+                        format: date-time
+                        nullable: true
     MailFailed:
       description: '`EMAIL_SERVICE_ERROR`: the email could not be sent'
       content:
@@ -2034,7 +2162,8 @@ components:
             $ref: '#/components/schemas/Error'
     WriteTokenRefused:
       description: '`WRITE_TOKEN_REQUIRED`, `WRITE_TOKEN_WRONG`, or `KEY_REPLACED` when the token belongs to an
-        earlier account key: the device needs a transfer code or the recovery code'
+        earlier account key: the device needs a transfer code or the recovery code. `CONFIRM_PASSWORD` where the
+        password is needed and was not typed in the last five minutes'
       content:
         application/json:
           schema:
@@ -2069,8 +2198,9 @@ components:
               example: Validation failed
             details:
               type: array
-              description: 'Only on request validation errors (code VALIDATION_ERROR, HTTP 422): one entry per invalid
-                field, so each message can be shown under its field.'
+              description: 'On request validation errors (code VALIDATION_ERROR, HTTP 422): one entry per invalid
+                field, so each message can be shown under its field. A few other codes have an object here, described
+                where they are listed.'
               items:
                 type: object
                 properties:
@@ -2080,6 +2210,7 @@ components:
                     - body
                     - query
                     - params
+                    - headers
                     example: body
                   path:
                     type: string
@@ -2183,9 +2314,6 @@ components:
           type: integer
         box:
           $ref: '#/components/schemas/Box'
-        setAside:
-          type: boolean
-          description: There and true when a key change left it behind because no device could open it
     Change:
       type: object
       additionalProperties: false
@@ -2214,12 +2342,10 @@ components:
       - version
       - keyNumber
       - recoveryWrap
-      - idWrap
       - previousWrap
       - removalDue
       - emailChangeDue
       - generation
-      - serverTime
       properties:
         vaultId:
           type: string
@@ -2231,8 +2357,6 @@ components:
         keyNumber:
           type: integer
         recoveryWrap:
-          $ref: '#/components/schemas/Wrap'
-        idWrap:
           $ref: '#/components/schemas/Wrap'
         previousWrap:
           type: string
@@ -2254,9 +2378,6 @@ components:
           type: string
           format: uuid
           description: Changes when the database is restored from a backup
-        serverTime:
-          type: string
-          format: date-time
     VaultWrite:
       type: object
       additionalProperties: false
@@ -2265,7 +2386,6 @@ components:
       - vaultId
       - keyNumber
       - recoveryWrap
-      - idWrap
       - previousWrap
       - writeTokenHash
       properties:
@@ -2280,8 +2400,6 @@ components:
           minimum: 1
         recoveryWrap:
           $ref: '#/components/schemas/Wrap'
-        idWrap:
-          $ref: '#/components/schemas/Wrap'
         previousWrap:
           type: string
           format: byte
@@ -2293,15 +2411,11 @@ components:
           description: SHA-256 of the write token of this `keyNumber`, base64
           minLength: 44
           maxLength: 44
-        password:
-          type: string
-          description: The account's password. Only for a new account key
-        setAside:
-          type: array
-          maxItems: 250
-          description: Only at the end of a key change. Records with an older key that nobody can open
-          items:
-            $ref: '#/components/schemas/RecordId'
+        leaving:
+          type: integer
+          minimum: 0
+          default: 0
+          description: Only at the end of a key change. How many records nobody could open
     CatalogueItem:
       type: object
       required:

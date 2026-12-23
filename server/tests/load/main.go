@@ -1,4 +1,5 @@
-// load lets made-up people save and read for a while and says how long the answers took.
+// load lets made-up people log and read for a while, as the app does, and says how long the answers took:
+// of 30 requests 10 replace Now, one is a day's save of ten records, and the rest read.
 //
 //	go run ./tests/load URL DATABASE_URL PEOPLE SECONDS REQUESTS_A_SECOND
 //
@@ -30,6 +31,7 @@ import (
 
 type person struct {
 	access, token, cursor string
+	tag                   any        // of Now
 	mu                    sync.Mutex // one phone, one request at a time
 }
 
@@ -90,11 +92,19 @@ func main() {
 			defer p.mu.Unlock()
 			at := time.Now()
 			var status int
-			if i%3 == 0 {
-				status, _ = p.call("POST", "/records", map[string]any{"changes": []any{map[string]any{
-					"id": base64.RawURLEncoding.EncodeToString(random(16)), "base": 0, "keyNumber": 1, "box": text(random(4096))}}})
-			} else {
-				var data map[string]any
+			var data map[string]any
+			switch {
+			case i%30 == 1:
+				changes := []any{}
+				for range 10 {
+					changes = append(changes, map[string]any{"id": base64.RawURLEncoding.EncodeToString(random(16)), "base": 0, "keyNumber": 1, "box": text(random(4096))})
+				}
+				status, _ = p.call("POST", "/records", map[string]any{"changes": changes})
+			case i%3 == 0:
+				if status, data = p.call("PUT", "/now", map[string]any{"base": p.tag, "keyNumber": 1, "box": text(random(16384))}); status == 200 {
+					p.tag = data["tag"]
+				}
+			default:
 				if status, data = p.call("GET", "/records", nil); status == 200 {
 					p.cursor, _ = data["cursor"].(string)
 				}
@@ -139,7 +149,7 @@ func makePeople(database string, count int) ([]*person, error) {
 		hash := sha256.Sum256(token)
 		people[i] = &person{access: access, token: text(token), cursor: "0"}
 		if status, _ := people[i].call("PUT", "/vault", map[string]any{"replaces": nil, "vaultId": platform.NewUUID(), "keyNumber": 1,
-			"recoveryWrap": text(random(61)), "idWrap": text(random(61)), "previousWrap": nil, "writeTokenHash": text(hash[:])}); status != 201 {
+			"recoveryWrap": text(random(61)), "previousWrap": nil, "writeTokenHash": text(hash[:])}); status != 201 {
 			return nil, fmt.Errorf("a vault wasn't made: %d", status)
 		}
 	}

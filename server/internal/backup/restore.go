@@ -170,17 +170,17 @@ var again = map[string][]string{
 		`DELETE FROM vault.vault v USING platform.journal j WHERE j.id = $1 AND v.user_id = j.user_id AND v.vault_id = (j.state->>'vault_id')::uuid`,
 	},
 	"vault_put": {
-		`INSERT INTO vault.vault AS v (user_id, vault_id, version, key_number, recovery_wrap, id_wrap, previous_wrap, write_token_hash, previous_token_hash, created_at)
-			SELECT j.user_id, (s->>'vault_id')::uuid, (s->>'version')::int, (s->>'key_number')::int, decode(s->>'recovery_wrap', 'base64'), decode(s->>'id_wrap', 'base64'),
-				decode(s->>'previous_wrap', 'base64'), decode(s->>'write_token_hash', 'base64'), decode(s->>'previous_token_hash', 'base64'), (s->>'created_at')::timestamptz
+		`INSERT INTO vault.vault AS v (user_id, vault_id, version, key_number, recovery_wrap, previous_wrap, write_token_hash, previous_token_hash)
+			SELECT j.user_id, (s->>'vault_id')::uuid, (s->>'version')::int, (s->>'key_number')::int, decode(s->>'recovery_wrap', 'base64'),
+				decode(s->>'previous_wrap', 'base64'), decode(s->>'write_token_hash', 'base64'), decode(s->>'previous_token_hash', 'base64')
 			FROM platform.journal j JOIN accounts.account u ON u.id = j.user_id CROSS JOIN LATERAL (SELECT j.state AS s) x WHERE j.id = $1
 			ON CONFLICT (user_id) DO UPDATE SET version = excluded.version, key_number = excluded.key_number, recovery_wrap = excluded.recovery_wrap,
-				id_wrap = excluded.id_wrap, write_token_hash = excluded.write_token_hash, previous_token_hash = excluded.previous_token_hash,
+				write_token_hash = excluded.write_token_hash, previous_token_hash = excluded.previous_token_hash,
 				previous_wrap = excluded.previous_wrap`,
 		// The key change was finished, but records of the key before it are back: keep the way to open them.
 		`UPDATE vault.vault v SET previous_wrap = decode(j.state->>'last_wrap', 'base64') FROM platform.journal j
 			WHERE j.id = $1 AND v.user_id = j.user_id AND v.previous_wrap IS NULL
-			AND EXISTS (SELECT 1 FROM vault.record r WHERE r.user_id = v.user_id AND r.key_number < v.key_number AND NOT r.set_aside)`,
+			AND EXISTS (SELECT 1 FROM vault.record r WHERE r.user_id = v.user_id AND r.key_number < v.key_number)`,
 	},
 	"password_changed": {
 		`UPDATE accounts.account u SET password = j.state->>'password' FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
@@ -227,7 +227,7 @@ func playAll(ctx context.Context, tx pgx.Tx) (notes []string, err error) {
 	// The wrap holds only the key right before the present one.
 	var stranded int
 	if err := tx.QueryRow(ctx, `SELECT count(DISTINCT r.user_id) FROM vault.record r JOIN vault.vault v USING (user_id)
-		WHERE NOT r.set_aside AND (r.key_number < v.key_number - 1 OR r.key_number < v.key_number AND v.previous_wrap IS NULL)`).Scan(&stranded); err != nil {
+		WHERE r.key_number < v.key_number - 1 OR r.key_number < v.key_number AND v.previous_wrap IS NULL`).Scan(&stranded); err != nil {
 		return nil, err
 	}
 	if stranded > 0 {

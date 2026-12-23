@@ -271,7 +271,7 @@ func (s *Service) resetPassword(c *call) error {
 		if err := forgetFailures(ctx, tx, user.ID); err != nil {
 			return err
 		}
-		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
+		answer.Tokens, err = s.startSessionWithPassword(ctx, tx, answer.User, platform.Meta(c.r))
 		return err
 	})
 	if err != nil {
@@ -345,7 +345,7 @@ func (s *Service) changePassword(c *call) error {
 		if answer.User == nil { // changed on another device a moment ago
 			return wrong
 		}
-		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
+		answer.Tokens, err = s.startSessionWithPassword(ctx, tx, answer.User, platform.Meta(c.r))
 		return err
 	})
 	if err != nil {

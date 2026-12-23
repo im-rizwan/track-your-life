@@ -286,8 +286,8 @@ func hashToken(refresh string) []byte {
 }
 
 func addSession(ctx context.Context, db database, id, userID, refresh string, expires time.Time, meta platform.ClientMeta) error {
-	_, err := db.Exec(ctx, `INSERT INTO accounts.session (id, user_id, token_hash, expires_at, ip_address, user_agent, created_at, last_used_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`, id, userID, hashToken(refresh), expires, meta.Address, meta.UserAgent, now())
+	_, err := db.Exec(ctx, `INSERT INTO accounts.session (id, user_id, token_hash, expires_at, ip_address, user_agent, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, userID, hashToken(refresh), wholeDay(expires), meta.Address, meta.UserAgent, now())
 	return err
 }
 
@@ -305,17 +305,30 @@ func sessionByToken(ctx context.Context, db database, refresh string) (*sessionR
 	return &s, err
 }
 
-func sessionExists(ctx context.Context, db database, id, userID string) (exists bool, err error) {
-	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts.session WHERE id = $1 AND user_id = $2)`, id, userID).Scan(&exists)
-	return exists, err
+// sessionState says whether a device is still signed in, and whether its password was typed in the last
+// five minutes.
+func sessionState(ctx context.Context, db database, id, userID string) (exists, knowsPassword bool, err error) {
+	err = db.QueryRow(ctx, `SELECT true, coalesce(password_until > now(), false) FROM accounts.session WHERE id = $1 AND user_id = $2`, id, userID).Scan(&exists, &knowsPassword)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return exists, knowsPassword, err
 }
+
+func notePassword(ctx context.Context, db database, id string) error {
+	_, err := db.Exec(ctx, `UPDATE accounts.session SET password_until = now() + interval '5 minutes' WHERE id = $1`, id)
+	return err
+}
+
+// wholeDay hides at what time a device was used. JWTs have their exact end inside.
+func wholeDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour) }
 
 // swapToken puts a new refresh token in the place of the old one. Of several requests with the same
 // old token, only one gets true.
 func swapToken(ctx context.Context, db database, old, refresh string, expires time.Time, meta platform.ClientMeta) (bool, error) {
-	tag, err := db.Exec(ctx, `UPDATE accounts.session SET token_hash = $2, expires_at = $3, last_used_at = $4,
-		user_agent = coalesce($5, user_agent), ip_address = coalesce($6, ip_address) WHERE token_hash = $1`,
-		hashToken(old), hashToken(refresh), expires, now(), meta.UserAgent, meta.Address)
+	tag, err := db.Exec(ctx, `UPDATE accounts.session SET token_hash = $2, expires_at = $3, last_used_on = (now() AT TIME ZONE 'UTC')::date,
+		user_agent = coalesce($4, user_agent), ip_address = coalesce($5, ip_address) WHERE token_hash = $1`,
+		hashToken(old), hashToken(refresh), wholeDay(expires), meta.UserAgent, meta.Address)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -337,13 +350,13 @@ type Session struct {
 	UserAgent  *string       `json:"userAgent"`
 	IPAddress  *string       `json:"ipAddress"`
 	CreatedAt  platform.Time `json:"createdAt"`
-	LastUsedAt platform.Time `json:"lastUsedAt"`
+	LastUsedAt platform.Time `json:"lastUsedAt"` // only the day is known: its noon
 	Current    bool          `json:"current"`
 }
 
 func sessionsOf(ctx context.Context, db database, userID string) ([]Session, error) {
-	rows, err := db.Query(ctx, `SELECT id, user_agent, ip_address, created_at, last_used_at FROM accounts.session
-		WHERE user_id = $1 AND expires_at > $2 ORDER BY last_used_at DESC`, userID, now())
+	rows, err := db.Query(ctx, `SELECT id, user_agent, ip_address, created_at, least(greatest(last_used_on + interval '12 hours', created_at AT TIME ZONE 'UTC'), now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' FROM accounts.session
+		WHERE user_id = $1 AND expires_at > $2 ORDER BY last_used_on DESC, created_at DESC`, userID, now())
 	if err != nil {
 		return nil, err
 	}

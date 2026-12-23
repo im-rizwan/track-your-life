@@ -230,6 +230,13 @@ func one[T any](w *world, text string, args ...any) (v T) {
 	return v
 }
 
+// aDayLater is a restart: the server forgets which boxes it copied in the last hours.
+func (w *world) aDayLater() {
+	w.t.Helper()
+	same := w.cfg
+	w.run(func(c *platform.Config) { *c = same })
+}
+
 // sendMail hands over all waiting notices now.
 func (w *world) sendMail() {
 	w.t.Helper()
@@ -312,6 +319,7 @@ func (a *answer) code() string {
 }
 
 func (a *answer) problem() map[string]any { e, _ := a.body["error"].(map[string]any); return e }
+func (a *answer) facts() map[string]any   { d, _ := a.problem()["details"].(map[string]any); return d }
 func (a *answer) data() map[string]any    { d, _ := a.body["data"].(map[string]any); return d }
 
 // --- People and devices ---
@@ -333,7 +341,7 @@ func (w *world) person() *person {
 
 func (p *person) signIn() {
 	p.mine = platform.NewUUID()
-	p.w.sql(`INSERT INTO accounts.session (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '7 days')`, p.mine, p.id, random(32))
+	p.w.sql(`INSERT INTO accounts.session (id, user_id, token_hash, expires_at) VALUES ($1, $2, $3, date_trunc('day', now(), 'UTC') + interval '8 days')`, p.mine, p.id, random(32))
 	version := one[int](p.w, `SELECT token_version FROM accounts.account WHERE id = $1`, p.id)
 	text, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"userId": p.id, "email": p.email, "sid": p.mine, "tv": version, "exp": time.Now().Add(time.Hour).Unix(),
@@ -378,10 +386,15 @@ func box(size int) string {
 
 type object = map[string]any
 
-var withPassword = object{"password": goodPassword}
+// typesPassword is as if the password had just been typed on this device. The slow way, over HTTP, has
+// tests of its own.
+func (p *person) typesPassword() {
+	p.w.t.Helper()
+	p.w.sql(`UPDATE accounts.session SET password_until = now() + interval '5 minutes' WHERE id = $1`, p.mine)
+}
 
 func setup(id string, k key) object {
-	return object{"replaces": nil, "vaultId": id, "keyNumber": k.number, "recoveryWrap": wrap(), "idWrap": wrap(), "previousWrap": nil, "writeTokenHash": k.hash()}
+	return object{"replaces": nil, "vaultId": id, "keyNumber": k.number, "recoveryWrap": wrap(), "previousWrap": nil, "writeTokenHash": k.hash()}
 }
 
 // withVault makes a person whose vault is set up.
@@ -409,6 +422,20 @@ func (a *answer) results() (list []object) {
 		list = append(list, r.(object))
 	}
 	return list
+}
+
+// now saves the box Now and gives its new tag.
+func (p *person) putNow(k key, base any, box string) *answer {
+	p.w.t.Helper()
+	return p.send("PUT", "/api/v2/now", object{"base": base, "keyNumber": k.number, "box": box}, k.header())
+}
+
+func (a *answer) tag() string {
+	a.t.Helper()
+	if a.is(200).data()["status"] != "saved" {
+		a.t.Fatalf("wanted saved, got %s", a.raw)
+	}
+	return a.data()["tag"].(string)
 }
 
 func (a *answer) saved() int {

@@ -27,20 +27,6 @@ func errHeld() error {
 
 func (s *Service) startAgain(c *call) error {
 	ctx := c.ctx()
-	var body struct {
-		Password string `json:"password"`
-	}
-	if c.r.ContentLength != 0 {
-		if err := platform.ReadStrict(c.w, c.r, 4<<10, &body); err != nil {
-			return err
-		}
-	}
-	if body.Password == "" {
-		return errPassword()
-	}
-	if err := s.people.CheckPassword(ctx, c.w.Header(), c.user, body.Password); err != nil {
-		return err
-	}
 	token := c.r.Header.Get(tokenHeader)
 	var due time.Time
 	now := false
@@ -50,6 +36,9 @@ func (s *Service) startAgain(c *call) error {
 		}
 		if token != "" {
 			if err := checkToken(v, token); err != nil {
+				return err
+			}
+			if err := c.needPassword(); err != nil {
 				return err
 			}
 			now = true

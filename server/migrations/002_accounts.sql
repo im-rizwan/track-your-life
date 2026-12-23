@@ -19,11 +19,12 @@ CREATE TABLE accounts.session (
   id           text PRIMARY KEY,
   user_id      text NOT NULL REFERENCES accounts.account(id) ON DELETE CASCADE,
   token_hash   bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
-  expires_at   timestamptz NOT NULL,
+  expires_at   timestamptz NOT NULL,            -- always a midnight: the exact time would show when the app was last used
   ip_address   text,                            -- shown to the person in their list of devices
   user_agent   text,
   created_at   timestamptz NOT NULL DEFAULT now(),
-  last_used_at timestamptz NOT NULL DEFAULT now()
+  last_used_on date NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,  -- a date for the same reason
+  password_until timestamptz                    -- the password was typed on this device: good for five minutes
 );
 CREATE INDEX ON accounts.session (user_id);
 CREATE INDEX ON accounts.session (expires_at);

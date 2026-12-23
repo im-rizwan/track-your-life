@@ -157,14 +157,14 @@ func TestLogsHoldNothingPrivate(t *testing.T) {
 	id, locked := newID(), box(4096)
 	where := header{"X-Forwarded-For": "203.0.113.77"}
 	p.save(k, change(id, 0, k, locked)).saved()
-	p.send("GET", "/api/v2/records/older", nil, header{"Vault-Record": id}, where).is(200)
-	p.send("GET", "/api/v2/transfers", nil, header{"Vault-Transfer": id}, where).is(404)
+	p.send("POST", "/api/v2/records/older", object{"id": id}, where).is(200)
+	p.send("POST", "/api/v2/transfers/collect", object{"id": id}, where).is(404)
 	p.send("GET", "/api/v1/auth/sessions/"+p.mine, nil, where).is(404)
 	w.send("GET", "/api/v2/vault/removal", nil, byKeyHeader(vault, newKey(1))).is(403)
 	w.send("POST", "/api/v1/auth/login", object{"email": p.email, "password": "Wrong@12345"}, where).is(401)
 	w.mail.breakIt(true)
 	p.send("POST", "/api/v1/auth/delete-account/initiate", object{"password": goodPassword}, where)
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.sendMail()
 	w.mail.breakIt(false)
 	code := p.askToDelete()
@@ -204,7 +204,7 @@ func TestHealth(t *testing.T) {
 func TestStartingWithWorkWaiting(t *testing.T) {
 	w := start(t)
 	p, _, _ := w.withVault()
-	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.run()
 	w.app.Start()
 	for range 200 {

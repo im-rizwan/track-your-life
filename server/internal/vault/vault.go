@@ -5,7 +5,7 @@
 // the account key; the server keeps only its SHA-256. Every change to records or keys needs both, so
 // someone who only got into the mailbox can't change or quickly erase a history.
 //
-// The rules are in backend-plan/openapi.yaml, and the locked format in routines-goals/FORMAT.md.
+// The rules are in openapi.yaml here, and in routines-goals/ENCRYPTION.md and FORMAT.md.
 package vault
 
 import (
@@ -26,14 +26,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// People is what the vault asks Accounts: whose session is this?
+// People is what the vault asks Accounts: whose session is this, and was the password typed on that
+// device in the last five minutes?
 type People interface {
-	Identify(r *http.Request) (userID string, err error)
-	// CheckPassword asks for the password again, before something that would hurt in the wrong hands.
-	CheckPassword(ctx context.Context, h http.Header, userID, password string) error
+	Identify(r *http.Request) (userID string, knowsPassword bool, err error)
 }
 
-// Service answers the vault's 11 requests.
+// Service answers the vault's 12 requests.
 type Service struct {
 	cfg    platform.Config
 	db     *pgxpool.Pool
@@ -41,6 +40,8 @@ type Service struct {
 	limits *platform.Limiter
 	notify func() // called after a notice was left for Mail
 	people People
+	today  daily // these two are only in memory, see memory.go
+	copied recent
 }
 
 func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platform.Limiter, notify func()) *Service {
@@ -56,10 +57,11 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("PUT /api/v2/vault", s.signedIn(s.putVault))
 	web.Handle("GET /api/v2/records", s.signedIn(s.readRecords))
 	web.Handle("POST /api/v2/records", s.signedIn(s.saveRecords))
-	web.Handle("GET /api/v2/records/older", s.signedIn(s.olderCopies))
+	web.Handle("PUT /api/v2/now", s.signedIn(s.putNow))
+	web.Handle("POST /api/v2/records/older", s.signedIn(s.olderCopies))
 	web.Handle("POST /api/v2/transfers", s.signedIn(s.leaveTransfer))
-	web.Handle("GET /api/v2/transfers", s.signedIn(s.collectTransfer))
-	web.Handle("DELETE /api/v2/transfers", s.signedIn(s.confirmTransfer))
+	web.Handle("POST /api/v2/transfers/collect", s.signedIn(s.collectTransfer))
+	web.Handle("POST /api/v2/transfers/done", s.signedIn(s.transferDone))
 	web.Handle("POST /api/v2/vault/removal", s.signedIn(s.startAgain))
 	web.Handle("GET /api/v2/vault/removal", s.readRemoval) // these two need the key, not a session
 	web.Handle("DELETE /api/v2/vault/removal", s.stopRemoval)
@@ -67,20 +69,21 @@ func (s *Service) Routes(web *platform.Web) {
 
 // call is one request from someone who is signed in.
 type call struct {
-	w    http.ResponseWriter
-	r    *http.Request
-	user string
+	w             http.ResponseWriter
+	r             *http.Request
+	user          string
+	knowsPassword bool
 }
 
 func (c *call) ctx() context.Context { return c.r.Context() }
 
 func (s *Service) signedIn(h func(c *call) error) platform.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		user, err := s.people.Identify(r)
+		user, knowsPassword, err := s.people.Identify(r)
 		if err != nil {
 			return err
 		}
-		return h(&call{w, r, user})
+		return h(&call{w, r, user, knowsPassword})
 	}
 }
 
@@ -99,25 +102,22 @@ func (s *Service) inOneStep(ctx context.Context, user string, fn func(tx pgx.Tx,
 
 // vaultRow is one vault as it is stored.
 type vaultRow struct {
-	user, id                           string
-	version, keyNumber                 int
-	recoveryWrap, idWrap, previousWrap []byte
-	tokenHash, previousTokenHash       []byte
-	lastRevision, used, older          int64
-	writtenToday                       int64
-	heldUntil, removalDue, emailDue    *time.Time
-	created                            time.Time
+	user, id                        string
+	version, keyNumber              int
+	recoveryWrap, previousWrap      []byte
+	tokenHash, previousTokenHash    []byte
+	lastRevision                    int64
+	heldUntil, removalDue, emailDue *time.Time
 }
 
-const vaultColumns = `v.user_id, v.vault_id::text, v.version, v.key_number, v.recovery_wrap, v.id_wrap, v.previous_wrap,
-	v.write_token_hash, v.previous_token_hash, v.last_revision, v.used_bytes, v.older_bytes,
-	CASE WHEN v.written_on = (now() AT TIME ZONE 'UTC')::date THEN v.written_bytes ELSE 0 END, v.removal_held_until,
-	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id), v.created_at`
+const vaultColumns = `v.user_id, v.vault_id::text, v.version, v.key_number, v.recovery_wrap, v.previous_wrap,
+	v.write_token_hash, v.previous_token_hash, v.last_revision, v.removal_held_until,
+	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id)`
 
 func scanVault(row pgx.Row) (*vaultRow, error) {
 	var v vaultRow
-	err := row.Scan(&v.user, &v.id, &v.version, &v.keyNumber, &v.recoveryWrap, &v.idWrap, &v.previousWrap,
-		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.used, &v.older, &v.writtenToday, &v.heldUntil, &v.removalDue, &v.emailDue, &v.created)
+	err := row.Scan(&v.user, &v.id, &v.version, &v.keyNumber, &v.recoveryWrap, &v.previousWrap,
+		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.heldUntil, &v.removalDue, &v.emailDue)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -156,6 +156,26 @@ func checkToken(v *vaultRow, token string) error {
 	return platform.Forbidden("WRITE_TOKEN_WRONG", "This device's key doesn't belong to this account")
 }
 
+// needPassword is asked before anything that would hurt in the hands of someone who only picked up an
+// unlocked phone: that phone has the session and the key, but not the password.
+func (c *call) needPassword() error {
+	if c.knowsPassword {
+		return nil
+	}
+	return platform.Forbidden("CONFIRM_PASSWORD", "Please type your password for this")
+}
+
+// checkKeyNumber refuses boxes of another key than the present one. The number tells a device whether
+// it is behind, or whether this server has gone back in time.
+func checkKeyNumber(v *vaultRow, number int) error {
+	if number == v.keyNumber {
+		return nil
+	}
+	p := platform.Conflict("KEY_CHANGED", "The vault has another key now")
+	p.Facts = map[string]any{"keyNumber": v.keyNumber}
+	return p
+}
+
 // --- Shapes ---
 
 var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -173,12 +193,21 @@ func readID(s string) ([]byte, bool) {
 
 func writeID(id []byte) string { return base64.RawURLEncoding.EncodeToString(id) }
 
-// Ids and cursors come in headers and not in the address, because the hosting company writes every
-// address into a log of its own, with the time and the internet address of the phone.
-func headerID(r *http.Request, name string) ([]byte, error) {
-	id, ok := readID(r.Header.Get(name))
+// readIDBody reads a body that holds only an id. Ids never come in the address, because the hosting
+// company writes every address into a log of its own, with the time and the internet address of the phone.
+func readIDBody(c *call) ([]byte, error) {
+	var body struct {
+		ID *string `json:"id"`
+	}
+	if err := platform.ReadStrict(c.w, c.r, 4<<10, &body); err != nil {
+		return nil, err
+	}
+	if body.ID == nil {
+		return nil, platform.FieldProblem("id", "Is missing")
+	}
+	id, ok := readID(*body.ID)
 	if !ok {
-		return nil, headerProblem(name, "Must be 16 bytes in base64url")
+		return nil, platform.FieldProblem("id", "Must be 16 bytes in base64url")
 	}
 	return id, nil
 }
@@ -206,7 +235,7 @@ func (s *Service) noVault(ctx context.Context, user string) error {
 		return err
 	}
 	p := platform.NotFound("VAULT_NOT_FOUND", "There is no vault yet")
-	p.Extra = map[string]any{"generation": g, "lastRemovalAt": platform.TimeOrNull(removed)}
+	p.Facts = map[string]any{"generation": g, "lastRemovalAt": platform.TimeOrNull(removed)}
 	return p
 }
 

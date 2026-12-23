@@ -14,8 +14,8 @@ type Problem struct {
 	Status     int
 	Code       string
 	Message    string
-	Details    []Issue
-	Extra      map[string]any // more fields beside code and message
+	Details    []Issue        // what is wrong with the request
+	Facts      map[string]any // or, in their place, what the app needs to know
 	RetryAfter time.Duration
 }
 
@@ -110,8 +110,8 @@ func WriteProblem(w http.ResponseWriter, err error) int {
 	if p.Details != nil {
 		body["details"] = p.Details
 	}
-	for k, v := range p.Extra {
-		body[k] = v
+	if p.Facts != nil {
+		body["details"] = p.Facts
 	}
 	if p.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(p.RetryAfter.Seconds())))
