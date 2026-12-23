@@ -12,8 +12,9 @@ info:
     - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v1/auth/sessions/{id}`), not the address with its values.
     - **`Idempotency-Key`** is accepted and ignored on the requests listed here, because repeating any of them is safe.
     - **No ids or cursors in an address.** The hosting company writes every address into its own log. Ids go in the body, the cursor and Now's tag in the headers `Vault-After` and `Vault-Now`.
-    - **Nothing shows how often or when somebody saves.** No time and no date stands beside a box, one request is one revision, and Now has a random tag. `revision` shows on how many days the app was opened.
+    - **Nothing shows how often or when somebody saves.** No time and no date stands beside a box, one request is one revision, and Now has a random tag. `revision` shows on how many days the app was opened since the last 28-day line.
     - **The password is asked again** (`POST /v2/confirm`) before a new account key, a new recovery code, a transfer code and starting again.
+    - **Every error code** is in `error-codes.md`, with its status.
     - **What waits, waits 14 days:** erasing the vault, deleting the account or changing the email address without the write token. It counts from the moment the notice was really sent. Any device with the key can stop it.
     - **Never kept by a browser or a phone:** answers about a person carry `Cache-Control: no-store` and no `ETag`.
     - **Older versions of the app** sent readable entries to `/v1/tracking`, `/v1/customization`, `/v1/routine`, `/v1/prayer-times`, `/v1/reference`, `/v1/users/profile` and `/v1/users/onboarding`. Those are gone. Reads get 410 `APP_TOO_OLD`, changes get 503 `APP_TOO_OLD` with `Retry-After`. Nothing sent there is read or kept.
@@ -1079,7 +1080,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: It is this account's own address already (`EMAIL_ALREADY_EXISTS`)
+          description: It is this account's own address already
           content:
             application/json:
               schema:
@@ -1260,26 +1261,15 @@ paths:
       operationId: putVault
       tags:
       - Vault
-      summary: First setup, a new recovery code, a new account key, or the end of a key change
+      summary: Set the vault up where there is none
       description: |-
-        One request, four uses. The server tells them apart by `replaces` and `keyNumber`:
+        The first setup, in one step of the database: the first request wins, every other gets 409 `VAULT_EXISTS`. If an answer is lost, the app reads the vault and compares `vaultId` with its own. It never changes, and one that was removed can't be set up again (409 `VAULT_REMOVED`).
 
-        | Use | `replaces` | `keyNumber` | `previousWrap` | Write token | Password |
-        | --- | --- | --- | --- | --- | --- |
-        | First setup | null | 1 (see below) | null | not sent | no |
-        | New recovery code | present version | unchanged | unchanged | needed | needed |
-        | New account key | present version | higher | the old key, wrapped by the new one | the **present** key's | needed |
-        | Key change finished | present version | unchanged | null | needed | needed |
+        A device that puts back a vault that a restore has lost sends it as it was. Then `keyNumber` may be higher than 1 and `previousWrap` may be there.
 
-        - First setup is one step in the database: the first request wins, every other gets 409 `VAULT_EXISTS`. A device that puts back a vault that a restore has lost sends it as it was, so `keyNumber` may be higher than 1 and `previousWrap` may be there. If an answer is lost, the app reads the vault and compares `vaultId` with its own.
-        - A new account key usually has the next number, and is refused with 409 `KEY_CHANGE_UNFINISHED` while `previousWrap` is still there. A number that is higher by more than one is always taken: a phone brings a server up to date that has lost key changes in a restore.
-        - **The end of a key change deletes everything that is still under an older number,** older copies and Now too. The app sends it only when every record it could open is there under the new number. As a net under that, the server counts: if fewer records are under the new number than under the older ones, it refuses with 409 `OLD_KEY_IN_USE` and says `details: { before, there }`. If some records could be opened by nobody, the app asks the person and says how many in `leaving`.
-        - The answer, and `GET /v2/vault` after it, hold exactly what was sent. The app tries the new wraps from there before it says that a code or key was replaced.
-        - `vaultId` never changes. One that was removed can't be set up again (409 `VAULT_REMOVED`).
+        Changing a vault that is there goes through `POST /v2/next`.
       security:
       - BearerAuth: []
-      - BearerAuth: []
-        VaultWriteToken: []
       requestBody:
         required: true
         content:
@@ -1287,18 +1277,6 @@ paths:
             schema:
               $ref: '#/components/schemas/VaultWrite'
       responses:
-        '200':
-          description: Changed
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, data]
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    $ref: '#/components/schemas/Vault'
         '201':
           description: Set up
           content:
@@ -1313,12 +1291,8 @@ paths:
                     $ref: '#/components/schemas/Vault'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/WriteTokenRefused'
-        '404':
-          $ref: '#/components/responses/NoVault'
         '409':
-          description: '`VAULT_EXISTS`, `VAULT_REMOVED`, `VAULT_CHANGED` (`replaces` is out of date), `KEY_CHANGE_UNFINISHED`, `KEY_CHANGED` (the number is lower than the present one) or `OLD_KEY_IN_USE`'
+          description: '`VAULT_EXISTS` or `VAULT_REMOVED`'
           content:
             application/json:
               schema:
@@ -1441,6 +1415,254 @@ paths:
           $ref: '#/components/responses/WriteTokenRefused'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /v2/next:
+    post:
+      operationId: beginNext
+      tags:
+      - Vault
+      summary: Begin a new key or a new recovery code
+      description: |-
+        The first of three steps. Everything that will count later is here, so the password covers all of it. Until the last step nothing about the vault changes, and nobody is given anything of what is getting ready.
+
+        - The same `id` with the same keys again changes nothing. Another `id` takes the place of what was getting ready before, on whichever device that was.
+        - `signOutOthers` signs out every other device in the same step.
+        - What isn't finished after 7 days is gone.
+        - At most six new keys a day.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, keyNumber, recoveryWrap, previousWrap, writeTokenHash, signOutOthers]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                keyNumber:
+                  type: integer
+                  minimum: 1
+                  description: The present one for a new code, a higher one for a new key
+                recoveryWrap:
+                  $ref: '#/components/schemas/Wrap'
+                previousWrap:
+                  type: string
+                  format: byte
+                  nullable: true
+                  maxLength: 344
+                  description: The present account key, wrapped by the new one. Null from a browser, which never has it. For a new code it is ignored, and the vault keeps its own
+                writeTokenHash:
+                  type: string
+                  format: byte
+                  minLength: 44
+                  maxLength: 44
+                  description: SHA-256 of the write token of this `keyNumber`, base64. For a new code the present one
+                signOutOthers:
+                  type: boolean
+      responses:
+        '200':
+          description: Begun
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [generation]
+                    properties:
+                      generation:
+                        type: string
+                        format: uuid
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`KEY_CHANGED`: the number is lower than the present one'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/next/records:
+    post:
+      operationId: fillNext
+      tags:
+      - Vault
+      summary: Make the records ready, locked with the new key
+      description: |-
+        The second step, only for a new key. At most 250 boxes and 1 MB in one request. A box that is there already is replaced. There are no revisions and no conflicts. The account's space counts here by itself, so a full vault can get a new key too. It counts toward what an account may send in a day.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [next, changes]
+              properties:
+                next:
+                  $ref: '#/components/schemas/RecordId'
+                changes:
+                  type: array
+                  minItems: 1
+                  maxItems: 250
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [id, box]
+                    properties:
+                      id:
+                        $ref: '#/components/schemas/RecordId'
+                      box:
+                        $ref: '#/components/schemas/Box'
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [there]
+                    properties:
+                      there:
+                        type: integer
+                        description: How many are ready altogether
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          description: '`NEXT_NOT_FOUND` (another change was begun, or this one more than 7 days ago) or `VAULT_NOT_FOUND`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`VAULT_FULL`: more than one account may hold'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: '`PAYLOAD_TOO_LARGE`: over 1 MB'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/next/take:
+    post:
+      operationId: takeNext
+      tags:
+      - Vault
+      summary: Put the new key or the new code in place
+      description: |-
+        The last step, in one step of the database. Whatever stops it, nothing has changed. It needs no password.
+
+        **For a new key** the server looks first:
+
+        - 409 `RECORDS_CHANGED`: a record has a higher revision than `after`, or Now has another tag than `nowTag`. Another device saved something that this one hasn't read.
+        - 409 `NEXT_CHANGED` with `details: { there }`: not exactly `records` boxes are ready.
+        - 409 `RECORDS_MISSING` with `details: { present, there }`: together with `leaving` they are fewer than the vault holds. After a restore records may be there under two keys, and then the larger number counts.
+
+        Then the vault with its records and Now is set aside for 7 days, given to nobody. Its older copies and waiting transfers go. What was ready takes its place, with revisions from the next multiple of 1,000 on: one for each MB, because a page holds no more. `now` becomes Now, with a new tag. An email tells the person.
+
+        **For a new code** only `next` is sent. The code is replaced, and nothing else.
+
+        Sent again after a lost answer, it gives the same answer, also with the old token. That holds until another change is taken.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [next]
+              properties:
+                next:
+                  $ref: '#/components/schemas/RecordId'
+                records:
+                  type: integer
+                  minimum: 0
+                  description: How many boxes are ready
+                leaving:
+                  type: integer
+                  minimum: 0
+                  description: How many records nobody could open. The person agreed to go on without them
+                now:
+                  type: string
+                  format: byte
+                  nullable: true
+                  description: The box Now under the new key, or null for none
+                after:
+                  type: string
+                  pattern: ^\d{1,18}$
+                  description: The cursor up to which this device has read, as `GET /v2/records` gave it
+                nowTag:
+                  type: string
+                  nullable: true
+                  description: The tag of the Now that this device has read, or null if there was none
+      responses:
+        '200':
+          description: In place
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/Vault'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          description: '`NEXT_NOT_FOUND` or `VAULT_NOT_FOUND`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`VAULT_CHANGED`, `RECORDS_CHANGED`, `NEXT_CHANGED` or `RECORDS_MISSING`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /v2/records:
     get:
       operationId: readRecords
@@ -1539,9 +1761,11 @@ paths:
 
         - `saved`, with its `revision`, which is the `base` of the next change. If the box is byte for byte the stored one, nothing is written and the answer has the revision it was stored with, so a retry is safe.
         - `conflict`, with the present record in `current`. Once an answer holds 1 MB, further conflicts come without `current`, and the app reads them with GET.
-        - `full`: the account's space is used up. It is a setting, 20 MB while the database is the free one. Changing a record without making it larger still works. During a key change only what is under the new number counts.
+        - `full`: the account's space is used up. It is a setting, 20 MB while the database is the free one. Changing a record without making it larger still works. After a restore only what is under the present number counts.
 
         `keyNumber` must be the vault's present one, or 409 `KEY_CHANGED` with `details: { keyNumber }`. A device with a lower number gets the new key first. A device with a higher one knows that the server has an old copy.
+
+        **Every 28 days a line ends.** The request that ends it says which in `line`: the line's day since 1970, divided by 28 and rounded down. If that is higher than any before, the revision goes on at the next multiple of 1,000, and of the older copies the two highest lines stay. The same number again is an ordinary save that still belongs to that line. A lower one, and one that the server's own date doesn't allow yet, counts for nothing. It is never an error.
 
         1 MB is counted in bytes of boxes, before base64. The request itself may have 1.5 MB. An account can send three times its space a day, after that 429 until the next day.
       security:
@@ -1556,6 +1780,9 @@ paths:
               additionalProperties: false
               required: [changes]
               properties:
+                line:
+                  type: integer
+                  description: Only in the request that ends a line
                 changes:
                   type: array
                   minItems: 1
@@ -1705,7 +1932,7 @@ paths:
       - Vault
       summary: Replaced copies of one record, or of Now, newest first
       description: |-
-        To repair a mistake. Send `{ id }` for a record or `{ now: true }` for Now. Of a record there are the three newest copies and one for each week before that, of Now the three newest, and none is older than 30 days. A record that was copied in the last 16 hours isn't copied again, so an app stuck in a loop can't push out the good ones.
+        To repair a mistake. Send `{ id }` for a record or `{ now: true }` for Now. There are at most four copies: from before the last time it was replaced, the one before that as it stood at one request in seven, and from the two highest lines. A record that was copied in the last 16 hours isn't copied again, so an app stuck in a loop can't push out the good ones.
 
         There is no date in the answer, because the server keeps none. The box itself knows.
       security:
@@ -2339,7 +2566,7 @@ components:
           description: Random, chosen by the app at setup
         version:
           type: integer
-          description: Goes up by one with every PUT
+          description: Goes up by one with every new key and every new code
         keyNumber:
           type: integer
         recoveryWrap:
@@ -2348,8 +2575,8 @@ components:
           type: string
           format: byte
           nullable: true
-          description: The account key before this one, wrapped by the present one, while records are being locked
-            again
+          description: The account key before this one, wrapped by the present one. Null for the first key, and after
+            a new one from a browser
         removalDue:
           type: string
           format: date-time
@@ -2368,16 +2595,12 @@ components:
       type: object
       additionalProperties: false
       required:
-      - replaces
       - vaultId
       - keyNumber
       - recoveryWrap
       - previousWrap
       - writeTokenHash
       properties:
-        replaces:
-          type: integer
-          nullable: true
         vaultId:
           type: string
           format: uuid
@@ -2397,11 +2620,6 @@ components:
           description: SHA-256 of the write token of this `keyNumber`, base64
           minLength: 44
           maxLength: 44
-        leaving:
-          type: integer
-          minimum: 0
-          default: 0
-          description: Only at the end of a key change. How many records nobody could open
     CatalogueItem:
       type: object
       required:

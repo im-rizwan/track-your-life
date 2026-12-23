@@ -35,7 +35,7 @@ func TestRestore(t *testing.T) {
 	waits, _, _ := w.withVault()
 	waits.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.sendMail()
-	newKeys, newKeysVault, oldKey := w.withVault()
+	newKeys, _, oldKey := w.withVault()
 	locked, relocked := newID(), newID() // the same record, under the id that each key gives it
 	newKeys.save(oldKey, change(locked, 0, oldKey, box(4096))).saved()
 	password, email := w.person(), w.person()
@@ -57,14 +57,12 @@ func TestRestore(t *testing.T) {
 	removed.send("POST", "/api/v2/vault/removal", nil, removedKey.header()).is(200)
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(stopsVault, stopsKey)).is(200)
 	newKey2 := newKey(2)
-	put := setup(newKeysVault, newKey2)
-	put["replaces"], put["previousWrap"] = 1, wrap()
+	put, taken := newKeys.changeKey(oldKey, newKey2, wrap(), box(4096), ready(relocked, box(4096)))
+	taken.is(200)
 	newKeys.typesPassword()
-	newKeys.send("PUT", "/api/v2/vault", put, oldKey.header()).is(200)
-	newKeys.save(newKey2, change(relocked, 0, newKey2, box(4096))).saved()
-	finish := setup(newKeysVault, newKey2)
-	finish["replaces"] = 2
-	newKeys.send("PUT", "/api/v2/vault", finish, newKey2.header()).is(200)
+	newKeys.send("POST", "/api/v2/next", nextBody(newID(), newKey(3), wrap()), newKey2.header()).is(200) // begun and not finished
+	line := theLine()
+	newKeys.send("POST", "/api/v2/records", object{"line": line, "changes": []object{change(newID(), 0, newKey2, box(4096))}}, newKey2.header()).saved()
 	password.send("PUT", "/api/v1/auth/password", object{"currentPassword": goodPassword, "newPassword": "Fresh@12345"}).is(200)
 	newEmail := "new_" + email.email
 	email.send("POST", "/api/v1/users/email/request", object{"newEmail": newEmail, "password": goodPassword}).is(200)
@@ -189,18 +187,47 @@ func TestRestore(t *testing.T) {
 
 	// The new key is there, the old one is refused, and the old record can still be opened.
 	d := newKeys.send("GET", "/api/v2/vault", nil).is(200).data()
-	if d["keyNumber"] != 2.0 || d["previousWrap"] != put["previousWrap"] || d["recoveryWrap"] != finish["recoveryWrap"] || d["version"] != 3.0 {
+	if d["keyNumber"] != 2.0 || d["previousWrap"] != put["previousWrap"] || d["recoveryWrap"] != put["recoveryWrap"] || d["version"] != 2.0 {
 		t.Error("the key change was undone", d)
 	}
 	newKeys.save(oldKey, change(newID(), 0, oldKey, box(4096))).is(403, "KEY_REPLACED")
 	if list, _ := newKeys.all("0"); len(list) != 1 || list[0]["id"] != locked {
 		t.Error("the old record isn't there")
 	}
+	if one[int](r, `SELECT (SELECT count(*) FROM vault.next) + (SELECT count(*) FROM vault.aside)`) != 0 {
+		t.Error("what was getting ready, or set aside, is back")
+	}
+	// The phone sends everything again, without a password. The old records stay for whoever needs them, until
+	// the first line after that, and then only if Now is under the new key.
+	atLine := func(n int) {
+		t.Helper()
+		newKeys.send("POST", "/api/v2/records", object{"line": n, "changes": []object{change(newID(), 0, newKey2, box(4096))}}, newKey2.header()).saved()
+	}
+	older := func() (n int) {
+		list, _ := newKeys.all("0")
+		for _, x := range list {
+			if x["keyNumber"] == 1.0 {
+				n++
+			}
+		}
+		return n
+	}
 	newKeys.save(newKey2, change(relocked, 2, newKey2, box(4096))).saved()
-	again := setup(newKeysVault, newKey2) // the phone ends the change once more
-	again["replaces"] = 3
-	newKeys.typesPassword()
-	newKeys.send("PUT", "/api/v2/vault", again, newKey2.header()).is(200)
+	if atLine(line); older() != 1 {
+		t.Error("a line that had been counted as a new one")
+	}
+	r.sql(`UPDATE vault.vault SET line = line - 1 WHERE user_id = $1`, newKeys.id)
+	if atLine(line); older() != 1 {
+		t.Error("the old records went before any device had saved Now under the new key")
+	}
+	newKeys.putNow(newKey2, nil, box(4096)).tag()
+	r.sql(`UPDATE vault.vault SET line = line - 1 WHERE user_id = $1`, newKeys.id)
+	if atLine(line); older() != 0 {
+		t.Error("the old records are still there")
+	}
+	if one[int](r, `SELECT count(*) FROM vault.aside_record WHERE id IS NOT NULL AND key_number = 1`) != 1 {
+		t.Error("they weren't set aside")
+	}
 
 	if late.send("GET", "/api/v2/vault", nil).is(200).data()["vaultId"] != lateVault {
 		t.Error("the vault from after the copy is missing")
@@ -232,6 +259,13 @@ func TestACopyDoesNotShowWhoSavedFirst(t *testing.T) {
 		}
 		p.typesPassword()
 		p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, k.header()).is(201)
+		// One vault is set aside, and another change gets ready.
+		s.k = newKey(2)
+		_, taken := s.changeKey(k, s.k, wrap(), nil)
+		taken.is(200)
+		next := newID()
+		s.send("POST", "/api/v2/next", nextBody(next, newKey(3), wrap()), s.k.header()).is(200)
+		s.fill(s.k, next, ready(newID(), box(4096))).is(200)
 		people = append(people, s)
 	}
 	for day := range 5 {
@@ -280,7 +314,7 @@ func TestACopyDoesNotShowWhoSavedFirst(t *testing.T) {
 			t.Errorf("%s: %d rows, in the order in which they were saved", name, len(keys))
 		}
 	}
-	for _, name := range []string{"vault.transfer", "accounts.session", "accounts.code"} {
+	for _, name := range []string{"vault.transfer", "vault.next", "vault.next_record", "vault.aside", "vault.aside_record", "accounts.session", "accounts.code"} {
 		if len(rows[name]) != 0 {
 			t.Error(name, "is in the copy")
 		}
@@ -296,4 +330,10 @@ func TestPlayBackRefusesARunningServer(t *testing.T) {
 	if _, err := backup.PlayBack(context.Background(), db, nil); err == nil {
 		t.Fatal("the server was still running")
 	}
+}
+
+func copyKey(t *testing.T) string {
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	return pair.Recipient().String()
 }

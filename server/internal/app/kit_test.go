@@ -397,7 +397,7 @@ func (p *person) typesPassword() {
 }
 
 func setup(id string, k key) object {
-	return object{"replaces": nil, "vaultId": id, "keyNumber": k.number, "recoveryWrap": wrap(), "previousWrap": nil, "writeTokenHash": k.hash()}
+	return object{"vaultId": id, "keyNumber": k.number, "recoveryWrap": wrap(), "previousWrap": nil, "writeTokenHash": k.hash()}
 }
 
 // withVault makes a person whose vault is set up.
@@ -406,6 +406,42 @@ func (w *world) withVault() (*person, string, key) {
 	p, id, k := w.person(), platform.NewUUID(), newKey(1)
 	p.send("PUT", "/api/v2/vault", setup(id, k)).is(201)
 	return p, id, k
+}
+
+// nextBody begins a new key, or, with the present key, only a new code.
+func nextBody(id string, k key, previous any) object {
+	return object{"id": id, "keyNumber": k.number, "recoveryWrap": wrap(), "previousWrap": previous, "writeTokenHash": k.hash(), "signOutOthers": false}
+}
+
+func ready(id, box string) object { return object{"id": id, "box": box} }
+
+func (p *person) fill(k key, next string, boxes ...object) *answer {
+	p.w.t.Helper()
+	return p.send("POST", "/api/v2/next/records", object{"next": next, "changes": boxes}, k.header())
+}
+
+// take is what a device sends that has just read everything.
+func (p *person) take(next string, records int, now any) object {
+	p.w.t.Helper()
+	_, cursor := p.all("0")
+	var tag any
+	if n, ok := p.send("GET", "/api/v2/records", nil, header{"Vault-After": cursor}).is(200).data()["now"].(object); ok {
+		tag = n["tag"]
+	}
+	return object{"next": next, "records": records, "leaving": 0, "now": now, "after": cursor, "nowTag": tag}
+}
+
+// changeKey does all three steps. boxes are what the vault holds afterwards.
+func (p *person) changeKey(old, next key, previous any, now any, boxes ...object) (begun object, taken *answer) {
+	p.w.t.Helper()
+	id := newID()
+	begun = nextBody(id, next, previous)
+	p.typesPassword()
+	p.send("POST", "/api/v2/next", begun, old.header()).is(200)
+	if len(boxes) > 0 {
+		p.fill(old, id, boxes...).is(200)
+	}
+	return begun, p.send("POST", "/api/v2/next/take", p.take(id, len(boxes), now), old.header())
 }
 
 func change(id string, base any, k key, box string) object {

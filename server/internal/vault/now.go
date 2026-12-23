@@ -42,7 +42,7 @@ func readNow(ctx context.Context, tx pgx.Tx, user string, known []byte) (*nowAns
 
 // putNow has the same rules as saving a record, with a tag in place of a revision:
 //
-//	nothing stored                  saved. Also when base isn't null: a restore lost it, or a key change ended
+//	nothing stored                  saved. Also when base isn't null: a restore lost it
 //	the stored box is this one      saved, with its tag. So a retry is always safe
 //	base is the stored tag          saved
 //	anything else                   conflict: read it, join, and send again
@@ -114,6 +114,12 @@ func replaceNow(ctx context.Context, tx pgx.Tx, user string, base []byte, keyNum
 		return present, nil
 	case string(present) != string(base):
 		return nil, nil
+	}
+	if presentKey != 0 && presentKey < keyNumber { // a restore brought it back, and entries may only be there
+		if _, err := tx.Exec(ctx, `INSERT INTO vault.now_older (user_id, kind, line, key_number, box)
+			SELECT n.user_id, $2, v.line, n.key_number, n.box FROM vault.now n JOIN vault.vault v USING (user_id) WHERE user_id = $1 ON CONFLICT DO NOTHING`, user, restoreCopy); err != nil {
+			return nil, err
+		}
 	}
 	tag = make([]byte, 16)
 	rand.Read(tag) // never fails: Go stops the program first

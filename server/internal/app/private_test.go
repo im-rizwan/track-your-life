@@ -96,15 +96,17 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 	}
 	b64 := base64.StdEncoding.EncodeToString
 	token := func(p phone) key { return key{p.number, b64(derive(p.accountKey, "write", 32))} }
-	put := func(p phone, replaces any, previous any, code []byte) object {
-		return object{"replaces": replaces, "vaultId": vaultID, "keyNumber": p.number, "previousWrap": previous, "writeTokenHash": token(p).hash(),
+	keys := func(p phone, previous any, code []byte) object {
+		return object{"keyNumber": p.number, "previousWrap": previous, "writeTokenHash": token(p).hash(),
 			"recoveryWrap": b64(p.wrap("recovery-wrap", derive(code, "recovery/"+vaultID, 32), p.accountKey, p.number))}
 	}
 	record := func(p phone, name, text string, base int) object {
 		return change(base64.RawURLEncoding.EncodeToString(p.recordID(name)), base, token(p), b64(p.lockRecord(name, text, 0, random(12))))
 	}
 
-	do(token(first), "PUT", "/api/v2/vault", put(first, nil, nil, recovery)).is(201)
+	setup := keys(first, nil, recovery)
+	setup["vaultId"] = vaultID
+	do(token(first), "PUT", "/api/v2/vault", setup).is(201)
 	do(token(first), "POST", "/api/v2/records", object{"changes": []object{record(first, "day/2026-12-22/1", entry, 0), record(first, "profile/me", arabic, 0)}}).is(200)
 	do(token(first), "POST", "/api/v2/records", object{"changes": []object{record(first, "day/2026-12-22/1", entry, 1)}}).is(200)
 	do(token(first), "POST", "/api/v2/records", object{"changes": []object{record(first, "day/2026-12-22/1", entry, 1)}}).is(200) // a conflict
@@ -124,10 +126,23 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 	second := phone{vaultBytes, random(32), 2}
 	newCode := random(16)
 	hidden["second account key"], hidden["second recovery code"], hidden["second id key"] = second.accountKey, newCode, second.idKey()
-	newKeyBody := put(second, 1, b64(second.wrap("previous-wrap", derive(second.accountKey, "wrap", 32), first.accountKey, 2)), newCode)
-	do(token(first), "PUT", "/api/v2/vault", newKeyBody).is(200)
-	do(token(second), "POST", "/api/v2/records", object{"changes": []object{record(second, "profile/me", arabic, 0)}}).is(200)
-	do(token(second), "PUT", "/api/v2/now", inNow(second, nil))
+	newKeyBody := keys(second, b64(second.wrap("previous-wrap", derive(second.accountKey, "wrap", 32), first.accountKey, 2)), newCode)
+	next := newID()
+	newKeyBody["id"], newKeyBody["signOutOthers"] = next, true
+	do(token(first), "POST", "/api/v2/next", newKeyBody).is(200)
+	again := func(name, text string) object {
+		x := record(second, name, text, 0)
+		return ready(x["id"].(string), x["box"].(string))
+	}
+	do(token(first), "POST", "/api/v2/next/records", object{"next": next, "changes": []object{again("profile/me", arabic), again("day/2026-12-22/1", entry)}}).is(200)
+	do(token(first), "POST", "/api/v2/next/take", who.take(next, 2, inNow(second, nil)["box"])).is(200)
+	do(token(second), "POST", "/api/v2/records", object{"line": theLine(), "changes": []object{record(second, "profile/me", arabic, 1000)}}).is(200)
+	// And another code that nobody has finished yet.
+	third := random(16)
+	hidden["third recovery code"] = third
+	newCodeBody := keys(second, nil, third)
+	newCodeBody["id"], newCodeBody["signOutOthers"] = newID(), false
+	do(token(second), "POST", "/api/v2/next", newCodeBody).is(200)
 	who.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.sendMail()
 	do(token(second), "GET", "/api/v2/vault", nil).is(200)
@@ -146,7 +161,7 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 		}
 		opened++
 	}
-	if opened != 3 { // the profile is there under both keys
+	if opened != 2 {
 		t.Fatal(opened, "records came back")
 	}
 
@@ -232,10 +247,13 @@ func TestReadableThingsAreRefused(t *testing.T) {
 		"key in JSON": b64([]byte(`{"accountKey":"` + b64(bareKey) + `","recovery":"2491-650N-2RBH"}`)),
 	} {
 		for _, field := range []string{"recoveryWrap", "previousWrap"} {
-			put := setup(vault, k)
-			put["replaces"], put[field] = 1, bare
-			if a := p.send("PUT", "/api/v2/vault", put, k.header()); a.status != 422 {
+			first, next := setup(vault, k), nextBody(newID(), newKey(2), wrap())
+			first[field], next[field] = bare, bare
+			if a := p.send("PUT", "/api/v2/vault", first, k.header()); a.status != 422 {
 				t.Errorf("a bare %s was taken as %s", name, field)
+			}
+			if a := p.send("POST", "/api/v2/next", next, k.header()); a.status != 422 {
+				t.Errorf("a bare %s was taken as %s of a new key", name, field)
 			}
 		}
 		if a := p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": bare}, k.header()); a.status != 422 {
@@ -250,6 +268,9 @@ func TestReadableThingsAreRefused(t *testing.T) {
 		for path, body := range map[string]object{
 			"POST /api/v2/records":           {"changes": []object{change(newID(), 0, k, box(4096))}},
 			"PUT /api/v2/vault":              setup(vault, k),
+			"POST /api/v2/next":              nextBody(newID(), newKey(2), wrap()),
+			"POST /api/v2/next/records":      {"next": newID(), "changes": []object{ready(newID(), box(4096))}},
+			"POST /api/v2/next/take":         {"next": newID()},
 			"POST /api/v2/transfers":         {"id": newID(), "box": wrap()},
 			"PUT /api/v2/now":                {"base": nil, "keyNumber": 1, "box": box(4096)},
 			"POST /api/v2/records/older":     {"id": newID()},
@@ -305,14 +326,18 @@ func TestLockedBoxesAreNeverTakenForReadable(t *testing.T) {
 func TestTheVaultHasNoReadableColumn(t *testing.T) {
 	w := start(t)
 	want := []string{
+		"aside.key_number", "aside.n", "aside.previous_wrap", "aside.recovery_wrap", "aside.since", "aside.user_id", "aside.write_token_hash",
+		"aside_record.box", "aside_record.id", "aside_record.key_number", "aside_record.n", "aside_record.user_id",
 		"gone.removed_at", "gone.user_id", "gone.vault_id",
+		"next.begun", "next.id", "next.key_number", "next.previous_wrap", "next.recovery_wrap", "next.user_id", "next.version", "next.write_token_hash",
+		"next_record.box", "next_record.id", "next_record.user_id",
 		"now.box", "now.key_number", "now.tag", "now.user_id",
-		"now_older.box", "now_older.key_number", "now_older.nth", "now_older.user_id", "now_older.week",
-		"older.box", "older.id", "older.key_number", "older.nth", "older.user_id", "older.week",
+		"now_older.box", "now_older.key_number", "now_older.kind", "now_older.line", "now_older.user_id",
+		"older.box", "older.id", "older.key_number", "older.kind", "older.line", "older.user_id",
 		"record.box", "record.id", "record.key_number", "record.revision", "record.user_id",
 		"removal.due_at", "removal.kind", "removal.notified_at", "removal.requested_at", "removal.user_id",
 		"transfer.box", "transfer.expires_at", "transfer.id", "transfer.user_id",
-		"vault.key_number", "vault.last_revision", "vault.previous_token_hash", "vault.previous_wrap",
+		"vault.key_number", "vault.last_next", "vault.last_revision", "vault.line", "vault.previous_token_hash", "vault.previous_wrap",
 		"vault.recovery_wrap", "vault.removal_held_until", "vault.user_id", "vault.vault_id", "vault.version", "vault.write_token_hash",
 	}
 	rows, err := w.db.Query(context.Background(), `SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'vault'`)

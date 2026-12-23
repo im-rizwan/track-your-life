@@ -102,6 +102,11 @@ func PlayBack(ctx context.Context, restored, present *pgx.Conn) (notes []string,
 		if err != nil {
 			return err
 		}
+		if present != nil {
+			if err := copyLines(ctx, tx, present); err != nil {
+				return err
+			}
+		}
 		notes = append(notes, played...)
 		return afterwards(ctx, tx)
 	})
@@ -177,10 +182,6 @@ var again = map[string][]string{
 			ON CONFLICT (user_id) DO UPDATE SET version = excluded.version, key_number = excluded.key_number, recovery_wrap = excluded.recovery_wrap,
 				write_token_hash = excluded.write_token_hash, previous_token_hash = excluded.previous_token_hash,
 				previous_wrap = excluded.previous_wrap`,
-		// The key change was finished, but records of the key before it are back: keep the way to open them.
-		`UPDATE vault.vault v SET previous_wrap = decode(j.state->>'last_wrap', 'base64') FROM platform.journal j
-			WHERE j.id = $1 AND v.user_id = j.user_id AND v.previous_wrap IS NULL
-			AND EXISTS (SELECT 1 FROM vault.record r WHERE r.user_id = v.user_id AND r.key_number < v.key_number)`,
 	},
 	"password_changed": {
 		`UPDATE accounts.account u SET password = j.state->>'password' FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
@@ -193,6 +194,29 @@ var again = map[string][]string{
 		`DELETE FROM vault.removal r USING platform.journal j WHERE j.id = $1 AND r.user_id = j.user_id`,
 		`UPDATE vault.vault v SET removal_held_until = (j.state->>'held_until')::timestamptz FROM platform.journal j WHERE j.id = $1 AND v.user_id = j.user_id`,
 	},
+}
+
+// copyLines takes over the highest line of each vault. After a restore, records of an older key can be
+// back beside the newest keys. They are set aside at the first new line, and by then every device should
+// have had time to send what it has. So a line that has been must not count as a new one.
+func copyLines(ctx context.Context, tx pgx.Tx, present *pgx.Conn) error {
+	rows, err := present.Query(ctx, `SELECT vault_id::text, line FROM vault.vault WHERE line > 0`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	var lines []int32
+	var id string
+	var line int32
+	if _, err := pgx.ForEachRow(rows, []any{&id, &line}, func() error {
+		ids, lines = append(ids, id), append(lines, line)
+		return nil
+	}); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE vault.vault v SET line = greatest(v.line, p.line)
+		FROM unnest($1::text[], $2::int[]) AS p(id, line) WHERE v.vault_id = p.id::uuid`, ids, lines)
+	return err
 }
 
 func playAll(ctx context.Context, tx pgx.Tx) (notes []string, err error) {
@@ -252,6 +276,8 @@ func afterwards(ctx context.Context, tx pgx.Tx) error {
 			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM vault.removal`,
 		// Numbers given out after the copy must not be given out again.
 		`UPDATE vault.vault SET last_revision = last_revision + 1000000`,
+		// What was getting ready belongs to a time that is gone.
+		`DELETE FROM vault.next`,
 		// Devices see another generation, read everything again and send what is missing.
 		`UPDATE platform.meta SET generation = gen_random_uuid()`,
 		// Everyone signs in again.

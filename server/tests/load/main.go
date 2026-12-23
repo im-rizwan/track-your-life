@@ -148,7 +148,7 @@ func makePeople(database string, count int) ([]*person, error) {
 		token := random(32)
 		hash := sha256.Sum256(token)
 		people[i] = &person{access: access, token: text(token), cursor: "0"}
-		if status, _ := people[i].call("PUT", "/vault", map[string]any{"replaces": nil, "vaultId": platform.NewUUID(), "keyNumber": 1,
+		if status, _ := people[i].call("PUT", "/vault", map[string]any{"vaultId": platform.NewUUID(), "keyNumber": 1,
 			"recoveryWrap": text(random(61)), "previousWrap": nil, "writeTokenHash": text(hash[:])}); status != 201 {
 			return nil, fmt.Errorf("a vault wasn't made: %d", status)
 		}

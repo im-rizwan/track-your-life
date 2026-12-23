@@ -146,13 +146,11 @@ func TestTheAgreedFormat(t *testing.T) {
 		same("the server's hash of the write token", un64(k.hash()), x.WriteTokenHash)
 
 		// And the server takes all of it.
-		put, with := setup(f.VaultID, k), k
-		if i > 0 {
-			who.typesPassword()
-			put["replaces"], put["previousWrap"], with = i, wrap(), key{f.Keys[i-1].KeyNumber, f.Keys[i-1].WriteToken}
-		}
-		if a := who.send("PUT", "/api/v2/vault", put, with.header()); a.status != 200 && a.status != 201 {
-			t.Fatal(a.raw)
+		if i == 0 {
+			who.send("PUT", "/api/v2/vault", setup(f.VaultID, k)).is(201)
+		} else {
+			_, taken := who.changeKey(key{f.Keys[i-1].KeyNumber, f.Keys[i-1].WriteToken}, k, wrap(), nil)
+			taken.is(200)
 		}
 	}
 	for _, x := range f.RecordIDs {

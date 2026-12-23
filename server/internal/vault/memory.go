@@ -29,7 +29,8 @@ func (d *daily) allows(user string, bytes, most int64) bool {
 }
 
 // recent knows which boxes had a copy made lately. The app saves a record at most once a day, so in
-// normal use every replacement leaves a copy. An app stuck in a loop leaves one in 16 hours.
+// normal use every replacement leaves a copy. An app stuck in a loop leaves one in 16 hours: it keeps this
+// server awake, so nothing is forgotten meanwhile.
 type recent struct {
 	mu    sync.Mutex
 	at    map[string]time.Time

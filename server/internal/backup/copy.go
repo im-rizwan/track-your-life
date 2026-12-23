@@ -19,9 +19,10 @@ import (
 )
 
 // leftOut are tables whose rows are not in a copy: sessions that could be used, codes, keys on their
-// way to another device, and counts.
+// way to another device, counts, keys that are only getting ready, and vaults that were set aside.
 // After a restore everyone signs in again, so nobody misses them.
-var leftOut = []string{`accounts.session`, `accounts.code`, `accounts.failed_sign_in`, `platform.rate_limit`, `vault.transfer`}
+var leftOut = []string{`accounts.session`, `accounts.code`, `accounts.failed_sign_in`, `platform.rate_limit`, `vault.transfer`,
+	`vault.next`, `vault.next_record`, `vault.aside`, `vault.aside_record`}
 
 // inOrder are tables that are put in the order of an index before they are copied. pg_dump writes rows
 // as they lie in the file, and there the one that was saved last lies last. So a copy would show who saved
@@ -36,6 +37,39 @@ func Copy(ctx context.Context, database, publicKey string, out io.Writer) error 
 	if err != nil {
 		return errors.New("BACKUP_KEY is not a public key (it starts with age1)")
 	}
+	// Before the copy, so that a wish that comes while it is made isn't lost.
+	if err := wantCopy(ctx, database, false); err != nil {
+		return err
+	}
+	if err := copyAll(ctx, database, to, out); err != nil {
+		return errors.Join(err, wantCopy(context.WithoutCancel(ctx), database, true))
+	}
+	return nil
+}
+
+func wantCopy(ctx context.Context, database string, wanted bool) error {
+	db, err := pgx.Connect(ctx, database)
+	if err != nil {
+		return err
+	}
+	defer db.Close(context.WithoutCancel(ctx))
+	_, err = db.Exec(ctx, `UPDATE platform.meta SET copy_wanted = $1`, wanted)
+	return err
+}
+
+// Wanted says whether a copy should be made now, without waiting for the night. The server asks for one
+// after somebody made a new key in a browser: earlier copies can't be opened with their new code.
+func Wanted(ctx context.Context, database string) (wanted bool, err error) {
+	db, err := pgx.Connect(ctx, database)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close(ctx)
+	err = db.QueryRow(ctx, `SELECT copy_wanted FROM platform.meta`).Scan(&wanted)
+	return wanted, err
+}
+
+func copyAll(ctx context.Context, database string, to age.Recipient, out io.Writer) error {
 	if err := putInOrder(ctx, database); err != nil {
 		return fmt.Errorf("the tables could not be put in order: %w", err)
 	}

@@ -86,50 +86,6 @@ func TestNow(t *testing.T) {
 	}
 }
 
-func TestOlderCopiesOfNow(t *testing.T) {
-	w := start(t)
-	p, _, k := w.withVault()
-	copies := func() (boxes []string) {
-		for _, c := range p.send("POST", "/api/v2/records/older", object{"now": true}).is(200).data()["copies"].([]any) {
-			boxes = append(boxes, c.(object)["box"].(string))
-		}
-		return boxes
-	}
-	if len(copies()) != 0 {
-		t.Fatal("no copies yet")
-	}
-	var tag any
-	id, base := newID(), 0
-	theDaysRequest := func() { base = p.save(k, change(id, base, k, box(4096))).saved() }
-	theDaysRequest()
-	ended := []string{}
-	for range 6 {
-		var last string
-		for range 4 {
-			last = box(16384)
-			tag = p.putNow(k, tag, last).tag()
-		}
-		ended = append(ended, last)
-		w.aDayLater()
-		theDaysRequest()
-	}
-	for range 30 { // an app stuck in a loop
-		tag = p.putNow(k, tag, box(4096)).tag()
-		theDaysRequest()
-	}
-	slices.Reverse(ended)
-	if got := copies(); !slices.Equal(got, ended[:3]) {
-		t.Fatal("what Now was at the end of the last three days isn't what is kept", len(got))
-	}
-	p.send("POST", "/api/v2/records/older", object{"now": true, "id": newID()}).is(422)
-	p.send("POST", "/api/v2/records/older", object{"now": false}).is(422)
-	w.sql(`UPDATE vault.now_older SET week = week - 35`)
-	w.runJobs()
-	if one[int](w, `SELECT count(*) FROM vault.now_older`) != 0 {
-		t.Fatal("still stored after 30 days")
-	}
-}
-
 // Once a day the app moves what is in Now to the records, in two requests. Whoever reads in between
 // sees it in one of the two, or in both, but never in neither.
 func TestNothingIsMissedBetweenNowAndTheRecords(t *testing.T) {
@@ -206,7 +162,7 @@ func TestNothingShowsHowOftenSomebodySaves(t *testing.T) {
 		t.Fatal("only", len(tables), "tables were compared")
 	}
 	// Random, or when this device signed in: set apart by hand, so that a new column has to be thought about.
-	random := []string{"user_id", "id", "vault_id", "tag", "box", "token_hash", "recovery_wrap", "write_token_hash", "created_at", "state"}
+	random := []string{"user_id", "id", "vault_id", "tag", "box", "token_hash", "recovery_wrap", "write_token_hash", "created_at", "state", "last_next"}
 	seen := func(p *person) string {
 		all := []string{}
 		for _, table := range tables {
@@ -251,11 +207,8 @@ func TestNoTimesBesideTheRecords(t *testing.T) {
 	p.save(k, change(id, 1, k, box(4096))).saved()
 	if got := one[[]string](w, `SELECT array_agg(table_name || '.' || column_name ORDER BY table_name, column_name) FROM information_schema.columns
 		WHERE table_schema = 'vault' AND (data_type LIKE '%time%' OR data_type = 'date')`); !slices.Equal(got, []string{
-		"gone.removed_at", "now_older.week", "older.week", "removal.due_at", "removal.notified_at", "removal.requested_at", "transfer.expires_at", "vault.removal_held_until"}) {
+		"aside.since", "gone.removed_at", "next.begun", "removal.due_at", "removal.notified_at", "removal.requested_at", "transfer.expires_at", "vault.removal_held_until"}) {
 		t.Fatal("a time or a date was added: ", got)
-	}
-	if one[int](w, `SELECT extract(isodow FROM week)::int FROM vault.older`) != 1 {
-		t.Fatal("not a Monday")
 	}
 	// A device renews its sign-in every quarter of an hour while it is used.
 	d := w.send("POST", "/api/v1/auth/login", object{"email": p.email, "password": goodPassword}, nil).is(200).data()
@@ -283,17 +236,14 @@ func TestNoIdsInAddresses(t *testing.T) {
 // Someone who picked up an unlocked phone has the session and the key, but not the password.
 func TestABorrowedPhone(t *testing.T) {
 	w := start(t)
-	p, vault, k := w.withVault()
+	p, _, k := w.withVault()
 	p.save(k, change(newID(), 0, k, box(4096))).saved()
 	next := newKey(2)
-	newKeyBody := setup(vault, next)
-	newKeyBody["replaces"], newKeyBody["previousWrap"] = 1, wrap()
-	newCode := setup(vault, k)
-	newCode["replaces"] = 1
+	newKeyBody, newCode := nextBody(newID(), next, wrap()), nextBody(newID(), k, nil)
 	all := func(code string) {
 		t.Helper()
-		p.send("PUT", "/api/v2/vault", newKeyBody, k.header()).is(403, code)
-		p.send("PUT", "/api/v2/vault", newCode, k.header()).is(403, code)
+		p.send("POST", "/api/v2/next", newKeyBody, k.header()).is(403, code)
+		p.send("POST", "/api/v2/next", newCode, k.header()).is(403, code)
 		p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, k.header()).is(403, code)
 		p.send("POST", "/api/v2/vault/removal", nil, k.header()).is(403, code)
 	}
@@ -327,7 +277,15 @@ func TestABorrowedPhone(t *testing.T) {
 	if one_(w) != 1 || other.send("GET", "/api/v2/vault", nil).is(200).data()["keyNumber"] != 1.0 {
 		t.Fatal("something was changed")
 	}
-	other.send("PUT", "/api/v2/vault", newKeyBody, k.header()).is(200)
+	other.send("POST", "/api/v2/next", newKeyBody, k.header()).is(200)
+	other.fill(k, newKeyBody["id"].(string), ready(newID(), box(4096))).is(200)
+	// Whoever has only the phone can finish what the owner began, and nothing else: the code and the key are
+	// the owner's. An answer never shows what is getting ready.
+	p.send("POST", "/api/v2/next/take", p.take(newID(), 1, nil), k.header()).is(404, "NEXT_NOT_FOUND")
+	if a := p.send("GET", "/api/v2/vault", nil).is(200); strings.Contains(a.raw, newKeyBody["id"].(string)) || strings.Contains(a.raw, newKeyBody["recoveryWrap"].(string)) {
+		t.Error("something of what is getting ready was given out")
+	}
+	other.send("POST", "/api/v2/next/take", other.take(newKeyBody["id"].(string), 1, nil), k.header()).is(200)
 	// What was sent is what comes back, so that the app can try the new wraps before it calls the old ones replaced.
 	back := other.send("GET", "/api/v2/vault", nil).is(200).data()
 	for _, field := range []string{"recoveryWrap", "previousWrap"} {

@@ -24,8 +24,9 @@ CREATE INDEX ON platform.rate_limit (window_start);
 
 -- Changed after a restore from a backup, so that devices read everything again.
 CREATE TABLE platform.meta (
-  one        boolean PRIMARY KEY DEFAULT true CHECK (one),
-  generation uuid NOT NULL DEFAULT gen_random_uuid()
+  one         boolean PRIMARY KEY DEFAULT true CHECK (one),
+  generation  uuid NOT NULL DEFAULT gen_random_uuid(),
+  copy_wanted boolean NOT NULL DEFAULT false   -- a nightly copy should be made soon, see cmd/backup
 );
 INSERT INTO platform.meta DEFAULT VALUES;
 
@@ -58,16 +59,9 @@ GRANT SELECT (created_at), DELETE ON platform.journal TO platform_app;
 CREATE FUNCTION platform.note(who text, what text, present jsonb) RETURNS void
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE before jsonb;
 BEGIN
   IF what IN ('vault_put','password_changed','email_changed') THEN
-    SELECT state INTO before FROM platform.journal WHERE user_id = who AND kind = what ORDER BY id DESC LIMIT 1;
     DELETE FROM platform.journal WHERE user_id = who AND kind = what;
-  END IF;
-  IF what = 'vault_put' THEN
-    -- The account key before this one, locked with this one. A restore may bring back records that need
-    -- it. It opens nothing for anyone who doesn't hold the present key.
-    present := present || jsonb_build_object('last_wrap', coalesce(nullif(present->'previous_wrap', 'null'), before->'last_wrap', 'null'));
   END IF;
   IF what = 'vault_removed' THEN
     DELETE FROM platform.journal WHERE user_id = who AND kind = 'vault_put';
@@ -77,3 +71,4 @@ END $$;
 REVOKE ALL ON FUNCTION platform.note(text, text, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform.note(text, text, jsonb) TO accounts_app, vault_app;
 GRANT SELECT ON platform.meta TO platform_app, vault_app;
+GRANT UPDATE (copy_wanted) ON platform.meta TO vault_app;

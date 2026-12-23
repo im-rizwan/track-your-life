@@ -29,10 +29,10 @@ import (
 // People is what the vault asks Accounts: whose session is this, and was the password typed on that
 // device in the last five minutes?
 type People interface {
-	Identify(r *http.Request) (userID string, knowsPassword bool, err error)
+	Identify(r *http.Request) (userID, session string, knowsPassword bool, err error)
 }
 
-// Service answers the vault's 12 requests.
+// Service answers the vault's 15 requests.
 type Service struct {
 	cfg    platform.Config
 	db     *pgxpool.Pool
@@ -55,6 +55,9 @@ func (s *Service) Connect(people People) { s.people = people }
 func (s *Service) Routes(web *platform.Web) {
 	web.Handle("GET /api/v2/vault", s.signedIn(s.readVault))
 	web.Handle("PUT /api/v2/vault", s.signedIn(s.putVault))
+	web.Handle("POST /api/v2/next", s.signedIn(s.beginNext))
+	web.Handle("POST /api/v2/next/records", s.signedIn(s.fillNext))
+	web.Handle("POST /api/v2/next/take", s.signedIn(s.takeNext))
 	web.Handle("GET /api/v2/records", s.signedIn(s.readRecords))
 	web.Handle("POST /api/v2/records", s.signedIn(s.saveRecords))
 	web.Handle("PUT /api/v2/now", s.signedIn(s.putNow))
@@ -71,7 +74,7 @@ func (s *Service) Routes(web *platform.Web) {
 type call struct {
 	w             http.ResponseWriter
 	r             *http.Request
-	user          string
+	user, session string
 	knowsPassword bool
 }
 
@@ -79,11 +82,11 @@ func (c *call) ctx() context.Context { return c.r.Context() }
 
 func (s *Service) signedIn(h func(c *call) error) platform.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		user, knowsPassword, err := s.people.Identify(r)
+		user, session, knowsPassword, err := s.people.Identify(r)
 		if err != nil {
 			return err
 		}
-		return h(&call{w, r, user, knowsPassword})
+		return h(&call{w, r, user, session, knowsPassword})
 	}
 }
 
@@ -107,17 +110,19 @@ type vaultRow struct {
 	recoveryWrap, previousWrap      []byte
 	tokenHash, previousTokenHash    []byte
 	lastRevision                    int64
+	line                            int    // the highest line so far
+	lastNext                        []byte // the last change that was put in place
 	heldUntil, removalDue, emailDue *time.Time
 }
 
 const vaultColumns = `v.user_id, v.vault_id::text, v.version, v.key_number, v.recovery_wrap, v.previous_wrap,
-	v.write_token_hash, v.previous_token_hash, v.last_revision, v.removal_held_until,
+	v.write_token_hash, v.previous_token_hash, v.last_revision, v.line, v.last_next, v.removal_held_until,
 	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id)`
 
 func scanVault(row pgx.Row) (*vaultRow, error) {
 	var v vaultRow
 	err := row.Scan(&v.user, &v.id, &v.version, &v.keyNumber, &v.recoveryWrap, &v.previousWrap,
-		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.heldUntil, &v.removalDue, &v.emailDue)
+		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.line, &v.lastNext, &v.heldUntil, &v.removalDue, &v.emailDue)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

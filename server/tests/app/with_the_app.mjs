@@ -60,7 +60,7 @@ class Person {
     p.id = sql(`SELECT id FROM accounts.account WHERE email = '${p.email}'`);
     await line.call('POST', '/v1/auth/verify-email', { email: p.email, otp: sql(`SELECT code_hash FROM accounts.code WHERE user_id = '${p.id}'`) });
     p.key = await Key.make(p.vaultId, 1);
-    p.version = (await (await line.signIn(p.email)).call('PUT', '/v2/vault', { replaces: null, vaultId: p.vaultId, keyNumber: 1, recoveryWrap: wrap(), previousWrap: null, writeTokenHash: p.key.hash })).version;
+    p.version = (await (await line.signIn(p.email)).call('PUT', '/v2/vault', { vaultId: p.vaultId, keyNumber: 1, recoveryWrap: wrap(), previousWrap: null, writeTokenHash: p.key.hash })).version;
     p.line = line;
     return p;
   }
@@ -120,18 +120,27 @@ for (const p of [busy, quiet]) {
   check('days are missing', rows >= DAYS);
 }
 
-// Lock everything with a new key, on the phone, while the web looks on.
-const old = busy.key, next = await Key.make(busy.vaultId, 2);
-await busy.line.call('POST', '/v2/confirm', { password: PASSWORD });
-const put = (replaces, previousWrap) => ({ replaces, vaultId: busy.vaultId, keyNumber: 2, recoveryWrap: wrap(), previousWrap, writeTokenHash: next.hash });
+// Lock everything with a new key: ready beside the vault first, and then put in place in one step. The app at
+// c06e1b6 doesn't know this way yet. So its sync code meets a vault that says it has a new key already, locks
+// everything again, and what it would save is caught here and made ready.
+const old = busy.key, next = await Key.make(busy.vaultId, 2), token = { 'Vault-Write-Token': old.token };
 const before = await busy.device(); await before.sync(a.last);
-await busy.line.call('PUT', '/v2/vault', put(1, wrap()), { 'Vault-Write-Token': old.token });
-await busy.line.call('PUT', '/v2/vault', put(2, null), { 'Vault-Write-Token': next.token }).then(() => check('the change was ended with nothing locked again', false), (e) => check(e.message, e.code === 'OLD_KEY_IN_USE'));
+await busy.line.call('POST', '/v2/confirm', { password: PASSWORD });
+const id = randomBytes(16).toString('base64url');
+await busy.line.call('POST', '/v2/next', { id, keyNumber: 2, recoveryWrap: wrap(), previousWrap: wrap(), writeTokenHash: next.hash, signOutOthers: false }, token);
+let ready = 0, now = null, seen;
+await sync(before.ledger, { ...next.vault, previous: { records: old.vault.records, ids: old.vault.ids } }, {
+  read: async (after) => { const r = await busy.line.records('').read(after, null); if (!r.more) seen = r; return { ...r, keyNumber: 2 }; },
+  save: async (changes) => {
+    ({ there: ready } = await busy.line.call('POST', '/v2/next/records', { next: id, changes: changes.map((c) => ({ id: c.id, box: c.box })) }, token));
+    return { revision: 1, generation: seen.generation, results: changes.map((c) => ({ id: c.id, status: 'saved', revision: 1 })) };
+  },
+  saveNow: async (n) => { now = n.box; return { status: 'saved', tag: randomBytes(16).toString('base64url'), generation: seen.generation }; },
+}, () => a.last);
+check('until the last step the old key counts', (await busy.line.call('GET', '/v2/vault')).keyNumber === 1);
+const { cursor, now: present } = await busy.line.records('').read(seen.cursor, null);
+await busy.line.call('POST', '/v2/next/take', { next: id, records: ready, leaving: 0, now, after: cursor, nowTag: present?.tag ?? null }, token);
 busy.key = next;
-next.vault.previous = { records: old.vault.records, ids: old.vault.ids };
-await before.sync(a.last);
-await busy.line.call('PUT', '/v2/vault', put(2, null), { 'Vault-Write-Token': next.token });
-delete next.vault.previous;
 const after = await busy.device(), result = await after.sync(a.last);
 check('the new key lost something', after.ids() === a.all && !result.gaps && !result.broken && !result.retired);
 check('something of the old key is left', sql(`SELECT count(*) FROM (SELECT user_id, key_number FROM vault.record UNION ALL SELECT user_id, key_number FROM vault.older UNION ALL SELECT user_id, key_number FROM vault.now) x WHERE user_id = '${busy.id}' AND key_number < 2`) === '0');

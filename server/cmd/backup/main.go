@@ -3,9 +3,12 @@
 //	backup key                 makes a new pair of keys. The public half may be anywhere. The secret
 //	                           half belongs in a password manager: without it no copy can be opened
 //	backup copy FILE           DATABASE_URL, BACKUP_KEY (the public half)
+//	backup wanted              DATABASE_URL. Says yes when the server asks for a copy before the night, else no
 //	backup restore FILE        TO_DATABASE_URL (new and empty), PRESENT_DATABASE_URL, BACKUP_SECRET_KEY
 //	backup play-back           TO_DATABASE_URL, PRESENT_DATABASE_URL: after Neon itself took the database
 //	                           back in time. PRESENT_DATABASE_URL is the branch that it keeps of before
+//	backup put-back EMAIL 1|2  DATABASE_URL: brings back what a new key took the place of in the last 7 days.
+//	                           1 is the first, 2 the newest. Only when the person asks for it
 //
 // PRESENT_DATABASE_URL is where the changes since the copy are read, such as deleted accounts. If that
 // database is gone, set it to the word lost.
@@ -46,12 +49,20 @@ func run(args []string) error {
 		return nil
 	case len(args) == 2 && args[0] == "copy":
 		return makeCopy(ctx, args[1])
+	case len(args) == 1 && args[0] == "wanted":
+		wanted, err := backup.Wanted(ctx, os.Getenv("DATABASE_URL"))
+		if err == nil {
+			fmt.Println(map[bool]string{true: "yes", false: "no"}[wanted])
+		}
+		return err
+	case len(args) == 3 && args[0] == "put-back" && (args[2] == "1" || args[2] == "2"):
+		return putBack(ctx, args[1], int(args[2][0]-'0'))
 	case len(args) == 2 && args[0] == "restore":
 		return restore(ctx, args[1])
 	case len(args) == 1 && args[0] == "play-back":
 		return playBack(ctx)
 	}
-	return errors.New("use: backup key | copy FILE | restore FILE | play-back")
+	return errors.New("use: backup key | copy FILE | wanted | restore FILE | play-back | put-back EMAIL 1|2")
 }
 
 // makeCopy writes beside the file first, so that a copy that failed halfway never looks like one.
@@ -68,6 +79,19 @@ func makeCopy(ctx context.Context, name string) error {
 		return err
 	}
 	return os.Rename(name+".part", name)
+}
+
+func putBack(ctx context.Context, email string, n int) error {
+	db, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer db.Close(ctx)
+	note, err := backup.PutBack(ctx, db, email, n)
+	if err == nil {
+		fmt.Println(note)
+	}
+	return err
 }
 
 func restore(ctx context.Context, name string) error {

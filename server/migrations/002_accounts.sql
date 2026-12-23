@@ -72,6 +72,12 @@ CREATE FUNCTION accounts.stop_email_change(who text) RETURNS boolean
   AS $$ WITH stopped AS (DELETE FROM accounts.email_change WHERE user_id = who RETURNING 1) SELECT EXISTS (SELECT 1 FROM stopped) $$;
 REVOKE ALL ON FUNCTION accounts.email_change_due(text), accounts.stop_email_change(text) FROM PUBLIC;
 
+-- With a new key, the person's other devices may be signed out in the same step.
+CREATE FUNCTION accounts.sign_out_others(who text, this_session text) RETURNS void
+  LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+  AS $$ DELETE FROM accounts.session WHERE user_id = who AND id <> this_session $$;
+REVOKE ALL ON FUNCTION accounts.sign_out_others(text, text) FROM PUBLIC;
+
 -- The one way to delete a person. In one step it also leaves the goodbye notice and the journal row.
 -- The vault's job uses it too, for deletions that had to wait, and has no other right here.
 CREATE FUNCTION accounts.delete_user(gone text) RETURNS boolean
@@ -95,6 +101,6 @@ REVOKE ALL ON FUNCTION accounts.delete_user(text) FROM PUBLIC;
 GRANT USAGE ON SCHEMA accounts TO accounts_app, vault_app, mail_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON accounts.account, accounts.session, accounts.code, accounts.failed_sign_in, accounts.email_change TO accounts_app;
 GRANT EXECUTE ON FUNCTION accounts.delete_user(text) TO accounts_app, vault_app;
-GRANT EXECUTE ON FUNCTION accounts.email_change_due(text), accounts.stop_email_change(text) TO vault_app;
+GRANT EXECUTE ON FUNCTION accounts.email_change_due(text), accounts.stop_email_change(text), accounts.sign_out_others(text, text) TO vault_app;
 GRANT SELECT (id, email) ON accounts.account TO mail_app;
 GRANT SELECT (user_id, due_at), UPDATE (notified_at) ON accounts.email_change TO mail_app;

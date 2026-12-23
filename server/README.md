@@ -90,6 +90,8 @@ DATABASE_URL=… BACKUP_KEY=age1… go run ./cmd/backup copy muhasabah.age
 
 The command first puts five tables in order (`CLUSTER`). As they lie in the file, the last row is the one that was saved last, and a copy would show that. Each table is closed for a moment meanwhile and needs as much room again. A copy a night takes the whole size out of Neon's free 5 GB a month, so there it allows a database of about 150 MB.
 
+**`backup wanted`** says `yes` when the server asks for a copy before the night: somebody made a new key in a browser, and earlier copies can't be opened with their new code. Whatever makes the nightly copies should ask that now and then.
+
 **To bring a copy back:** stop the server. Make a new, empty database. Then:
 
 ```bash
@@ -101,6 +103,8 @@ TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-�
 Then run `migrate` for the five passwords, point the settings at the new database and start the server. Everyone signs in again, and phones send whatever the copy was missing by themselves.
 
 **If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept. Never start the server before that.
+
+**If the app made a mistake with someone's new key:** what was there before is set aside for 7 days. When they ask for it, `DATABASE_URL=… go run ./cmd/backup put-back their@address 2` brings the newest back, and `1` the first of those days. It says what they have to do next. Nobody can look into it first, because it is locked.
 
 A copy older than 8 days is refused, because deleted accounts would come back.
 

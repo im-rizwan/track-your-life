@@ -3,7 +3,6 @@ package app_test
 import (
 	"encoding/base64"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,7 +55,7 @@ func TestOtherPeopleGetNothing(t *testing.T) {
 func TestEveryRequestNeedsASession(t *testing.T) {
 	w := start(t)
 	for _, r := range [][2]string{{"GET", "/vault"}, {"PUT", "/vault"}, {"POST", "/vault/removal"}, {"GET", "/records"}, {"POST", "/records"},
-		{"PUT", "/now"}, {"POST", "/confirm"},
+		{"PUT", "/now"}, {"POST", "/next"}, {"POST", "/next/records"}, {"POST", "/next/take"}, {"POST", "/confirm"},
 		{"POST", "/records/older"}, {"POST", "/transfers"}, {"POST", "/transfers/collect"}, {"POST", "/transfers/done"}} {
 		w.send(r[0], "/api/v2"+r[1], nil, newKey(1).header()).is(401)
 		w.send(r[0], "/api/v2"+r[1], nil, header{"Authorization": "Bearer nonsense"}).is(401)
@@ -126,7 +125,7 @@ func TestWhatSetupRefuses(t *testing.T) {
 	p := w.person()
 	good := setup(platform.NewUUID(), newKey(1))
 	for field, values := range map[string][]any{
-		"replaces": {"1", true, 1.5}, "vaultId": {nil, "x", 5, ""}, "keyNumber": {nil, 0, -1, "1", 1.5, 99999999999},
+		"vaultId": {nil, "x", 5, ""}, "keyNumber": {nil, 0, -1, "1", 1.5, 99999999999},
 		"recoveryWrap": {nil, "", "*", base64.StdEncoding.EncodeToString(random(257)), strings.TrimRight(wrap(), "=") + "!"},
 		"previousWrap": {"", 7, "%"}, "writeTokenHash": {nil, "", base64.StdEncoding.EncodeToString(random(31))},
 	} {
@@ -154,15 +153,16 @@ func TestWhatSetupRefuses(t *testing.T) {
 
 func TestWriteToken(t *testing.T) {
 	w := start(t)
-	p, id, k := w.withVault()
+	p, _, k := w.withVault()
 	one := change(newID(), 0, k, box(4096))
-	newCode := setup(id, k)
-	newCode["replaces"] = 1
+	newCode := nextBody(newID(), k, nil)
 	for name, h := range map[string]header{
 		"WRITE_TOKEN_REQUIRED": {}, "WRITE_TOKEN_WRONG": newKey(1).header(),
 	} {
 		p.send("POST", "/api/v2/records", object{"changes": []object{one}}, h).is(403, name)
-		p.send("PUT", "/api/v2/vault", newCode, h).is(403, name)
+		p.send("POST", "/api/v2/next", newCode, h).is(403, name)
+		p.send("POST", "/api/v2/next/records", object{"next": newID(), "changes": []object{ready(newID(), box(4096))}}, h).is(403, name)
+		p.send("POST", "/api/v2/next/take", object{"next": newID()}, h).is(403, name)
 		p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, h).is(403, name)
 	}
 	for _, odd := range []string{"x", " ", k.token[:43], k.token + "=", base64.StdEncoding.EncodeToString(random(31)), k.hash()} {
@@ -479,297 +479,6 @@ func TestManyConflictsStayUnderOneMegabyte(t *testing.T) {
 	}
 	if with != 16 {
 		t.Fatal(with, "of 30 conflicts came with their record")
-	}
-}
-
-func TestOlderCopies(t *testing.T) {
-	w := start(t)
-	p, _, k := w.withVault()
-	id := newID()
-	p.send("POST", "/api/v2/records/older", object{"id": id}).is(404, "RECORD_NOT_FOUND")
-	p.send("POST", "/api/v2/records/older", object{"id": "short"}).is(422)
-	older := func() (boxes []string) {
-		for _, c := range p.send("POST", "/api/v2/records/older", object{"id": id}).is(200).data()["copies"].([]any) {
-			boxes = append(boxes, c.(object)["box"].(string))
-		}
-		return boxes
-	}
-	base := p.save(k, change(id, 0, k, box(4096))).saved()
-	if len(older()) != 0 {
-		t.Fatal("no copies yet")
-	}
-	// Five days with several changes on each. What a day ended with is a good copy.
-	ended := []string{}
-	for range 5 {
-		var last string
-		for range 3 {
-			last = box(4096)
-			base = p.save(k, change(id, base, k, last)).saved()
-		}
-		ended = append(ended, last)
-		w.aDayLater()
-	}
-	// Then an app stuck in a loop.
-	for range 100 {
-		base = p.save(k, change(id, base, k, box(4096))).saved()
-	}
-	slices.Reverse(ended)
-	if got := older(); len(got) < 3 || !slices.Equal(got[:3], ended[:3]) {
-		t.Fatal("what the record was at the end of the last three days isn't what is kept", len(got))
-	}
-
-	// A record that is changed every day for five weeks: three copies, and one for each week before that.
-	w.sql(`DELETE FROM vault.older`)
-	ended = nil
-	for day := range 35 {
-		if day%7 == 0 && day > 0 {
-			w.sql(`UPDATE vault.older SET week = week - 7`)
-		}
-		w.aDayLater()
-		last := box(4096)
-		base = p.save(k, change(id, base, k, last)).saved()
-		ended = append(ended, last)
-	}
-	slices.Reverse(ended) // ended[0] is the present box
-	kept := []int{}
-	for _, c := range older() {
-		kept = append(kept, slices.Index(ended, c))
-	}
-	if !slices.Equal(kept, []int{1, 2, 3, 4, 8, 15, 22, 29}) {
-		t.Fatal("kept from days ago:", kept)
-	}
-	if one[string](w, `SELECT string_agg(nth::text, ',' ORDER BY nth) FROM vault.older`) != "1,2,3,4,5,6,7,8" {
-		t.Fatal("the numbers show how many copies there once were")
-	}
-
-	// After 30 days they go, also when nobody touches the record.
-	w.sql(`UPDATE vault.older SET week = week - 35`)
-	if len(older()) != 0 {
-		t.Fatal("still shown after 30 days")
-	}
-	w.runJobs()
-	if one[int](w, `SELECT count(*) FROM vault.older`) != 0 {
-		t.Fatal("still stored after 30 days")
-	}
-}
-
-func TestOlderCopiesHaveALimit(t *testing.T) {
-	w := start(t, func(c *platform.Config) { c.VaultMaxBytes = 20 * 4096 })
-	p, _, k := w.withVault()
-	bases := map[string]int{}
-	ids := []string{}
-	for range 10 {
-		id := newID()
-		ids = append(ids, id)
-		bases[id] = p.save(k, change(id, 0, k, box(4096))).saved()
-	}
-	last := map[string]string{}
-	for range 3 {
-		w.aDayLater()
-		for _, id := range ids {
-			last[id] = box(4096)
-			bases[id] = p.save(k, change(id, bases[id], k, last[id])).saved()
-		}
-	}
-	w.aDayLater()
-	for _, id := range ids {
-		bases[id] = p.save(k, change(id, bases[id], k, box(4096))).saved()
-	}
-	// 40 were made. The oldest went, and each record's newest is there.
-	if kept := one[int](w, `SELECT count(*) FROM vault.older`); kept != 20 {
-		t.Fatal("kept", kept)
-	}
-	for _, id := range ids {
-		if one[string](w, `SELECT translate(encode(box, 'base64'), E'\n', '') FROM vault.older WHERE nth = 1 AND id = (SELECT id FROM vault.record WHERE revision = $1)`, bases[id]) != last[id] {
-			t.Fatal("a record's newest copy is gone")
-		}
-	}
-}
-
-func TestNewKey(t *testing.T) {
-	w := start(t)
-	p, vault, old := w.withVault()
-	a, b := newID(), newID()
-	p.save(old, change(a, 0, old, box(4096)), change(b, 0, old, box(4096))).results()
-	p.save(old, change(a, 1, old, box(4096))).saved()
-	p.putNow(old, p.putNow(old, nil, box(4096)).tag(), box(4096)).tag()
-	p.typesPassword()
-
-	next := newKey(2)
-	newer := func(k key, replaces int) object {
-		put := setup(vault, k)
-		put["replaces"], put["previousWrap"] = replaces, wrap()
-		return put
-	}
-	put := newer(next, 1)
-	// Only with the present key's token, and only from the present version.
-	p.send("PUT", "/api/v2/vault", put, next.header()).is(403, "WRITE_TOKEN_WRONG")
-	p.send("PUT", "/api/v2/vault", newer(next, 7), old.header()).is(409, "VAULT_CHANGED")
-	without := newer(next, 1)
-	without["previousWrap"] = nil
-	p.send("PUT", "/api/v2/vault", without, old.header()).is(422)
-	other := newer(next, 1)
-	other["vaultId"] = platform.NewUUID()
-	p.send("PUT", "/api/v2/vault", other, old.header()).is(422)
-	same := newer(key{2, old.token}, 1)
-	p.send("PUT", "/api/v2/vault", same, old.header()).is(422)
-
-	d := p.send("PUT", "/api/v2/vault", put, old.header()).is(200).data()
-	if d["keyNumber"] != 2.0 || d["version"] != 2.0 || d["previousWrap"] != put["previousWrap"] {
-		t.Fatal(d)
-	}
-	w.sendMail()
-	if l := w.mail.to(p.email); len(l) != 1 || !strings.Contains(l[0].Subject, "new key") {
-		t.Fatal("no notice about the new key")
-	}
-	// The old token is refused now, and says why. So is the old number, with the new token.
-	p.save(old, change(newID(), 0, old, box(4096))).is(403, "KEY_REPLACED")
-	p.putNow(old, nil, box(4096)).is(403, "KEY_REPLACED")
-	if e := p.save(next, change(newID(), 0, old, box(4096))).is(409, "KEY_CHANGED").facts(); e["keyNumber"] != 2.0 {
-		t.Fatal(e)
-	}
-	p.putNow(key{1, next.token}, nil, box(4096)).is(409, "KEY_CHANGED")
-	p.putNow(key{3, next.token}, nil, box(4096)).is(409, "KEY_CHANGED")
-	// What the old key locked can still be read.
-	if list, _ := p.all("0"); len(list) != 2 {
-		t.Fatal(len(list))
-	}
-	// No second change until the first is finished.
-	p.send("PUT", "/api/v2/vault", newer(newKey(3), 2), next.header()).is(409, "KEY_CHANGE_UNFINISHED")
-
-	// Ending the change deletes what is under the old key. So it is refused while fewer records are
-	// under the new one: that would be a mistake in the app, and nothing could bring them back.
-	finish := setup(vault, next)
-	finish["replaces"] = 2
-	if e := p.send("PUT", "/api/v2/vault", finish, next.header()).is(409, "OLD_KEY_IN_USE").facts(); e["before"] != 2.0 || e["there"] != 0.0 {
-		t.Fatal(e)
-	}
-	a2, b2 := newID(), newID() // a new key gives new ids
-	p.save(next, change(a2, 0, next, box(4096))).saved()
-	p.send("PUT", "/api/v2/vault", finish, next.header()).is(409, "OLD_KEY_IN_USE")
-	p.save(next, change(b2, 0, next, box(4096))).saved()
-	w.sql(`UPDATE accounts.session SET password_until = now() - interval '1 second'`)
-	p.send("PUT", "/api/v2/vault", finish, next.header()).is(403, "CONFIRM_PASSWORD")
-	p.typesPassword()
-	if d := p.send("PUT", "/api/v2/vault", finish, next.header()).is(200).data(); d["previousWrap"] != nil || d["version"] != 3.0 {
-		t.Fatal(d)
-	}
-	for _, table := range []string{"record", "older", "now", "now_older"} {
-		if n := one[int](w, `SELECT count(*) FROM vault.`+table+` WHERE key_number < 2`); n != 0 {
-			t.Error(n, "of the old key are left in", table)
-		}
-	}
-	list, _ := p.all("0")
-	if len(list) != 2 {
-		t.Fatal(len(list), "records are left")
-	}
-	p.send("PUT", "/api/v2/vault", newer(newKey(3), 3), next.header()).is(200)
-}
-
-// One record that no device can open must not block a key change for ever. The app asks the person,
-// and says how many it leaves behind.
-func TestRecordsThatNobodyCanOpen(t *testing.T) {
-	w := start(t)
-	p, vault, old := w.withVault()
-	p.save(old, change(newID(), 0, old, box(4096)), change(newID(), 0, old, box(4096)), change(newID(), 0, old, box(4096))).results()
-	next := newKey(2)
-	put := setup(vault, next)
-	put["replaces"], put["previousWrap"] = 1, wrap()
-	p.typesPassword()
-	p.send("PUT", "/api/v2/vault", put, old.header()).is(200)
-	good := newID()
-	p.save(next, change(good, 0, next, box(4096))).saved()
-	finish := setup(vault, next)
-	finish["replaces"] = 2
-	for _, wrong := range []any{-1, "2", 1.5} {
-		finish["leaving"] = wrong
-		p.send("PUT", "/api/v2/vault", finish, next.header()).is(422)
-	}
-	finish["leaving"] = 1
-	p.send("PUT", "/api/v2/vault", finish, next.header()).is(409, "OLD_KEY_IN_USE")
-	finish["leaving"] = 2
-	p.send("PUT", "/api/v2/vault", finish, next.header()).is(200)
-	if list, _ := p.all("0"); len(list) != 1 || list[0]["id"] != good {
-		t.Fatal(len(list))
-	}
-}
-
-// An account that is nearly full must still be able to get a new key, though everything is there twice
-// in between.
-func TestNewKeyForAFullAccount(t *testing.T) {
-	w := start(t, func(c *platform.Config) { c.VaultMaxBytes = 5 * 4096 })
-	p, vault, old := w.withVault()
-	for range 5 {
-		p.save(old, change(newID(), 0, old, box(4096))).saved()
-	}
-	next := newKey(2)
-	put := setup(vault, next)
-	put["replaces"], put["previousWrap"] = 1, wrap()
-	p.typesPassword()
-	p.send("PUT", "/api/v2/vault", put, old.header()).is(200)
-	for range 5 {
-		p.save(next, change(newID(), 0, next, box(4096))).saved()
-	}
-	if r := p.save(next, change(newID(), 0, next, box(4096))).results()[0]; r["status"] != "full" {
-		t.Fatal(r)
-	}
-	finish := setup(vault, next)
-	finish["replaces"] = 2
-	p.send("PUT", "/api/v2/vault", finish, next.header()).is(200)
-}
-
-// This server was restored to a time before two key changes, and even in the middle of an earlier one.
-// A phone that holds the newest key brings it up to date, with the token of the number the server names.
-func TestAPhoneBringsTheServerUpToDate(t *testing.T) {
-	w := start(t)
-	p, vault, first := w.withVault()
-	p.save(first, change(newID(), 0, first, box(4096))).saved()
-	second, fourth := newKey(2), newKey(4)
-	put := setup(vault, second)
-	put["replaces"], put["previousWrap"] = 1, wrap()
-	p.typesPassword()
-	p.send("PUT", "/api/v2/vault", put, first.header()).is(200)
-
-	p.save(second, change(newID(), 0, fourth, box(4096))).is(409, "KEY_CHANGED")
-	put = setup(vault, fourth)
-	put["replaces"], put["previousWrap"] = 2, wrap()
-	if d := p.send("PUT", "/api/v2/vault", put, second.header()).is(200).data(); d["keyNumber"] != 4.0 {
-		t.Fatal(d)
-	}
-	p.save(fourth, change(newID(), 0, fourth, box(4096))).saved()
-	back := setup(vault, second) // and never backwards
-	back["replaces"] = 3
-	p.send("PUT", "/api/v2/vault", back, fourth.header()).is(409, "KEY_CHANGED")
-	finish := setup(vault, fourth)
-	finish["replaces"] = 3
-	p.send("PUT", "/api/v2/vault", finish, fourth.header()).is(200)
-}
-
-func TestNewRecoveryCode(t *testing.T) {
-	w := start(t)
-	p, vault, k := w.withVault()
-	put := setup(vault, k)
-	put["replaces"] = 1
-	p.typesPassword()
-	if d := p.send("PUT", "/api/v2/vault", put, k.header()).is(200).data(); d["recoveryWrap"] != put["recoveryWrap"] || d["version"] != 2.0 || d["keyNumber"] != 1.0 {
-		t.Fatal(d)
-	}
-	p.send("PUT", "/api/v2/vault", put, k.header()).is(409, "VAULT_CHANGED")
-	put["replaces"], put["writeTokenHash"] = 2, newKey(1).hash() // the token can't be changed on the side
-	p.send("PUT", "/api/v2/vault", put, k.header()).is(422)
-	put["writeTokenHash"], put["previousWrap"] = k.hash(), wrap()
-	p.send("PUT", "/api/v2/vault", put, k.header()).is(422)
-	// Two devices at once: one wins.
-	var won atomic.Int32
-	together(6, func(int) {
-		again := setup(vault, k)
-		again["replaces"] = 2
-		if p.send("PUT", "/api/v2/vault", again, k.header()).status == 200 {
-			won.Add(1)
-		}
-	})
-	if won.Load() != 1 {
-		t.Fatal(won.Load(), "won")
 	}
 }
 
