@@ -91,9 +91,9 @@ DATABASE_URL=… WORK_DATABASE_URL=… BACKUP_KEY=age1… go run ./cmd/backup co
 
 `DATABASE_URL` is the address with the user `copies_app`, who can read everything and change nothing. `WORK_DATABASE_URL` is an empty database on the computer where the command runs. There five tables are put in order before the copy is written. As they lie in the file, the last row is the one that was saved last, and a copy would show that.
 
-A private repository, `muhasabah-backups`, does all this every night. A copy a night takes the whole size out of Neon's free 5 GB a month, so there it allows a database of about 150 MB.
+A private repository, `muhasabah-backups`, does all this every night. Each copy takes its whole size out of Neon's free 5 GB a month. At two a day, the most it makes, that allows a database of about 80 MB.
 
-**After a new key** the server notes that a copy is wanted (`copy_wanted_at` in `platform.meta`). Until there is one, a restore would bring back boxes under the key before. The private repository looks for that note every three hours, with one line of SQL.
+**After a new key** the server notes that a copy is wanted (`copy_wanted_at` in `platform.meta`). Until there is one, a restore would bring back boxes under the key before. The private repository looks for that note every three hours, and makes one more copy that day.
 
 **To bring a copy back:** stop the server. Make a new, empty database. Then:
 
