@@ -70,11 +70,13 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		return nil, err
 	}
 	a.accounts = people
+	locked.Connect(people)
 
 	web := &platform.Web{Config: cfg, Log: log, Mux: http.NewServeMux(),
 		General: platform.NewGeneralLimiter(cfg.LimitWindow, cfg.LimitSignedIn, cfg.LimitAddress, people.AccountOf)}
 	health(web, platformDB)
 	people.Routes(web)
+	locked.Routes(web)
 	if err := oldserver.Routes(web, people); err != nil {
 		a.Close()
 		return nil, err
@@ -89,6 +91,8 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 	a.Jobs = &platform.Jobs{Log: log, List: []platform.Job{
 		{Name: "clean limits", Every: 20 * time.Hour, DB: platformDB, Run: limits.Clean},
 		{Name: "clean accounts", Every: 20 * time.Hour, DB: accountsDB, Run: people.Clean},
+		{Name: "clean vault", Every: 20 * time.Hour, DB: vaultDB, Run: locked.Clean},
+		{Name: "waiting removals", Every: 50 * time.Minute, DB: vaultDB, Run: locked.RemoveDue},
 	}}
 	return a, nil
 }

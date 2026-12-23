@@ -125,3 +125,35 @@ func Cut(s string, n int) string {
 	}
 	return s
 }
+
+// ReadStrict reads a JSON body into a struct and refuses fields it doesn't know. For the new
+// requests only; the old ones ignore what they don't know, and still have to.
+func ReadStrict(w http.ResponseWriter, r *http.Request, most int64, into any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, most))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(into)
+	if err == nil {
+		if _, more := dec.Token(); more == io.EOF {
+			return nil
+		}
+		return NewProblem(400, "INVALID_JSON", "Request body contains malformed JSON")
+	}
+	var tooLarge *http.MaxBytesError
+	var wrongType *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &tooLarge):
+		return NewProblem(413, "PAYLOAD_TOO_LARGE", "Request body is too large")
+	case errors.As(err, &wrongType):
+		return FieldProblem(wrongType.Field, "Has the wrong type")
+	case strings.Contains(err.Error(), "unknown field"):
+		return FieldProblem("", "Holds a field that this request doesn't have")
+	}
+	return NewProblem(400, "INVALID_JSON", "Request body contains malformed JSON")
+}
+
+// FieldProblem names a wrong field of the body, never its value.
+func FieldProblem(path, message string) *Problem {
+	p := Invalid("VALIDATION_ERROR", message)
+	p.Details = []Issue{{"body", path, message}}
+	return p
+}

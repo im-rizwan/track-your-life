@@ -1,0 +1,240 @@
+package vault
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"muhasabah/server/internal/platform"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Removing a vault, or the whole account. With the key it happens at once. Without it, it waits seven
+// days from the moment the notice was really sent, and any device with the key can stop it, also one
+// that is signed out. Without that wait, anyone who got into the mailbox could erase a history.
+//
+// Everything here takes the vault's lock first, so a stop and the job that removes can't both win.
+
+const (
+	removalWait = 7 * 24 * time.Hour
+	holdAfter   = 30 * 24 * time.Hour
+)
+
+func errHeld() error {
+	return platform.Conflict("REMOVAL_HELD", "A device that holds your key stopped this a short while ago. Use that device, or write to support")
+}
+
+func (s *Service) startAgain(c *call) error {
+	ctx := c.ctx()
+	token := c.r.Header.Get(tokenHeader)
+	var due time.Time
+	now := false
+	err := s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) (err error) {
+		if v == nil {
+			return errNoVault
+		}
+		if token != "" {
+			if err := checkToken(v, token); err != nil {
+				return err
+			}
+			now = true
+			return removeVault(ctx, tx, v, true)
+		}
+		due, err = letWait(ctx, tx, v, "vault")
+		return err
+	})
+	if err != nil {
+		return s.explain(ctx, c.user, err)
+	}
+	if now {
+		return platform.OK(c.w, nil, "")
+	}
+	s.notify()
+	return platform.Answer(c.w, http.StatusAccepted, map[string]any{"removalDue": platform.Time(due)}, "")
+}
+
+// removeVault erases every record, older copy, transfer and wrapped key. onPurpose is remembered, so
+// that a phone that was offline doesn't send the history back.
+func removeVault(ctx context.Context, tx pgx.Tx, v *vaultRow, onPurpose bool) error {
+	if onPurpose {
+		if _, err := tx.Exec(ctx, `INSERT INTO vault.gone (user_id, vault_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, v.user, v.id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM vault.vault WHERE user_id = $1`, v.user); err != nil {
+		return err
+	}
+	return journal(ctx, tx, v.user, "vault_removed", map[string]any{"vault_id": v.id, "on_purpose": onPurpose})
+}
+
+// letWait notes a removal for later and leaves the notice about it. Asking again changes nothing and
+// doesn't move the date. Only deleting the account takes the place of removing the vault: it is more,
+// so it gets a notice and seven days of its own.
+func letWait(ctx context.Context, tx pgx.Tx, v *vaultRow, kind string) (due time.Time, err error) {
+	if v.heldUntil != nil && v.heldUntil.After(time.Now()) {
+		return due, errHeld()
+	}
+	var present string
+	err = tx.QueryRow(ctx, `SELECT kind, due_at FROM vault.removal WHERE user_id = $1`, v.user).Scan(&present, &due)
+	if err != nil && err != pgx.ErrNoRows {
+		return due, err
+	}
+	if present == kind || present == "account" {
+		return due, nil
+	}
+	due = time.Now().UTC().Add(removalWait).Truncate(time.Millisecond)
+	if _, err := tx.Exec(ctx, `INSERT INTO vault.removal (user_id, kind, due_at) VALUES ($1, $2, $3)
+		ON CONFLICT (user_id) DO UPDATE SET kind = $2, due_at = $3, requested_at = now(), notified_at = NULL`, v.user, kind, due); err != nil {
+		return due, err
+	}
+	notice := "vault_removal_waiting"
+	if kind == "account" {
+		notice = "account_deletion_waiting"
+	}
+	return due, leaveNotice(ctx, tx, v.user, notice, map[string]string{"due": due.Format(time.RFC3339)})
+}
+
+// MayDeleteAccount is asked by Accounts before it deletes someone.
+func (s *Service) MayDeleteAccount(ctx context.Context, user, token string) (bool, error) {
+	v, err := scanVault(s.db.QueryRow(ctx, `SELECT `+vaultColumns+` FROM vault.vault v WHERE v.user_id = $1`, user))
+	if err != nil || v == nil {
+		return err == nil, err
+	}
+	if token != "" {
+		return true, checkToken(v, token)
+	}
+	if v.heldUntil != nil && v.heldUntil.After(time.Now()) {
+		return false, errHeld()
+	}
+	return false, nil
+}
+
+// DeleteAccountLater is asked by Accounts when the device can't show that it has the key.
+func (s *Service) DeleteAccountLater(ctx context.Context, user string) (due time.Time, err error) {
+	err = s.inOneStep(ctx, user, func(tx pgx.Tx, v *vaultRow) (err error) {
+		if v == nil {
+			return platform.TryAgain("TRY_AGAIN", "Something changed meanwhile. Please try again", time.Second)
+		}
+		due, err = letWait(ctx, tx, v, "account")
+		return err
+	})
+	if err == nil {
+		s.notify()
+	}
+	return due, err
+}
+
+// byKey finds a vault for a device that is signed out: by its id and the write token. An unknown
+// vault and a wrong token look the same.
+func (s *Service) byKey(r *http.Request, fn func(tx pgx.Tx, v *vaultRow) error) error {
+	ctx := r.Context()
+	id, ok := readUUID(r.Header.Get("Vault-Id"))
+	return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		var v *vaultRow
+		if ok {
+			var err error
+			if v, err = lockVault(ctx, tx, `vault_id = $1`, id); err != nil {
+				return err
+			}
+		}
+		if err := checkToken(v, r.Header.Get(tokenHeader)); err != nil {
+			return err
+		}
+		return fn(tx, v)
+	})
+}
+
+func (s *Service) readRemoval(w http.ResponseWriter, r *http.Request) error {
+	answer := struct {
+		RemovalDue *platform.Time `json:"removalDue"`
+		Kind       string         `json:"kind,omitempty"`
+	}{}
+	err := s.byKey(r, func(tx pgx.Tx, v *vaultRow) error {
+		if v.removalDue == nil {
+			return nil
+		}
+		answer.RemovalDue = platform.TimeOrNull(v.removalDue)
+		return tx.QueryRow(r.Context(), `SELECT kind FROM vault.removal WHERE user_id = $1`, v.user).Scan(&answer.Kind)
+	})
+	if err != nil {
+		return err
+	}
+	return platform.OK(w, answer, "")
+}
+
+// stopRemoval stops what is waiting. If something was, a removal without the key is refused for 30
+// days, or whoever is in the mailbox would simply ask again.
+func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	stopped := false
+	err := s.byKey(r, func(tx pgx.Tx, v *vaultRow) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM vault.removal WHERE user_id = $1`, v.user)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		stopped = true
+		until := time.Now().UTC().Add(holdAfter)
+		if _, err := tx.Exec(ctx, `UPDATE vault.vault SET removal_held_until = $2 WHERE user_id = $1`, v.user, until); err != nil {
+			return err
+		}
+		if err := journal(ctx, tx, v.user, "removal_stopped", map[string]any{"held_until": until.Format(time.RFC3339)}); err != nil {
+			return err
+		}
+		return leaveNotice(ctx, tx, v.user, "removal_stopped", nil)
+	})
+	if err != nil {
+		return err
+	}
+	if stopped {
+		s.notify()
+	}
+	return platform.OK(w, nil, "")
+}
+
+// RemoveDue is a job: it removes what has waited long enough. Not only the date counts: the notice
+// must have been handed over at least seven days ago.
+func (s *Service) RemoveDue(ctx context.Context) error {
+	const ready = `due_at <= now() AND notified_at <= now() - interval '7 days' + interval '1 hour'`
+	rows, err := s.db.Query(ctx, `SELECT user_id FROM vault.removal WHERE `+ready)
+	if err != nil {
+		return err
+	}
+	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, user := range users {
+		err := s.inOneStep(ctx, user, func(tx pgx.Tx, v *vaultRow) error {
+			// Look again under the lock: it may have been stopped a moment ago.
+			var kind string
+			err := tx.QueryRow(ctx, `SELECT kind FROM vault.removal WHERE user_id = $1 AND `+ready, user).Scan(&kind)
+			if err == pgx.ErrNoRows || v == nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if kind == "account" {
+				_, err = tx.Exec(ctx, `SELECT accounts.delete_user($1)`, user)
+				return err
+			}
+			return removeVault(ctx, tx, v, true)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if len(users) > 0 {
+		s.log.Info("removals done", "count", len(users))
+		s.notify()
+	}
+	var late int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM vault.removal WHERE notified_at IS NULL AND requested_at < now() - interval '1 day'`).Scan(&late); err != nil {
+		return err
+	}
+	if late > 0 {
+		s.log.Error("removals wait because their notice can't be sent", "count", late)
+	}
+	return nil
+}

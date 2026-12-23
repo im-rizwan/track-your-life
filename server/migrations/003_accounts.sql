@@ -25,6 +25,8 @@ BEGIN
     RETURN false;
   END IF;
   INSERT INTO mail.outbox (to_address, kind) VALUES (address, 'account_deleted');
+  -- The earlier rows hold an email or a password's hash, and a restore needs only this last one.
+  DELETE FROM platform.journal WHERE user_id = who;
   INSERT INTO platform.journal (user_id, kind) VALUES (who, 'account_deleted');
   RETURN true;
 END $$;
