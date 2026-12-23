@@ -517,8 +517,8 @@ func (g *game) check(right, late, wrong *life, notes string) {
 				wishes = append(wishes, struct{ was, is wish }{w, wishes[i].is})
 			}
 		}
-		for _, w := range wishes {
-			ended := w.was.What == "vault" && got == "" || w.was.What == p.Email || last(id, "moves to", "dropped").at.After(w.was.AskedAt) && !slices.Contains([]string{"vault", "account"}, w.was.What)
+		for i, w := range wishes {
+			ended := w.was.What == "vault" && got == "" || w.was.What == p.Email || i < 2 && last(id, "moves to", "dropped").at.After(w.was.AskedAt) && !slices.Contains([]string{"vault", "account"}, w.was.What)
 			if w.was.User != "" && w.is.User == "" && !ended && !isNamed(p.Email) {
 				g.wrong("what %s wanted (%s) is dropped, and nothing says so\n%s", id, w.was.What, notes)
 			}

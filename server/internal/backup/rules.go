@@ -271,6 +271,7 @@ func decide(here, there *side, common time.Time) *result {
 	removals, addresses := map[string]wish{}, map[string]wish{}
 	var dropped []string
 	// Whoever ended a wish knew of it, unless it was asked for in the other database after the two had parted.
+	// A wish that both had was announced once more when the wrong copy came back.
 	unknown := func(s *side, w wish) bool { return s == there || w.AskedAt.After(common) }
 	for _, s := range []*side{here, there} {
 		for id, w := range s.removal {
@@ -290,11 +291,12 @@ func decide(here, there *side, common time.Time) *result {
 		}
 		for id, w := range s.address {
 			p := final[id]
-			if p == nil || w.What == p.Email || newest["email_changed "+id].CreatedAt.After(w.AskedAt) || newest["email_change_dropped "+id].CreatedAt.After(w.AskedAt) {
+			if p == nil || w.What == p.Email {
 				continue
 			}
-			if held(id) {
-				if unknown(s, w) {
+			ended := newest["email_changed "+id].CreatedAt.After(w.AskedAt) || newest["email_change_dropped "+id].CreatedAt.After(w.AskedAt)
+			if ended || held(id) {
+				if unknown(s, w) && (s == here || !ended) {
 					dropped = append(dropped, p.Email+", who wanted another address")
 				}
 				continue
@@ -348,7 +350,7 @@ func decide(here, there *side, common time.Time) *result {
 	r.say(len(r.removal)+len(r.address), "%d wishes to erase, to delete or to change an address are waiting. Their 14 days begin again, with a new notice.", nil)
 	r.say(len(left), "CHECK: %d accounts signed up since with an address that another account has. They are NOT taken over. If it is one person with two accounts, their entries are on their phone. Write to:", left)
 	r.say(len(kept), "CHECK: %d accounts keep their address from the copy, because the newer one belongs to another account now. Write to both addresses:", kept)
-	r.say(len(dropped), "CHECK: %d things that people asked for in one of the two don't hold, because in the other they stopped it or have another vault. They were told that it would happen, or that it had. Write to:", dropped)
+	r.say(len(dropped), "CHECK: %d things that people asked for in one of the two don't hold, because in the other they stopped it, or have another vault or address. They were told that it would happen, or that it had. Write to:", dropped)
 	r.say(len(usedAgain), "CHECK: %d accounts had been deleted before this copy, and were used again on the wrong one. They stay deleted. Write to:", usedAgain)
 	return r
 }
