@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"context"
 	"time"
 
 	"muhasabah/server/internal/platform"
@@ -13,7 +14,7 @@ import (
 // takes no new entries meanwhile. Temporary: goes away with the old server.
 //
 //	open ── frozen (one hour) ── moved
-//	  └────────┘ └──── open ──────┘
+//	  └────────┘ └──── back ──────┘
 
 const freezeTTL = time.Hour
 
@@ -35,7 +36,7 @@ func (m *moveRow) ended() bool {
 }
 
 func (m *moveRow) answer() moveAnswer {
-	if m == nil || m.ended() { // a freeze ends by itself, so a phone that dies halfway locks nobody out
+	if m == nil || m.state == "back" || m.ended() { // a freeze ends by itself, so a phone that dies halfway locks nobody out
 		return moveAnswer{State: "open"}
 	}
 	a := moveAnswer{State: m.state, FreezeID: m.freezeID, CopiesDeleted: m.copies != nil}
@@ -43,6 +44,13 @@ func (m *moveRow) answer() moveAnswer {
 		a.FrozenUntil = platform.TimeOrNull(m.until)
 	}
 	return a
+}
+
+func (m *moveRow) forJournal() string {
+	if m == nil {
+		return "open"
+	}
+	return m.state
 }
 
 const moveColumns = `SELECT state, freeze_id::text, frozen_at, frozen_until, copies_deleted_at FROM move.account WHERE user_id = $1`
@@ -106,7 +114,7 @@ func (s *Service) putMove(c *call) error {
 		if after, err = scanMove(tx.QueryRow(ctx, moveColumns, c.user)); err != nil {
 			return err
 		}
-		return journal(ctx, tx, c.user, "move_state", map[string]any{"state": after.answer().State})
+		return journal(ctx, tx, c.user, "move_state", map[string]any{"state": after.forJournal()})
 	})
 	if err != nil {
 		return err
@@ -140,11 +148,11 @@ func (s *Service) freeze(c *call, tx pgx.Tx, _ *vaultRow, m *moveRow, freeze str
 		switch {
 		case m.state == "moved":
 			return platform.Conflict("ALREADY_MOVED", "This account has already moved")
-		case same && m.ended():
+		case same && (m.ended() || m.state == "back"):
 			return errFreezeEnded()
 		case same:
 			return nil
-		case !m.ended():
+		case m.state == "frozen" && !m.ended():
 			return errOtherFreeze()
 		}
 	}
@@ -162,6 +170,9 @@ func (s *Service) finishMove(c *call, tx pgx.Tx, v *vaultRow, m *moveRow, freeze
 		return err
 	}
 	if m == nil {
+		return errFreezeEnded()
+	}
+	if m.state == "back" {
 		return errFreezeEnded()
 	}
 	if m.freezeID == nil || *m.freezeID != freeze {
@@ -182,7 +193,7 @@ func (s *Service) finishMove(c *call, tx pgx.Tx, v *vaultRow, m *moveRow, freeze
 
 // reopen gives up a move, or goes back after one.
 func (s *Service) reopen(c *call, tx pgx.Tx, v *vaultRow, m *moveRow, freeze string) error {
-	if m == nil {
+	if m == nil || m.state == "back" {
 		return nil
 	}
 	if m.state == "moved" {
@@ -192,6 +203,9 @@ func (s *Service) reopen(c *call, tx pgx.Tx, v *vaultRow, m *moveRow, freeze str
 		if m.copies != nil {
 			return platform.Conflict("COPIES_DELETED", "The readable copies are gone, so there is no way back")
 		}
+		// The vault stays. The row says that this account may send readable entries again, by its own wish.
+		_, err := tx.Exec(c.ctx(), `UPDATE move.account SET state = 'back', freeze_id = NULL WHERE user_id = $1`, c.user)
+		return err
 	} else {
 		if err := needsFreezeID(freeze); err != nil {
 			return err
@@ -213,4 +227,36 @@ func (s *Service) reopen(c *call, tx pgx.Tx, v *vaultRow, m *moveRow, freeze str
 	}
 	_, err := tx.Exec(c.ctx(), `DELETE FROM move.account WHERE user_id = $1`, c.user)
 	return err
+}
+
+// MayPassOn is asked before a request about readable entries goes to the old server. An account with a
+// vault never sends a readable entry again: its entries are locked, and nothing may go round that.
+//
+// Three cases still pass: no vault yet, a move that isn't finished (reading only, while it is frozen),
+// and an account that went back after its move.
+func (s *Service) MayPassOn(ctx context.Context, user string, reads bool) error {
+	var state *string
+	var until *time.Time
+	var hasVault, filledByMove bool
+	err := s.db.QueryRow(ctx, `SELECT m.state, m.frozen_until, v.user_id IS NOT NULL, coalesce(v.created_at >= m.frozen_at, false)
+		FROM (SELECT $1::text AS user_id) who LEFT JOIN move.account m USING (user_id) LEFT JOIN vault.vault v USING (user_id)`, user).
+		Scan(&state, &until, &hasVault, &filledByMove)
+	if err != nil {
+		return err
+	}
+	moved := platform.TryAgain("ACCOUNT_MOVED", "This account's entries are locked now. Please update the app. Your entries are kept on your device until then.", time.Hour)
+	switch {
+	case state != nil && *state == "back":
+		return nil
+	case state != nil && *state == "moved":
+		return moved
+	case state != nil && *state == "frozen" && until.After(time.Now()):
+		if reads {
+			return nil
+		}
+		return platform.TryAgain("ACCOUNT_MOVING", "This account is being moved. Please try again in a few minutes.", time.Minute)
+	case hasVault && !filledByMove:
+		return moved
+	}
+	return nil
 }

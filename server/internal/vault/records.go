@@ -167,6 +167,9 @@ func checkChanges(list []changeBody) ([]change, error) {
 		if x.box, err = base64.StdEncoding.Strict().DecodeString(*b.Box); err != nil || !boxSizes[len(x.box)] {
 			return nil, wrong("box", "Must be 4,096, 16,384 or 65,536 bytes in base64")
 		}
+		if !looksLocked(x.box) {
+			return nil, wrong("box", "Is not locked")
+		}
 		x.digest = sha256.Sum256(x.box)
 		total += len(x.box)
 	}

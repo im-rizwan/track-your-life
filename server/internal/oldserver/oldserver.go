@@ -22,13 +22,21 @@ import (
 var passedOn = regexp.MustCompile(`^/api/v1/(tracking|customization|routine|prayer-times|reference|users/profile|users/onboarding)(/[A-Za-z0-9_-]+)*$`)
 
 // Tokens checks an access token without the database.
-type Tokens interface{ CheckToken(*http.Request) error }
+type Tokens interface {
+	CheckToken(*http.Request) error
+	AccountOf(*http.Request) string
+}
+
+// Vault says whether an account may still send and read readable entries.
+type Vault interface {
+	MayPassOn(ctx context.Context, user string, reads bool) error
+}
 
 // The old server sleeps when nobody uses it, and takes about a minute to wake up.
 const patience = 110 * time.Second
 
 // Routes passes the list on, or, once there is no old server any more, tells old apps to update.
-func Routes(web *platform.Web, tokens Tokens) error {
+func Routes(web *platform.Web, tokens Tokens, vault Vault) error {
 	// Without this, Go would answer the bare address with a redirect.
 	web.Handle("/api/v1", func(w http.ResponseWriter, r *http.Request) error {
 		platform.NotFoundPage(w, r)
@@ -95,6 +103,10 @@ func Routes(web *platform.Web, tokens Tokens) error {
 		platform.Info(r).Pattern = r.Method + " /api/v1/" + m[1] + "/… (passed on)"
 		// Everything on the list needs a session. A request without one shouldn't wake a sleeping server.
 		if err := tokens.CheckToken(r); err != nil {
+			return err
+		}
+		reads := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if err := vault.MayPassOn(r.Context(), tokens.AccountOf(r), reads); err != nil {
 			return err
 		}
 		if r.ContentLength > platform.MaxBody {

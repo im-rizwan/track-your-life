@@ -6,9 +6,9 @@ CREATE TABLE vault.vault (
   vault_id            uuid   NOT NULL UNIQUE,        -- chosen by the app, never changes
   version             int    NOT NULL DEFAULT 1,     -- goes up with every change to this row by the app
   key_number          int    NOT NULL CHECK (key_number >= 1),
-  recovery_wrap       bytea  NOT NULL CHECK (octet_length(recovery_wrap) BETWEEN 1 AND 256),
-  id_wrap             bytea  NOT NULL CHECK (octet_length(id_wrap) BETWEEN 1 AND 256),
-  previous_wrap       bytea  CHECK (octet_length(previous_wrap) BETWEEN 1 AND 256),
+  recovery_wrap       bytea  NOT NULL CHECK (octet_length(recovery_wrap) BETWEEN 61 AND 256),
+  id_wrap             bytea  NOT NULL CHECK (octet_length(id_wrap) BETWEEN 61 AND 256),
+  previous_wrap       bytea  CHECK (octet_length(previous_wrap) BETWEEN 61 AND 256),
   write_token_hash    bytea  NOT NULL CHECK (octet_length(write_token_hash) = 32),
   previous_token_hash bytea  CHECK (octet_length(previous_token_hash) = 32),  -- only to answer KEY_REPLACED
   last_revision       bigint NOT NULL DEFAULT 0,     -- one counter for the account, given out under this row's lock
@@ -69,7 +69,7 @@ ALTER TABLE vault.older ALTER COLUMN box SET STORAGE EXTERNAL;
 CREATE TABLE vault.transfer (
   user_id    text  NOT NULL REFERENCES vault.vault(user_id) ON DELETE CASCADE,
   id         bytea NOT NULL CHECK (octet_length(id) = 16),
-  box        bytea NOT NULL CHECK (octet_length(box) BETWEEN 1 AND 256),
+  box        bytea NOT NULL CHECK (octet_length(box) BETWEEN 61 AND 256),
   expires_at timestamptz NOT NULL,
   PRIMARY KEY (user_id, id)
 );

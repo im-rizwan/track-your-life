@@ -85,7 +85,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		return nil, err
 	}
 	same.Routes(web)
-	if err := oldserver.Routes(web, people); err != nil {
+	if err := oldserver.Routes(web, people, locked); err != nil {
 		a.Close()
 		return nil, err
 	}

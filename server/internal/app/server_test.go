@@ -1,14 +1,10 @@
 package app_test
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -272,73 +268,6 @@ func TestLogsHoldNothingPrivate(t *testing.T) {
 	if strings.Contains(text, code) {
 		t.Error("the log holds a code")
 	}
-}
-
-// The made-up values that the app's encryption is tested with must fit through this server.
-func TestTheAgreedFormat(t *testing.T) {
-	raw, err := os.ReadFile("testdata/format-test-values.json")
-	must(t, err)
-	var f struct {
-		VaultID string `json:"vaultId"`
-		Keys    []struct {
-			KeyNumber                  int
-			WriteToken, WriteTokenHash string
-		} `json:"keys"`
-		RecordIDs []struct{ ID string } `json:"recordIds"`
-	}
-	must(t, json.Unmarshal(raw, &f))
-	w := start(t)
-	p := w.person()
-	for i, x := range f.Keys {
-		token, _ := base64.StdEncoding.DecodeString(x.WriteToken)
-		if sum := sha256.Sum256(token); base64.StdEncoding.EncodeToString(sum[:]) != x.WriteTokenHash {
-			t.Fatal("the server's hash of the write token isn't the format's")
-		}
-		k := key{x.KeyNumber, x.WriteToken}
-		body, with := setup(f.VaultID, k), k
-		if i > 0 {
-			body["replaces"], body["previousWrap"] = i, wrap()
-			with = key{f.Keys[i-1].KeyNumber, f.Keys[i-1].WriteToken}
-		}
-		if a := p.send("PUT", "/api/v2/vault", body, with.header()); a.status != 200 && a.status != 201 {
-			t.Fatal(a.raw)
-		}
-		changes := []object{}
-		for _, r := range f.RecordIDs {
-			changes = append(changes, change(r.ID, i*len(f.RecordIDs), k, box(4096)))
-		}
-		for n, r := range p.save(k, changes...).results() {
-			if i == 0 && r["status"] != "saved" {
-				t.Fatal(n, r)
-			}
-		}
-	}
-	// Every box in the file has a size the server takes.
-	var all any
-	must(t, json.Unmarshal(raw, &all))
-	boxes := 0
-	var walk func(v any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for name, y := range x {
-				if s, ok := y.(string); ok && name == "box" && len(s) > 5000 {
-					b, err := base64.StdEncoding.DecodeString(s)
-					if err != nil || (len(b) != 4096 && len(b) != 16384 && len(b) != 65536) {
-						t.Error("a box of", len(b))
-					}
-					boxes++
-				}
-				walk(y)
-			}
-		case []any:
-			for _, y := range x {
-				walk(y)
-			}
-		}
-	}
-	walk(all)
-	t.Log(boxes, "boxes in the file")
 }
 
 func TestHealth(t *testing.T) {

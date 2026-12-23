@@ -72,7 +72,7 @@ func (s *Web) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			if problem == http.ErrAbortHandler { // the connection broke while passing an answer on
 				panic(problem)
 			}
-			s.Log.Error("crash", "request", info.ID, "pattern", info.Pattern, "where", string(debug.Stack()))
+			s.Log.Error("crash", "request", info.logID(), "pattern", info.Pattern, "where", string(debug.Stack()))
 			if w.status == 0 {
 				WriteProblem(w, NewProblem(500, "INTERNAL_SERVER_ERROR", "An unexpected error occurred. Please try again later."))
 			}
@@ -99,6 +99,17 @@ func (s *Web) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	s.Mux.ServeHTTP(w, r)
 }
 
+// logID is the request's number for the log. An app may choose the number, and then only a real UUID is
+// written down, because anything else could be text that doesn't belong in a log.
+func (r *Request) logID() string {
+	if uuidShape.MatchString(r.ID) {
+		return r.ID
+	}
+	return "chosen by the app"
+}
+
+var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
 func (s *Web) logRequest(r *http.Request, info *Request, status int, took time.Duration) {
 	if info.Pattern == "GET /health" || info.Pattern == "GET /api/v1/health" {
 		return
@@ -110,7 +121,7 @@ func (s *Web) logRequest(r *http.Request, info *Request, status int, took time.D
 	case status >= 400:
 		level = slog.LevelWarn
 	}
-	args := []any{"request", info.ID, "pattern", info.Pattern, "status", status, "ms", took.Milliseconds()}
+	args := []any{"request", info.logID(), "pattern", info.Pattern, "status", status, "ms", took.Milliseconds()}
 	if info.Note != "" {
 		args = append(args, "why", info.Note)
 	}

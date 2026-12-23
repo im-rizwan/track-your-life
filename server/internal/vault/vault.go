@@ -174,12 +174,6 @@ func readID(s string) ([]byte, bool) {
 
 func writeID(id []byte) string { return base64.RawURLEncoding.EncodeToString(id) }
 
-// readWrap reads a wrapped key: 61 bytes today, at most 256.
-func readWrap(s string) ([]byte, bool) {
-	raw, err := base64.StdEncoding.Strict().DecodeString(s)
-	return raw, err == nil && len(raw) >= 1 && len(raw) <= 256
-}
-
 func pathID(r *http.Request) ([]byte, error) {
 	id, ok := readID(r.PathValue("id"))
 	if !ok {

@@ -41,7 +41,7 @@ func (s *Service) leaveTransfer(c *call) error {
 	}
 	box, ok := readWrap(*body.Box)
 	if !ok {
-		return platform.FieldProblem("box", "Must be 1 to 256 bytes in base64")
+		return platform.FieldProblem("box", "Must be a wrapped key: 61 to 256 bytes in base64")
 	}
 	ctx := c.ctx()
 	expires := time.Now().UTC().Add(transferTTL)

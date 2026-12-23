@@ -187,9 +187,9 @@ var again = map[string][]string{
 		`UPDATE "User" u SET email = j.state->>'email', "isEmailVerified" = true FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
 	},
 	"move_state": {
-		`DELETE FROM move.account m USING platform.journal j WHERE j.id = $1 AND m.user_id = j.user_id AND j.state->>'state' <> 'moved'`,
-		`INSERT INTO move.account (user_id, state, moved_at) SELECT j.user_id, 'moved', j.created_at FROM platform.journal j JOIN "User" u ON u.id = j.user_id
-			WHERE j.id = $1 AND j.state->>'state' = 'moved' ON CONFLICT (user_id) DO UPDATE SET state = 'moved', moved_at = excluded.moved_at, frozen_until = NULL`,
+		`DELETE FROM move.account m USING platform.journal j WHERE j.id = $1 AND m.user_id = j.user_id AND j.state->>'state' NOT IN ('moved', 'back')`,
+		`INSERT INTO move.account (user_id, state, moved_at) SELECT j.user_id, j.state->>'state', j.created_at FROM platform.journal j JOIN "User" u ON u.id = j.user_id
+			WHERE j.id = $1 AND j.state->>'state' IN ('moved', 'back') ON CONFLICT (user_id) DO UPDATE SET state = excluded.state, moved_at = excluded.moved_at, frozen_until = NULL`,
 	},
 	"copies_deleted": {
 		`UPDATE move.account m SET copies_deleted_at = j.created_at FROM platform.journal j WHERE j.id = $1 AND m.user_id = j.user_id`,

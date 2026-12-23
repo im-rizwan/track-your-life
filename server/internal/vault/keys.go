@@ -94,10 +94,10 @@ func (b vaultWrite) check() (w wanted, err error) {
 		return w, platform.FieldProblem("keyNumber", "Must be at least 1")
 	}
 	if w.recoveryWrap, ok = readWrap(*b.RecoveryWrap); !ok {
-		return w, platform.FieldProblem("recoveryWrap", "Must be 1 to 256 bytes in base64")
+		return w, platform.FieldProblem("recoveryWrap", "Must be a wrapped key: 61 to 256 bytes in base64")
 	}
 	if w.idWrap, ok = readWrap(*b.IDWrap); !ok {
-		return w, platform.FieldProblem("idWrap", "Must be 1 to 256 bytes in base64")
+		return w, platform.FieldProblem("idWrap", "Must be a wrapped key: 61 to 256 bytes in base64")
 	}
 	var previous *string
 	if json.Unmarshal(b.PreviousWrap, &previous) != nil {
@@ -105,7 +105,7 @@ func (b vaultWrite) check() (w wanted, err error) {
 	}
 	if previous != nil {
 		if w.previousWrap, ok = readWrap(*previous); !ok {
-			return w, platform.FieldProblem("previousWrap", "Must be 1 to 256 bytes in base64")
+			return w, platform.FieldProblem("previousWrap", "Must be a wrapped key: 61 to 256 bytes in base64")
 		}
 	}
 	w.tokenHash, err = base64.StdEncoding.Strict().DecodeString(*b.WriteTokenHash)
