@@ -165,7 +165,7 @@ func (s *Web) cors(w http.ResponseWriter, r *http.Request) bool {
 	}
 	Info(r).Pattern = "OPTIONS"
 	h.Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
-	h.Set("Access-Control-Allow-Headers", "Content-Type,Authorization,Idempotency-Key,X-Request-ID,Vault-Write-Token,Vault-Id,If-None-Match")
+	h.Set("Access-Control-Allow-Headers", "Content-Type,Authorization,Idempotency-Key,X-Request-ID,Vault-Write-Token,Vault-Id,Vault-After,Vault-Record,Vault-Transfer,If-None-Match")
 	h.Set("Access-Control-Max-Age", "86400")
 	w.WriteHeader(http.StatusNoContent)
 	return true

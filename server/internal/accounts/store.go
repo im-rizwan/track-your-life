@@ -107,17 +107,84 @@ func setPassword(ctx context.Context, db database, user *User, newHash string, v
 	return updated, journal(ctx, db, user.ID, "password_changed", map[string]any{"password": newHash})
 }
 
-func setEmail(ctx context.Context, db database, id, email string) error {
-	_, err := db.Exec(ctx, `UPDATE accounts.account SET email = $2, email_verified = true, updated_at = $3 WHERE id = $1`, id, email, now())
+// setEmail changes the address. The old one is told, in the same step, in case it wasn't its owner who
+// did this. A change that was waiting is off.
+func setEmail(ctx context.Context, db database, user *User, email string) error {
+	if _, err := db.Exec(ctx, `UPDATE accounts.account SET email = $2, email_verified = true, updated_at = $3 WHERE id = $1`, user.ID, email, now()); err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM accounts.email_change WHERE user_id = $1`, user.ID); err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO mail.outbox (user_id, to_address, kind) VALUES ($1, $2, 'email_changed')`, user.ID, user.Email); err != nil {
+		return err
+	}
+	return journal(ctx, db, user.ID, "email_changed", map[string]any{"email": email})
+}
+
+const emailWait = 14 * 24 * time.Hour
+
+// letEmailWait notes a change of address for later, with a notice to the present address. Asking again
+// for the same address doesn't move the date. Another address starts its own wait.
+func letEmailWait(ctx context.Context, db database, userID, email string) (due time.Time, err error) {
+	err = db.QueryRow(ctx, `SELECT due_at FROM accounts.email_change WHERE user_id = $1 AND new_email = $2`, userID, email).Scan(&due)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return due, err
+	}
+	due = time.Now().UTC().Add(emailWait).Truncate(time.Second)
+	if _, err := db.Exec(ctx, `INSERT INTO accounts.email_change (user_id, new_email, due_at) VALUES ($1, $2, $3)
+		ON CONFLICT (user_id) DO UPDATE SET new_email = $2, due_at = $3, requested_at = now(), notified_at = NULL`, userID, email, due); err != nil {
+		return due, err
+	}
+	_, err = db.Exec(ctx, `INSERT INTO mail.outbox (user_id, kind, params) VALUES ($1, 'email_change_waiting', $2)`, userID, map[string]string{"due": due.Format(time.RFC3339)})
+	return due, err
+}
+
+// ChangeWaitingEmails is a job: it changes the addresses that have waited long enough. Taking the row
+// away and changing the address is one step, so a device that stops it at the same moment either
+// stops it or comes too late, never half of each.
+func (s *Service) ChangeWaitingEmails(ctx context.Context) error {
+	const ready = `due_at <= now() AND notified_at <= now() - interval '14 days' + interval '1 hour'`
+	rows, err := s.db.Query(ctx, `SELECT user_id FROM accounts.email_change WHERE `+ready)
 	if err != nil {
 		return err
 	}
-	return journal(ctx, db, id, "email_changed", map[string]any{"email": email})
+	users, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range users {
+		err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+			var email string
+			err := tx.QueryRow(ctx, `DELETE FROM accounts.email_change WHERE user_id = $1 AND `+ready+` RETURNING new_email`, id).Scan(&email)
+			if errors.Is(err, pgx.ErrNoRows) { // stopped a moment ago
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			user, err := userByID(ctx, tx, id)
+			if err != nil || user == nil {
+				return err
+			}
+			return setEmail(ctx, tx, user, email)
+		})
+		if platform.IsDuplicate(err) { // somebody signed up with that address meanwhile
+			_, err = s.db.Exec(ctx, `DELETE FROM accounts.email_change WHERE user_id = $1`, id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if len(users) > 0 {
+		s.codes.Wake()
+	}
+	return nil
 }
 
 // journal notes a change that a restore from a backup must not undo.
 func journal(ctx context.Context, db database, id, kind string, state map[string]any) error {
-	_, err := db.Exec(ctx, `INSERT INTO platform.journal (user_id, kind, state) VALUES ($1, $2, $3)`, id, kind, state)
+	_, err := db.Exec(ctx, `SELECT platform.note($1, $2, $3)`, id, kind, state)
 	return err
 }
 

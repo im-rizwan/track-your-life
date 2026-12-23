@@ -7,10 +7,14 @@ info:
 
     The `/v1` requests are those of the first server, with the same answers, except that `user` no longer holds a name, age, birth date or place: those lie locked in the vault. The `/v2` requests are new. The server starts on an empty database.
 
-    - **Answers** use today's envelope: `{ success, data, message? }`, or `{ success: false, error: { code, message, details? } }`.
-    - **Limits:** today's, unchanged. Strict ones (codes, passwords, emails, sign-ups) are counted in the database, so two copies of the server share them. The general limit (600 requests in 15 minutes for one account, 1,500 for one address when signed out) is counted by each copy.
-    - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v2/records/{id}/older`), not the address.
+    - **Answers** use one envelope: `{ success, data, message? }`, or `{ success: false, error: { code, message, details? } }`.
+    - **Limits:** strict ones (codes, passwords, emails, sign-ups) are counted in the database, so two copies of the server share them. The general limit (600 requests in 15 minutes for one account, 1,500 for one address when signed out) is counted by each copy.
+    - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v2/records/older`), not the address with its values.
     - **`Idempotency-Key`** is accepted and ignored on the requests listed here, because repeating any of them is safe.
+    - **No ids or cursors in an address.** The hosting company writes every address into its own log. They go in the headers `Vault-Record`, `Vault-Transfer` and `Vault-After`.
+    - **No times beside records.** The server keeps the day of a save, not the time. `revision` still shows how often an account saves.
+    - **The password is asked again** for a new account key and for starting again (403 `PASSWORD_REQUIRED` or `INVALID_PASSWORD`). Five wrong ones in 15 minutes, wherever they are tried, and then 429.
+    - **What waits, waits 14 days:** erasing the vault, deleting the account or changing the email address without the write token. It counts from the moment the notice was really sent. Any device with the key can stop it.
     - **Never kept by a browser or a phone:** answers about a person carry `Cache-Control: no-store` and no `ETag`.
     - **Older versions of the app** sent readable entries to `/v1/tracking`, `/v1/customization`, `/v1/routine`, `/v1/prayer-times`, `/v1/reference`, `/v1/users/profile` and `/v1/users/onboarding`. Those are gone. Reads get 410 `APP_TOO_OLD`, changes get 503 `APP_TOO_OLD` with `Retry-After`. Nothing sent there is read or kept.
     - **Nothing readable is taken.** `/v2` requests refuse a field that isn't described here, a box that plainly isn't locked, and a key that isn't wrapped (422).
@@ -162,9 +166,8 @@ paths:
       summary: Resend email verification OTP
       description: Send a new verification OTP to the user's email address. Always responds 200 with the same message,
         whether or not the email exists or is already verified, so account existence is not revealed. Codes expire
-        after 10 minutes; at most 5 code emails per email address per 15 minutes. **One change from today:** if
-        the email cannot be sent, the answer is still this 200, and the failure is only logged and alerted. Today
-        it is a 503, but only for addresses that have an account, which gives them away.
+        after 10 minutes; at most 5 code emails per email address per 15 minutes. If the email cannot be sent, the answer is still
+        this 200, and the failure is only logged.
       requestBody:
         required: true
         content:
@@ -281,9 +284,8 @@ paths:
       tags:
       - Accounts
       summary: Initiate password reset
-      description: Send password reset OTP to user's email **One change from today:** if the email cannot be sent,
-        the answer is still this 200, and the failure is only logged and alerted. Today it is a 503, but only for
-        addresses that have an account, which gives them away.
+      description: Send password reset OTP to user's email If the email cannot be sent, the answer is still
+        this 200, and the failure is only logged.
       requestBody:
         required: true
         content:
@@ -329,9 +331,8 @@ paths:
       tags:
       - Accounts
       summary: Resend password reset OTP
-      description: Send a new password reset OTP to the user's email **One change from today:** if the email cannot
-        be sent, the answer is still this 200, and the failure is only logged and alerted. Today it is a 503, but
-        only for addresses that have an account, which gives them away.
+      description: Send a new password reset OTP to the user's email If the email cannot be sent, the answer is still
+        this 200, and the failure is only logged.
       requestBody:
         required: true
         content:
@@ -789,8 +790,7 @@ paths:
       tags:
       - Accounts
       summary: Get current session
-      description: 'Validate current session token and return user authentication status For an account that has
-        moved, the profile fields (name, age, date of birth, place and so on) are null: they are locked in the vault.'
+      description: Validate current session token and return the account behind it
       security:
       - BearerAuth: []
       responses:
@@ -895,10 +895,10 @@ paths:
       tags:
       - Accounts
       summary: Confirm account deletion with the emailed code
-      description: Deletes the account and everything in it. **One change from today, only for accounts with a vault:**
-        with the write token it happens at once (200). Without it, it happens seven days later (202), an email goes
+      description: Deletes the account and everything in it. For an account with a vault:
+        with the write token it happens at once (200). Without it, it happens 14 days later (202), an email goes
         out first, and `DELETE /v2/vault/removal` stops it, with the key. For 30 days after a device with the key
-        has stopped one, it gets 409 `REMOVAL_HELD`. An account without a vault is deleted at once, as today.
+        has stopped one, it gets 409 `REMOVAL_HELD`. An account without a vault is deleted at once.
       security:
       - BearerAuth: []
       - BearerAuth: []
@@ -952,7 +952,7 @@ paths:
         '413':
           $ref: '#/components/responses/TooLarge'
         '202':
-          description: Will be deleted in seven days
+          description: Will be deleted in 14 days
           content:
             application/json:
               schema:
@@ -1115,9 +1115,13 @@ paths:
       tags:
       - Accounts
       summary: Confirm email change
-      description: Verify OTP and update user email address
+      description: Verify OTP and update user email address. For an account with a vault, with the write token it
+        happens at once (200). Without it, it happens 14 days later (202), the present address is told first, and
+        `DELETE /v2/vault/removal` stops it, with the key. For 30 days after that it gets 409 `REMOVAL_HELD`
       security:
       - BearerAuth: []
+      - BearerAuth: []
+        VaultWriteToken: []
       requestBody:
         required: true
         content:
@@ -1151,6 +1155,25 @@ paths:
                   message:
                     type: string
                     example: Email updated successfully
+        '202':
+          description: Will change in 14 days
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      changeDue:
+                        type: string
+                        format: date-time
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
         '401':
           description: Unauthorized
           content:
@@ -1158,7 +1181,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Email already in use
+          description: Email already in use, or `REMOVAL_HELD`
           content:
             application/json:
               schema:
@@ -1222,12 +1245,14 @@ paths:
         | --- | --- | --- | --- | --- |
         | First setup | null | 1 (see below) | null | not sent |
         | New recovery code | present version | unchanged | unchanged | needed |
-        | New account key | present version | one more | the old key, wrapped by the new one | the **old** token |
+        | New account key | present version | one more | the old key, wrapped by the new one | the **old** token, and `password` |
         | Key change finished | present version | unchanged | null | needed |
 
         - First setup is one step in the database: the first request wins, every other gets 409 `VAULT_EXISTS`. A device that puts back a vault that a restore has lost sends it as it was, so `keyNumber` may be higher than 1 and `previousWrap` may be there. If an answer is lost, the app reads the vault and compares `vaultId` with its own.
         - A new account key is refused with 409 `KEY_CHANGE_UNFINISHED` while `previousWrap` is still there.
         - A key change can only be finished when no current record has an older `keyNumber` (409 `OLD_KEY_IN_USE`). Finishing it also deletes older copies locked with the old key, because nobody could open them any more.
+        - A record that no device can open would block the end of a key change for ever. After asking the person, the app sends its id in `setAside`. The record stays as it is, comes back with `setAside: true`, and is whole again as soon as a device saves it with the present key.
+        - The answer, and `GET /v2/vault` after it, hold exactly what was sent. The app tries the new wraps from there before it says that a code or key was replaced.
         - `vaultId` never changes. One that was removed can't be set up again (409 `VAULT_REMOVED`).
         - `idWrap` must be sent again with a new account key, because the id key is wrapped by the account key. The id key itself never changes.
       security:
@@ -1283,13 +1308,25 @@ paths:
   /v2/vault/removal:
     post:
       operationId: startAgain
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - password
+              properties:
+                password:
+                  type: string
       tags:
       - Vault
       summary: Start again (removes every record, older copy, transfer and wrapped key)
-      description: With the write token, at once. Without it, seven days later, and an email goes out first. Nothing
-        is removed until the notice has really been sent and seven days have passed since. Asking again while one
+      description: With the write token, at once. Without it, 14 days later, and an email goes out first. Nothing
+        is removed until the notice has really been sent and 14 days have passed since. The password is needed either way. Asking again while one
         is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting
-        removal of the vault, and starts seven days of its own. For 30 days after a device with the key has stopped
+        removal of the vault, and starts 14 days of its own. For 30 days after a device with the key has stopped
         a removal, a request without the token gets 409 `REMOVAL_HELD`.
       security:
       - BearerAuth: []
@@ -1368,6 +1405,10 @@ paths:
                         enum:
                         - vault
                         - account
+                      emailChangeDue:
+                        type: string
+                        format: date-time
+                        nullable: true
         '403':
           $ref: '#/components/responses/WriteTokenRefused'
         '429':
@@ -1376,9 +1417,9 @@ paths:
       operationId: stopRemoval
       tags:
       - Vault
-      summary: Stop a waiting removal, of the vault or of the whole account
+      summary: Stop everything that waits, a removal and a change of the email address
       description: Needs the key, not a session. Always the person's own press, never done by the app by itself.
-        If something was waiting, removals without the token are held for 30 days. If nothing was, nothing changes
+        If something was waiting, removals and changes of address without the token are held for 30 days. If nothing was, nothing changes
         and no hold starts. Someone who has lost every key and is blocked by a person who has the phone has to write
         to support.
       security:
@@ -1408,14 +1449,14 @@ paths:
       security:
       - BearerAuth: []
       parameters:
-      - in: query
-        name: after
+      - in: header
+        name: Vault-After
         required: false
         schema:
           type: string
           pattern: ^\d{1,18}$
           default: '0'
-        description: The cursor of the last answer. Leave out to read everything
+        description: The cursor of the last answer. Leave out to read everything. In the address it gets 422
       responses:
         '200':
           description: Records
@@ -1572,7 +1613,7 @@ paths:
           $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
-  /v2/records/{id}/older:
+  /v2/records/older:
     get:
       operationId: olderCopies
       tags:
@@ -1583,8 +1624,8 @@ paths:
       security:
       - BearerAuth: []
       parameters:
-      - in: path
-        name: id
+      - in: header
+        name: Vault-Record
         required: true
         schema:
           $ref: '#/components/schemas/RecordId'
@@ -1608,9 +1649,10 @@ paths:
                           - $ref: '#/components/schemas/Record'
                           - type: object
                             properties:
-                              replacedAt:
+                              replacedOn:
                                 type: string
-                                format: date-time
+                                format: date
+                                description: The day. The server keeps no time beside a record
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1680,13 +1722,6 @@ paths:
           $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
-  /v2/transfers/{id}:
-    parameters:
-    - in: path
-      name: id
-      required: true
-      schema:
-        $ref: '#/components/schemas/RecordId'
     get:
       operationId: collectTransfer
       tags:
@@ -1695,6 +1730,12 @@ paths:
       description: Can be read again until it is confirmed or has expired, so a lost answer doesn't lose the key.
       security:
       - BearerAuth: []
+      parameters:
+      - in: header
+        name: Vault-Transfer
+        required: true
+        schema:
+          $ref: '#/components/schemas/RecordId'
       responses:
         '200':
           description: The locked key
@@ -1735,6 +1776,12 @@ paths:
       summary: The new device has the key, so remove it
       security:
       - BearerAuth: []
+      parameters:
+      - in: header
+        name: Vault-Transfer
+        required: true
+        schema:
+          $ref: '#/components/schemas/RecordId'
       responses:
         '200':
           description: Removed, or already gone
@@ -1825,7 +1872,7 @@ paths:
                         items:
                           type: object
                           additionalProperties: true
-                        description: As today's `/v1/reference/juzz`
+                        description: 1 to 30, each as `{ number }`
                       countries:
                         type: array
                         items:
@@ -2138,6 +2185,9 @@ components:
           type: integer
         box:
           $ref: '#/components/schemas/Box'
+        setAside:
+          type: boolean
+          description: There and true when a key change left it behind because no device could open it
     Change:
       type: object
       additionalProperties: false
@@ -2169,6 +2219,7 @@ components:
       - idWrap
       - previousWrap
       - removalDue
+      - emailChangeDue
       - generation
       - serverTime
       properties:
@@ -2196,6 +2247,11 @@ components:
           format: date-time
           nullable: true
           description: When a waiting removal of the vault or the account happens
+        emailChangeDue:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a change of the email address happens that was asked for without the write token
         generation:
           type: string
           format: uuid
@@ -2239,6 +2295,15 @@ components:
           description: SHA-256 of the write token of this `keyNumber`, base64
           minLength: 44
           maxLength: 44
+        password:
+          type: string
+          description: The account's password. Only for a new account key
+        setAside:
+          type: array
+          maxItems: 250
+          description: Only at the end of a key change. Records with an older key that nobody can open
+          items:
+            $ref: '#/components/schemas/RecordId'
     CatalogueItem:
       type: object
       required:

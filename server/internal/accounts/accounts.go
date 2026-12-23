@@ -19,10 +19,11 @@ import (
 // Vault is what Accounts asks the vault. The program that starts both connects them, so that neither
 // part contains the other.
 type Vault interface {
-	// MayDeleteAccount says whether an account may be deleted now. Without a vault, or with the right
-	// write token, it may. Without the token it has to wait (false). A wrong token is an error.
-	MayDeleteAccount(ctx context.Context, userID, writeToken string) (bool, error)
-	// DeleteAccountLater lets the account wait seven days, and has a notice sent. It gives the day.
+	// MayActNow says whether an account may be deleted, or get another address, now. Without a vault, or
+	// with the right write token, it may. Without the token it has to wait (false). A wrong token, or one
+	// that is missing right after its owner stopped something, is an error.
+	MayActNow(ctx context.Context, userID, writeToken string) (bool, error)
+	// DeleteAccountLater lets the account wait 14 days, and has a notice sent. It gives the day.
 	DeleteAccountLater(ctx context.Context, userID string) (time.Time, error)
 }
 
@@ -197,4 +198,26 @@ func (s *Service) AccountOf(r *http.Request) string {
 		return ""
 	}
 	return claims.UserID
+}
+
+// CheckPassword asks for the password again. Wrong ones count together with every other guess.
+func (s *Service) CheckPassword(ctx context.Context, h http.Header, userID, password string) error {
+	count, err := s.limits.Take(ctx, h, passwordGuesses, userID)
+	if err != nil {
+		return err
+	}
+	user, err := userByID(ctx, s.db, userID)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return platform.Unauthorized("", "User not found")
+	}
+	if right, err := s.gate.matches(ctx, user.password, password); err != nil {
+		return err
+	} else if !right {
+		return platform.Forbidden("INVALID_PASSWORD", "Incorrect password")
+	}
+	count.Settle(ctx, http.StatusOK)
+	return nil
 }

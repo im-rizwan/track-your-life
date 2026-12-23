@@ -52,6 +52,26 @@ CREATE UNLOGGED TABLE accounts.failed_sign_in (
 CREATE INDEX ON accounts.failed_sign_in (who, attempted_at);
 CREATE INDEX ON accounts.failed_sign_in (attempted_at);
 
+-- A change of address that was asked for without the vault's key. It waits, like a removal, and a
+-- device with the key can stop it. Otherwise whoever gets into the mailbox could keep the account.
+CREATE TABLE accounts.email_change (
+  user_id      text PRIMARY KEY REFERENCES accounts.account(id) ON DELETE CASCADE,
+  new_email    text NOT NULL,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  due_at       timestamptz NOT NULL,
+  notified_at  timestamptz                      -- set by Mail when the notice was really handed over
+);
+CREATE INDEX ON accounts.email_change (due_at);
+
+-- What the vault may ask and do about it, for a device that holds the key.
+CREATE FUNCTION accounts.email_change_due(who text) RETURNS timestamptz
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+  AS $$ SELECT due_at FROM accounts.email_change WHERE user_id = who $$;
+CREATE FUNCTION accounts.stop_email_change(who text) RETURNS boolean
+  LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+  AS $$ WITH stopped AS (DELETE FROM accounts.email_change WHERE user_id = who RETURNING 1) SELECT EXISTS (SELECT 1 FROM stopped) $$;
+REVOKE ALL ON FUNCTION accounts.email_change_due(text), accounts.stop_email_change(text) FROM PUBLIC;
+
 -- The one way to delete a person. In one step it also leaves the goodbye notice and the journal row.
 -- The vault's job uses it too, for deletions that had to wait, and has no other right here.
 CREATE FUNCTION accounts.delete_user(gone text) RETURNS boolean
@@ -73,6 +93,8 @@ END $$;
 REVOKE ALL ON FUNCTION accounts.delete_user(text) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA accounts TO accounts_app, vault_app, mail_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON accounts.account, accounts.session, accounts.code, accounts.failed_sign_in TO accounts_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON accounts.account, accounts.session, accounts.code, accounts.failed_sign_in, accounts.email_change TO accounts_app;
 GRANT EXECUTE ON FUNCTION accounts.delete_user(text) TO accounts_app, vault_app;
+GRANT EXECUTE ON FUNCTION accounts.email_change_due(text), accounts.stop_email_change(text) TO vault_app;
 GRANT SELECT (id, email) ON accounts.account TO mail_app;
+GRANT SELECT (user_id, due_at), UPDATE (notified_at) ON accounts.email_change TO mail_app;

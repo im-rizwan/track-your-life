@@ -176,9 +176,11 @@ var again = map[string][]string{
 			FROM platform.journal j JOIN accounts.account u ON u.id = j.user_id CROSS JOIN LATERAL (SELECT j.state AS s) x WHERE j.id = $1
 			ON CONFLICT (user_id) DO UPDATE SET version = excluded.version, key_number = excluded.key_number, recovery_wrap = excluded.recovery_wrap,
 				id_wrap = excluded.id_wrap, write_token_hash = excluded.write_token_hash, previous_token_hash = excluded.previous_token_hash,
-				-- The key change was finished, but records of the key before it are back: keep the way to open them.
-				previous_wrap = coalesce(excluded.previous_wrap, CASE WHEN EXISTS (SELECT 1 FROM vault.record r
-					WHERE r.user_id = v.user_id AND r.key_number < excluded.key_number) THEN v.previous_wrap END)`,
+				previous_wrap = excluded.previous_wrap`,
+		// The key change was finished, but records of the key before it are back: keep the way to open them.
+		`UPDATE vault.vault v SET previous_wrap = decode(j.state->>'last_wrap', 'base64') FROM platform.journal j
+			WHERE j.id = $1 AND v.user_id = j.user_id AND v.previous_wrap IS NULL
+			AND EXISTS (SELECT 1 FROM vault.record r WHERE r.user_id = v.user_id AND r.key_number < v.key_number AND NOT r.set_aside)`,
 	},
 	"password_changed": {
 		`UPDATE accounts.account u SET password = j.state->>'password' FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
@@ -187,6 +189,7 @@ var again = map[string][]string{
 		`UPDATE accounts.account u SET email = j.state->>'email', email_verified = true FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
 	},
 	"removal_stopped": {
+		`DELETE FROM accounts.email_change e USING platform.journal j WHERE j.id = $1 AND e.user_id = j.user_id`,
 		`DELETE FROM vault.removal r USING platform.journal j WHERE j.id = $1 AND r.user_id = j.user_id`,
 		`UPDATE vault.vault v SET removal_held_until = (j.state->>'held_until')::timestamptz FROM platform.journal j WHERE j.id = $1 AND v.user_id = j.user_id`,
 	},
@@ -224,7 +227,7 @@ func playAll(ctx context.Context, tx pgx.Tx) (notes []string, err error) {
 	// The wrap holds only the key right before the present one.
 	var stranded int
 	if err := tx.QueryRow(ctx, `SELECT count(DISTINCT r.user_id) FROM vault.record r JOIN vault.vault v USING (user_id)
-		WHERE r.key_number < v.key_number - 1 OR (r.key_number < v.key_number AND v.previous_wrap IS NULL)`).Scan(&stranded); err != nil {
+		WHERE NOT r.set_aside AND (r.key_number < v.key_number - 1 OR r.key_number < v.key_number AND v.previous_wrap IS NULL)`).Scan(&stranded); err != nil {
 		return nil, err
 	}
 	if stranded > 0 {
@@ -236,9 +239,15 @@ func playAll(ctx context.Context, tx pgx.Tx) (notes []string, err error) {
 // afterwards is needed after every restore, whatever the journal says.
 func afterwards(ctx context.Context, tx pgx.Tx) error {
 	for _, sql := range []string{
-		// Every waiting removal starts its seven days again, with a new notice: its owner may have stopped it.
-		`DELETE FROM mail.outbox WHERE kind IN ('vault_removal_waiting', 'account_deletion_waiting')`,
-		`UPDATE vault.removal SET due_at = date_trunc('milliseconds', now()) + interval '7 days', requested_at = now(), notified_at = NULL`,
+		// Of a vault's locked keys, a password and an email, only the newest line stays, as platform.note has it.
+		`DELETE FROM platform.journal j WHERE kind IN ('vault_put', 'password_changed', 'email_changed')
+			AND EXISTS (SELECT 1 FROM platform.journal n WHERE n.user_id = j.user_id AND n.id > j.id AND (n.kind = j.kind OR j.kind = 'vault_put' AND n.kind = 'vault_removed'))`,
+		// Everything that waits starts its 14 days again, with a new notice: its owner may have stopped it.
+		`DELETE FROM mail.outbox WHERE kind IN ('vault_removal_waiting', 'account_deletion_waiting', 'email_change_waiting')`,
+		`UPDATE accounts.email_change SET due_at = date_trunc('second', now()) + interval '14 days', requested_at = now(), notified_at = NULL`,
+		`INSERT INTO mail.outbox (user_id, kind, params) SELECT user_id, 'email_change_waiting',
+			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM accounts.email_change`,
+		`UPDATE vault.removal SET due_at = date_trunc('second', now()) + interval '14 days', requested_at = now(), notified_at = NULL`,
 		`INSERT INTO mail.outbox (user_id, kind, params) SELECT user_id, CASE kind WHEN 'account' THEN 'account_deletion_waiting' ELSE 'vault_removal_waiting' END,
 			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM vault.removal`,
 		// Numbers given out after the copy must not be given out again.

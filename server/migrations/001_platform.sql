@@ -51,5 +51,29 @@ GRANT USAGE ON SCHEMA platform TO platform_app, accounts_app, vault_app, mail_ap
 GRANT SELECT, INSERT, UPDATE, DELETE ON platform.rate_limit TO platform_app;
 GRANT SELECT, INSERT, UPDATE ON platform.job_run TO platform_app, accounts_app, vault_app, mail_app;
 GRANT SELECT (created_at), DELETE ON platform.journal TO platform_app;
-GRANT INSERT ON platform.journal TO accounts_app, vault_app;
+
+-- The one way to write in the journal. It keeps only what a restore needs: of a vault's locked keys, a
+-- password's hash and an email, just the newest. So an old recovery code or an old password can't be
+-- tried on what lies here.
+CREATE FUNCTION platform.note(who text, what text, present jsonb) RETURNS void
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE before jsonb;
+BEGIN
+  IF what IN ('vault_put','password_changed','email_changed') THEN
+    SELECT state INTO before FROM platform.journal WHERE user_id = who AND kind = what ORDER BY id DESC LIMIT 1;
+    DELETE FROM platform.journal WHERE user_id = who AND kind = what;
+  END IF;
+  IF what = 'vault_put' THEN
+    -- The account key before this one, locked with this one. A restore may bring back records that need
+    -- it. It opens nothing for anyone who doesn't hold the present key.
+    present := present || jsonb_build_object('last_wrap', coalesce(nullif(present->'previous_wrap', 'null'), before->'last_wrap', 'null'));
+  END IF;
+  IF what = 'vault_removed' THEN
+    DELETE FROM platform.journal WHERE user_id = who AND kind = 'vault_put';
+  END IF;
+  INSERT INTO platform.journal (user_id, kind, state) VALUES (who, what, present);
+END $$;
+REVOKE ALL ON FUNCTION platform.note(text, text, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.note(text, text, jsonb) TO accounts_app, vault_app;
 GRANT SELECT ON platform.meta TO platform_app, vault_app;

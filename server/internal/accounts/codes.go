@@ -424,17 +424,23 @@ func (s *Service) confirmChangeEmail(c *call) error {
 	} else if other != nil {
 		return errEmailTaken()
 	}
+	now, err := s.vault.MayActNow(ctx, c.user.ID, c.r.Header.Get("Vault-Write-Token"))
+	if err != nil {
+		return err
+	}
+	var due time.Time
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
 		if won, err := useCode(ctx, tx, found.id); err != nil {
 			return err
 		} else if !won {
 			return errCode()
 		}
-		if err := setEmail(ctx, tx, c.user.ID, found.newEmail); err != nil {
-			return err
+		if now {
+			return setEmail(ctx, tx, c.user, found.newEmail)
 		}
-		// The old address is told, in the same step, in case it wasn't its owner who did this.
-		_, err := tx.Exec(ctx, `INSERT INTO mail.outbox (user_id, to_address, kind) VALUES ($1, $2, 'email_changed')`, c.user.ID, c.user.Email)
+		// Without the vault's key it waits, like a removal. Whoever took over the mailbox could
+		// otherwise keep the account, and its owner could never sign in again.
+		due, err = letEmailWait(ctx, tx, c.user.ID, found.newEmail)
 		return err
 	})
 	if platform.IsDuplicate(err) {
@@ -444,6 +450,12 @@ func (s *Service) confirmChangeEmail(c *call) error {
 		return err
 	}
 	s.codes.Wake()
+	if !now {
+		return platform.Answer(c.w, http.StatusAccepted, map[string]any{
+			"message":   "Your email address will change in 14 days. A device that holds your key can stop it until then.",
+			"changeDue": platform.Time(due),
+		}, "Email change is waiting")
+	}
 	return platform.OK(c.w, map[string]string{"message": "Email updated successfully."}, "Email updated successfully")
 }
 
@@ -478,7 +490,7 @@ func (s *Service) askToDelete(c *call) error {
 }
 
 // confirmDelete deletes everything at once, except when there is a vault and this device can't show
-// that it has the key. Then it happens in seven days, so that someone who only got into the mailbox
+// that it has the key. Then it happens in 14 days, so that someone who only got into the mailbox
 // can't erase a history that its owner could still save.
 func (s *Service) confirmDelete(c *call) error {
 	code, err := s.readCode(c)
@@ -493,7 +505,7 @@ func (s *Service) confirmDelete(c *call) error {
 	if found == nil {
 		return errCode()
 	}
-	now, err := s.vault.MayDeleteAccount(ctx, c.user.ID, c.r.Header.Get("Vault-Write-Token"))
+	now, err := s.vault.MayActNow(ctx, c.user.ID, c.r.Header.Get("Vault-Write-Token"))
 	if err != nil {
 		return err
 	}
@@ -508,7 +520,7 @@ func (s *Service) confirmDelete(c *call) error {
 			return err
 		}
 		return platform.Answer(c.w, http.StatusAccepted, map[string]any{
-			"message":    "Your account will be deleted in seven days. A device that holds your key can stop it until then.",
+			"message":    "Your account will be deleted in 14 days. A device that holds your key can stop it until then.",
 			"removalDue": platform.Time(due),
 		}, "Account deletion is waiting")
 	}

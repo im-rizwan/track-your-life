@@ -10,14 +10,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Removing a vault, or the whole account. With the key it happens at once. Without it, it waits seven
+// Removing a vault, or the whole account. With the key it happens at once. Without it, it waits 14
 // days from the moment the notice was really sent, and any device with the key can stop it, also one
 // that is signed out. Without that wait, anyone who got into the mailbox could erase a history.
 //
 // Everything here takes the vault's lock first, so a stop and the job that removes can't both win.
 
 const (
-	removalWait = 7 * 24 * time.Hour
+	removalWait = 14 * 24 * time.Hour
 	holdAfter   = 30 * 24 * time.Hour
 )
 
@@ -27,6 +27,20 @@ func errHeld() error {
 
 func (s *Service) startAgain(c *call) error {
 	ctx := c.ctx()
+	var body struct {
+		Password string `json:"password"`
+	}
+	if c.r.ContentLength != 0 {
+		if err := platform.ReadStrict(c.w, c.r, 4<<10, &body); err != nil {
+			return err
+		}
+	}
+	if body.Password == "" {
+		return errPassword()
+	}
+	if err := s.people.CheckPassword(ctx, c.w.Header(), c.user, body.Password); err != nil {
+		return err
+	}
 	token := c.r.Header.Get(tokenHeader)
 	var due time.Time
 	now := false
@@ -70,7 +84,7 @@ func removeVault(ctx context.Context, tx pgx.Tx, v *vaultRow, onPurpose bool) er
 
 // letWait notes a removal for later and leaves the notice about it. Asking again changes nothing and
 // doesn't move the date. Only deleting the account takes the place of removing the vault: it is more,
-// so it gets a notice and seven days of its own.
+// so it gets a notice and 14 days of its own.
 func letWait(ctx context.Context, tx pgx.Tx, v *vaultRow, kind string) (due time.Time, err error) {
 	if v.heldUntil != nil && v.heldUntil.After(time.Now()) {
 		return due, errHeld()
@@ -83,7 +97,7 @@ func letWait(ctx context.Context, tx pgx.Tx, v *vaultRow, kind string) (due time
 	if present == kind || present == "account" {
 		return due, nil
 	}
-	due = time.Now().UTC().Add(removalWait).Truncate(time.Millisecond)
+	due = time.Now().UTC().Add(removalWait).Truncate(time.Second)
 	if _, err := tx.Exec(ctx, `INSERT INTO vault.removal (user_id, kind, due_at) VALUES ($1, $2, $3)
 		ON CONFLICT (user_id) DO UPDATE SET kind = $2, due_at = $3, requested_at = now(), notified_at = NULL`, v.user, kind, due); err != nil {
 		return due, err
@@ -95,8 +109,8 @@ func letWait(ctx context.Context, tx pgx.Tx, v *vaultRow, kind string) (due time
 	return due, leaveNotice(ctx, tx, v.user, notice, map[string]string{"due": due.Format(time.RFC3339)})
 }
 
-// MayDeleteAccount is asked by Accounts before it deletes someone.
-func (s *Service) MayDeleteAccount(ctx context.Context, user, token string) (bool, error) {
+// MayActNow is asked by Accounts before it deletes someone or changes their address.
+func (s *Service) MayActNow(ctx context.Context, user, token string) (bool, error) {
 	v, err := scanVault(s.db.QueryRow(ctx, `SELECT `+vaultColumns+` FROM vault.vault v WHERE v.user_id = $1`, user))
 	if err != nil || v == nil {
 		return err == nil, err
@@ -149,8 +163,10 @@ func (s *Service) readRemoval(w http.ResponseWriter, r *http.Request) error {
 	answer := struct {
 		RemovalDue *platform.Time `json:"removalDue"`
 		Kind       string         `json:"kind,omitempty"`
+		EmailDue   *platform.Time `json:"emailChangeDue"`
 	}{}
 	err := s.byKey(r, func(tx pgx.Tx, v *vaultRow) error {
+		answer.EmailDue = platform.TimeOrNull(v.emailDue)
 		if v.removalDue == nil {
 			return nil
 		}
@@ -163,17 +179,23 @@ func (s *Service) readRemoval(w http.ResponseWriter, r *http.Request) error {
 	return platform.OK(w, answer, "")
 }
 
-// stopRemoval stops what is waiting. If something was, a removal without the key is refused for 30
-// days, or whoever is in the mailbox would simply ask again.
+// stopRemoval stops all that is waiting: a removal and a change of address. If something was, asking
+// for one again without the key is refused for 30 days, or whoever is in the mailbox would simply ask again.
 func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	stopped := false
 	err := s.byKey(r, func(tx pgx.Tx, v *vaultRow) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM vault.removal WHERE user_id = $1`, v.user)
-		if err != nil || tag.RowsAffected() == 0 {
+		if err != nil {
 			return err
 		}
-		stopped = true
+		var address bool
+		if err := tx.QueryRow(ctx, `SELECT accounts.stop_email_change($1)`, v.user).Scan(&address); err != nil {
+			return err
+		}
+		if stopped = address || tag.RowsAffected() > 0; !stopped {
+			return nil
+		}
 		until := time.Now().UTC().Add(holdAfter)
 		if _, err := tx.Exec(ctx, `UPDATE vault.vault SET removal_held_until = $2 WHERE user_id = $1`, v.user, until); err != nil {
 			return err
@@ -193,9 +215,9 @@ func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
 }
 
 // RemoveDue is a job: it removes what has waited long enough. Not only the date counts: the notice
-// must have been handed over at least seven days ago.
+// must have been handed over that long ago.
 func (s *Service) RemoveDue(ctx context.Context) error {
-	const ready = `due_at <= now() AND notified_at <= now() - interval '7 days' + interval '1 hour'`
+	const ready = `due_at <= now() AND notified_at <= now() - interval '14 days' + interval '1 hour'`
 	rows, err := s.db.Query(ctx, `SELECT user_id FROM vault.removal WHERE `+ready)
 	if err != nil {
 		return err

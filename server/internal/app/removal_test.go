@@ -11,10 +11,11 @@ import (
 
 // Removing a vault or an account.
 
-// week makes a waiting removal eight days old, notice included.
+// week makes what waits 15 days old, notice included.
 func (w *world) week() {
 	w.t.Helper()
-	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '8 days', requested_at = requested_at - interval '8 days', notified_at = notified_at - interval '8 days'`)
+	w.sql(`UPDATE accounts.email_change SET due_at = due_at - interval '15 days', requested_at = requested_at - interval '15 days', notified_at = notified_at - interval '15 days'`)
+	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '15 days', requested_at = requested_at - interval '15 days', notified_at = notified_at - interval '15 days'`)
 }
 
 func (w *world) vaults() int { return one[int](w, `SELECT count(*) FROM vault.vault`) }
@@ -28,8 +29,8 @@ func TestRemovalWithoutTheKeyWaits(t *testing.T) {
 	p, vault, k := w.withVault()
 	p.save(k, change(newID(), 0, k, box(4096))).saved()
 
-	due := p.send("POST", "/api/v2/vault/removal", nil).is(202).data()["removalDue"].(string)
-	if again := p.send("POST", "/api/v2/vault/removal", nil).is(202).data()["removalDue"]; again != due {
+	due := p.send("POST", "/api/v2/vault/removal", withPassword).is(202).data()["removalDue"].(string)
+	if again := p.send("POST", "/api/v2/vault/removal", withPassword).is(202).data()["removalDue"]; again != due {
 		t.Fatal("asking twice moved the date")
 	}
 	if p.send("GET", "/api/v2/vault", nil).is(200).data()["removalDue"] != due {
@@ -39,7 +40,8 @@ func TestRemovalWithoutTheKeyWaits(t *testing.T) {
 	w.mail.breakIt(true)
 	w.sendMail()
 	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '100 days', requested_at = requested_at - interval '100 days'`)
-	w.sql(`UPDATE mail.outbox SET created_at = created_at - interval '100 days', next_try_at = now()`)
+	w.sql(`UPDATE mail.outbox SET created_at = created_at - interval '100 days', next_try_at = now(),
+		params = jsonb_build_object('due', (SELECT due_at::text FROM vault.removal))`)
 	w.sendMail()
 	w.runJobs()
 	if w.vaults() != 1 || one[int](w, `SELECT count(*) FROM mail.outbox`) != 1 {
@@ -48,7 +50,7 @@ func TestRemovalWithoutTheKeyWaits(t *testing.T) {
 	if !strings.Contains(w.logs.text(), "removals wait because their notice can't be sent") {
 		t.Fatal("nobody would find out")
 	}
-	// Sent now: seven days from here.
+	// Sent now: 14 days from here.
 	w.mail.breakIt(false)
 	w.sql(`UPDATE mail.outbox SET next_try_at = now()`)
 	w.sendMail()
@@ -82,26 +84,26 @@ func TestStoppingARemoval(t *testing.T) {
 	p, vault, k := w.withVault()
 	// Nothing waits: stopping is fine, and holds nothing.
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
-	p.send("POST", "/api/v2/vault/removal", nil).is(202)
+	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
 	w.sendMail()
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, newKey(1))).is(403, "WRITE_TOKEN_WRONG")
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
 	w.sendMail()
-	if l := w.mail.to(p.email); len(l) != 2 || !strings.Contains(l[1].Subject, "Nothing will be erased") {
+	if l := w.mail.to(p.email); len(l) != 2 || !strings.Contains(l[1].Subject, "Stopped, nothing changes") {
 		t.Fatal(l)
 	}
 	if w.send("GET", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200).data()["removalDue"] != nil {
 		t.Fatal("still waiting")
 	}
-	p.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
+	p.send("POST", "/api/v2/vault/removal", withPassword).is(409, "REMOVAL_HELD")
 	w.runJobs()
 	if w.vaults() != 1 {
 		t.Fatal("removed although it was stopped")
 	}
 	// After 30 days it may be asked again. With the key it was possible all along.
 	w.sql(`UPDATE vault.vault SET removal_held_until = now() - interval '1 second'`)
-	p.send("POST", "/api/v2/vault/removal", nil).is(202)
-	p.send("POST", "/api/v2/vault/removal", nil, k.header()).is(200)
+	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
+	p.send("POST", "/api/v2/vault/removal", withPassword, k.header()).is(200)
 	if w.vaults() != 0 || one[int](w, `SELECT count(*) FROM vault.removal`) != 0 {
 		t.Fatal("something is left")
 	}
@@ -112,7 +114,7 @@ func TestStopAgainstTheJob(t *testing.T) {
 	w := start(t)
 	for range 15 {
 		p, vault, k := w.withVault()
-		p.send("POST", "/api/v2/vault/removal", nil).is(202)
+		p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
 		w.sendMail()
 		w.week()
 		w.sql(`DELETE FROM platform.job_run`)
@@ -185,14 +187,14 @@ func TestDeletingAnAccountWithAVault(t *testing.T) {
 func TestDeletingAfterStartingAgain(t *testing.T) {
 	w := start(t)
 	p, _, _ := w.withVault()
-	p.send("POST", "/api/v2/vault/removal", nil).is(202)
+	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
 	w.sendMail()
-	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '6 days', notified_at = notified_at - interval '6 days'`)
+	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '13 days', notified_at = notified_at - interval '13 days'`)
 	p.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": p.askToDelete()}).is(202)
-	if !one[bool](w, `SELECT kind = 'account' AND due_at > now() + interval '6 days 23 hours' AND notified_at IS NULL FROM vault.removal`) {
+	if !one[bool](w, `SELECT kind = 'account' AND due_at > now() + interval '13 days 23 hours' AND notified_at IS NULL FROM vault.removal`) {
 		t.Fatal("the account's deletion took over the vault's date")
 	}
-	p.send("POST", "/api/v2/vault/removal", nil).is(202) // and the smaller wish changes nothing
+	p.send("POST", "/api/v2/vault/removal", withPassword).is(202) // and the smaller wish changes nothing
 	if one[string](w, `SELECT kind FROM vault.removal`) != "account" {
 		t.Fatal("the deletion was replaced")
 	}
@@ -207,7 +209,7 @@ func TestNothingIsLeftOfAnAccount(t *testing.T) {
 	p.save(k, change(id, 0, k, box(4096))).saved()
 	p.save(k, change(id, 1, k, box(4096))).saved()
 	p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, k.header()).is(201)
-	p.send("POST", "/api/v2/vault/removal", nil).is(202)
+	p.send("POST", "/api/v2/vault/removal", withPassword).is(202)
 	p.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": p.askToDelete()}, k.header()).is(200)
 	w.sendMail()
 
@@ -233,5 +235,116 @@ func TestNothingIsLeftOfAnAccount(t *testing.T) {
 	}
 	if one_(w) != 1 {
 		t.Error("the other account lost something")
+	}
+}
+
+// Someone who took over the mailbox can reset the password. They must not be able to keep the account.
+func TestAStolenMailbox(t *testing.T) {
+	w := start(t)
+	p, vault, k := w.withVault()
+	ask := func(address string) string {
+		t.Helper()
+		w.sql(`DELETE FROM platform.rate_limit`)
+		p.send("POST", "/api/v1/users/email/request", object{"newEmail": address, "password": goodPassword}).is(200)
+		list := w.mail.to(address)
+		return list[len(list)-1].Code
+	}
+	confirm := func(code string, more ...header) *answer {
+		t.Helper()
+		return p.send("POST", "/api/v1/users/email/confirm", object{"otp": code}, more...)
+	}
+	email := func() string { return one[string](w, `SELECT email FROM accounts.account WHERE id = $1`, p.id) }
+	first, second := "thief1_"+short()+"@example.com", "thief2_"+short()+"@example.com"
+
+	confirm(ask(first), newKey(1).header()).is(403, "WRITE_TOKEN_WRONG")
+	due := confirm(ask(first)).is(202).data()["changeDue"]
+	if due == nil || email() != p.email {
+		t.Fatal("changed at once")
+	}
+	if confirm(ask(first)).is(202).data()["changeDue"] != due {
+		t.Fatal("asking twice moved the date")
+	}
+	w.sendMail()
+	if l := w.mail.to(p.email); len(l) != 1 || !strings.Contains(l[0].Subject, "another email address") {
+		t.Fatal(l)
+	}
+	// Another address starts its own 14 days and needs its own notice.
+	w.sql(`UPDATE accounts.email_change SET due_at = due_at - interval '13 days', notified_at = notified_at - interval '13 days'`)
+	confirm(ask(second)).is(202)
+	if !one[bool](w, `SELECT due_at > now() + interval '13 days 23 hours' AND notified_at IS NULL FROM accounts.email_change`) {
+		t.Fatal("the second address took over the first one's date")
+	}
+	w.sendMail()
+	w.runJobs()
+	if email() != p.email {
+		t.Fatal("changed before the wait was over")
+	}
+	// The owner's phone, signed out by the new password, sees it and stops it.
+	if d := w.send("GET", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200).data(); d["emailChangeDue"] == nil || d["removalDue"] != nil {
+		t.Fatal(d)
+	}
+	if p.send("GET", "/api/v2/vault", nil).is(200).data()["emailChangeDue"] == nil {
+		t.Fatal("the vault doesn't say it")
+	}
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
+	confirm(ask(second)).is(409, "REMOVAL_HELD")
+	p.send("POST", "/api/v2/vault/removal", withPassword).is(409, "REMOVAL_HELD")
+	w.week()
+	w.runJobs()
+	if email() != p.email {
+		t.Fatal("changed although it was stopped")
+	}
+
+	// Nobody stops it, and it happens. Its old address is told.
+	w.sql(`UPDATE vault.vault SET removal_held_until = NULL`)
+	confirm(ask(second)).is(202)
+	w.week() // not yet: the notice was never handed over
+	w.runJobs()
+	if email() != p.email {
+		t.Fatal("changed without a notice")
+	}
+	w.sendMail()
+	w.sql(`UPDATE accounts.email_change SET notified_at = now() - interval '15 days'`)
+	w.runJobs()
+	if email() != second {
+		t.Fatal("not changed after the wait")
+	}
+	w.sendMail()
+	l := w.mail.to(p.email)
+	if l[len(l)-1].Subject != "Your email address was changed - Muhasabah" {
+		t.Fatal(l[len(l)-1].Subject)
+	}
+
+	// With the key it happens at once, and so it does without a vault.
+	mine := "mine_" + short() + "@example.com"
+	confirm(ask(mine), k.header()).is(200)
+	if email() != mine {
+		t.Fatal("the owner had to wait")
+	}
+}
+
+// Stopping and changing the address at the same moment: one of them wins, never half of each.
+func TestStopAgainstTheAddressJob(t *testing.T) {
+	w := start(t)
+	for range 15 {
+		p, vault, k := w.withVault()
+		thief := "thief_" + short() + "@example.com"
+		p.send("POST", "/api/v1/users/email/request", object{"newEmail": thief, "password": goodPassword}).is(200)
+		p.send("POST", "/api/v1/users/email/confirm", object{"otp": w.mail.to(thief)[0].Code}).is(202)
+		w.sendMail()
+		w.week()
+		w.sql(`DELETE FROM platform.job_run`)
+		together(2, func(i int) {
+			if i == 0 {
+				w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
+			} else {
+				w.app.Jobs.RunDue(context.Background())
+			}
+		})
+		held := one[bool](w, `SELECT removal_held_until IS NOT NULL FROM vault.vault WHERE user_id = $1`, p.id)
+		changed := one[bool](w, `SELECT email = $2 FROM accounts.account WHERE id = $1`, p.id, thief)
+		if held == changed {
+			t.Fatalf("stopped: %v, changed: %v", held, changed)
+		}
 	}
 }

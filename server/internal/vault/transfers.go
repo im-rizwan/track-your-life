@@ -75,7 +75,7 @@ func (s *Service) leaveTransfer(c *call) error {
 
 // collectTransfer can be repeated until it is confirmed, so that a lost answer doesn't lose the key.
 func (s *Service) collectTransfer(c *call) error {
-	id, err := pathID(c.r)
+	id, err := headerID(c.r, "Vault-Transfer")
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (s *Service) collectTransfer(c *call) error {
 }
 
 func (s *Service) confirmTransfer(c *call) error {
-	id, err := pathID(c.r)
+	id, err := headerID(c.r, "Vault-Transfer")
 	if err != nil {
 		return err
 	}

@@ -29,6 +29,8 @@ import (
 // People is what the vault asks Accounts: whose session is this?
 type People interface {
 	Identify(r *http.Request) (userID string, err error)
+	// CheckPassword asks for the password again, before something that would hurt in the wrong hands.
+	CheckPassword(ctx context.Context, h http.Header, userID, password string) error
 }
 
 // Service answers the vault's 11 requests.
@@ -54,10 +56,10 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("PUT /api/v2/vault", s.signedIn(s.putVault))
 	web.Handle("GET /api/v2/records", s.signedIn(s.readRecords))
 	web.Handle("POST /api/v2/records", s.signedIn(s.saveRecords))
-	web.Handle("GET /api/v2/records/{id}/older", s.signedIn(s.olderCopies))
+	web.Handle("GET /api/v2/records/older", s.signedIn(s.olderCopies))
 	web.Handle("POST /api/v2/transfers", s.signedIn(s.leaveTransfer))
-	web.Handle("GET /api/v2/transfers/{id}", s.signedIn(s.collectTransfer))
-	web.Handle("DELETE /api/v2/transfers/{id}", s.signedIn(s.confirmTransfer))
+	web.Handle("GET /api/v2/transfers", s.signedIn(s.collectTransfer))
+	web.Handle("DELETE /api/v2/transfers", s.signedIn(s.confirmTransfer))
 	web.Handle("POST /api/v2/vault/removal", s.signedIn(s.startAgain))
 	web.Handle("GET /api/v2/vault/removal", s.readRemoval) // these two need the key, not a session
 	web.Handle("DELETE /api/v2/vault/removal", s.stopRemoval)
@@ -103,19 +105,19 @@ type vaultRow struct {
 	tokenHash, previousTokenHash       []byte
 	lastRevision, used, older          int64
 	writtenToday                       int64
-	heldUntil, removalDue              *time.Time
+	heldUntil, removalDue, emailDue    *time.Time
 	created                            time.Time
 }
 
 const vaultColumns = `v.user_id, v.vault_id::text, v.version, v.key_number, v.recovery_wrap, v.id_wrap, v.previous_wrap,
 	v.write_token_hash, v.previous_token_hash, v.last_revision, v.used_bytes, v.older_bytes,
 	CASE WHEN v.written_on = (now() AT TIME ZONE 'UTC')::date THEN v.written_bytes ELSE 0 END, v.removal_held_until,
-	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), v.created_at`
+	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id), v.created_at`
 
 func scanVault(row pgx.Row) (*vaultRow, error) {
 	var v vaultRow
 	err := row.Scan(&v.user, &v.id, &v.version, &v.keyNumber, &v.recoveryWrap, &v.idWrap, &v.previousWrap,
-		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.used, &v.older, &v.writtenToday, &v.heldUntil, &v.removalDue, &v.created)
+		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.used, &v.older, &v.writtenToday, &v.heldUntil, &v.removalDue, &v.emailDue, &v.created)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -171,14 +173,20 @@ func readID(s string) ([]byte, bool) {
 
 func writeID(id []byte) string { return base64.RawURLEncoding.EncodeToString(id) }
 
-func pathID(r *http.Request) ([]byte, error) {
-	id, ok := readID(r.PathValue("id"))
+// Ids and cursors come in headers and not in the address, because the hosting company writes every
+// address into a log of its own, with the time and the internet address of the phone.
+func headerID(r *http.Request, name string) ([]byte, error) {
+	id, ok := readID(r.Header.Get(name))
 	if !ok {
-		p := platform.Invalid("VALIDATION_ERROR", "Must be 16 bytes in base64url")
-		p.Details = []platform.Issue{{Location: "params", Path: "id", Message: "Must be 16 bytes in base64url"}}
-		return nil, p
+		return nil, headerProblem(name, "Must be 16 bytes in base64url")
 	}
 	return id, nil
+}
+
+func headerProblem(name, message string) error {
+	p := platform.Invalid("VALIDATION_ERROR", message)
+	p.Details = []platform.Issue{{Location: "headers", Path: name, Message: message}}
+	return p
 }
 
 func generation(ctx context.Context, db interface {
@@ -213,7 +221,7 @@ func (s *Service) explain(ctx context.Context, user string, err error) error {
 }
 
 func journal(ctx context.Context, tx pgx.Tx, user, kind string, state map[string]any) error {
-	_, err := tx.Exec(ctx, `INSERT INTO platform.journal (user_id, kind, state) VALUES ($1, $2, $3)`, user, kind, state)
+	_, err := tx.Exec(ctx, `SELECT platform.note($1, $2, $3)`, user, kind, state)
 	return err
 }
 

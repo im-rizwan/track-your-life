@@ -1,4 +1,7 @@
 -- Locked records and wrapped keys. The server can check only their size and shape.
+--
+-- Beside a record stands the day it was saved and never the time: someone with a stolen copy could
+-- otherwise see when a person prays.
 CREATE SCHEMA vault;
 
 CREATE TABLE vault.vault (
@@ -44,7 +47,8 @@ CREATE TABLE vault.record (
   revision   bigint NOT NULL,
   key_number int    NOT NULL,
   box        bytea  NOT NULL CHECK (octet_length(box) IN (4096, 16384, 65536)),  -- the format's three sizes
-  updated_at timestamptz NOT NULL DEFAULT now(),
+  set_aside  boolean NOT NULL DEFAULT false,         -- nobody can open it any more, so a key change doesn't wait for it
+  saved_on   date NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
   PRIMARY KEY (user_id, id)
 );
 CREATE UNIQUE INDEX ON vault.record (user_id, revision);
@@ -57,12 +61,12 @@ CREATE TABLE vault.older (
   revision    bigint NOT NULL,
   key_number  int    NOT NULL,
   box         bytea  NOT NULL,
-  saved_at    timestamptz NOT NULL,                   -- when this copy was the new one: decides its day
-  replaced_at timestamptz NOT NULL DEFAULT now(),
+  saved_on    date NOT NULL,                          -- the day this copy was the new one
+  replaced_on date NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
   PRIMARY KEY (user_id, id, revision),
   FOREIGN KEY (user_id, id) REFERENCES vault.record(user_id, id) ON DELETE CASCADE
 );
-CREATE INDEX ON vault.older (replaced_at);
+CREATE INDEX ON vault.older (replaced_on);
 ALTER TABLE vault.older ALTER COLUMN box SET STORAGE EXTERNAL;
 
 -- The account key on its way to a new device, locked with a one-time code. Ten minutes.
@@ -80,4 +84,4 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA vault TO vault_app;
 
 -- Mail notes when the notice about a waiting removal was really handed over. Nothing is removed before.
 GRANT USAGE ON SCHEMA vault TO mail_app;
-GRANT SELECT (user_id), UPDATE (notified_at) ON vault.removal TO mail_app;
+GRANT SELECT (user_id, due_at), UPDATE (notified_at) ON vault.removal TO mail_app;

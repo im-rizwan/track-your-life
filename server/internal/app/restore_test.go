@@ -28,9 +28,9 @@ func TestRestore(t *testing.T) {
 	deleted, deletedVault, deletedKey := w.withVault()
 	removed, removedVault, removedKey := w.withVault()
 	stops, stopsVault, stopsKey := w.withVault()
-	stops.send("POST", "/api/v2/vault/removal", nil).is(202)
+	stops.send("POST", "/api/v2/vault/removal", withPassword).is(202)
 	waits, _, _ := w.withVault()
-	waits.send("POST", "/api/v2/vault/removal", nil).is(202)
+	waits.send("POST", "/api/v2/vault/removal", withPassword).is(202)
 	w.sendMail()
 	newKeys, newKeysVault, oldKey := w.withVault()
 	locked := newID()
@@ -49,11 +49,11 @@ func TestRestore(t *testing.T) {
 	todays := newID()
 	last = max(last, keeps.save(keepsKey, change(todays, 0, keepsKey, box(4096))).saved())
 	deleted.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": deleted.askToDelete()}, deletedKey.header()).is(200)
-	removed.send("POST", "/api/v2/vault/removal", nil, removedKey.header()).is(200)
+	removed.send("POST", "/api/v2/vault/removal", withPassword, removedKey.header()).is(200)
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(stopsVault, stopsKey)).is(200)
 	newKey2 := newKey(2)
 	put := setup(newKeysVault, newKey2)
-	put["replaces"], put["previousWrap"] = 1, wrap()
+	put["replaces"], put["previousWrap"], put["password"] = 1, wrap(), goodPassword
 	newKeys.send("PUT", "/api/v2/vault", put, oldKey.header()).is(200)
 	newKeys.save(newKey2, change(locked, 1, newKey2, box(4096))).saved()
 	finish := setup(newKeysVault, newKey2)
@@ -139,7 +139,7 @@ func TestRestore(t *testing.T) {
 	}
 
 	// A phone finds out, reads from the start and sends what is missing.
-	if keeps.send("GET", "/api/v2/records?after=9999999", nil).is(409, "CURSOR_AHEAD"); keepsVault == "" {
+	if keeps.send("GET", "/api/v2/records", nil, header{"Vault-After": "9999999"}).is(409, "CURSOR_AHEAD"); keepsVault == "" {
 		t.Fatal()
 	}
 	records, _ := keeps.all("0")
@@ -159,12 +159,12 @@ func TestRestore(t *testing.T) {
 	}
 	removed.send("PUT", "/api/v2/vault", setup(removedVault, removedKey)).is(409, "VAULT_REMOVED")
 
-	// The stopped removal stays stopped. The one that still waits gets seven days and a notice of its own.
+	// The stopped removal stays stopped. The one that still waits gets 14 days and a notice of its own.
 	if stops.send("GET", "/api/v2/vault", nil).is(200).data()["removalDue"] != nil {
 		t.Error("a stopped removal is back")
 	}
-	stops.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
-	if !one[bool](r, `SELECT count(*) = 1 AND bool_and(notified_at IS NULL AND due_at > now() + interval '6 days 23 hours') FROM vault.removal`) {
+	stops.send("POST", "/api/v2/vault/removal", withPassword).is(409, "REMOVAL_HELD")
+	if !one[bool](r, `SELECT count(*) = 1 AND bool_and(notified_at IS NULL AND due_at > now() + interval '13 days 23 hours') FROM vault.removal`) {
 		t.Error("the waiting removal doesn't start again")
 	}
 	r.sendMail()
@@ -184,7 +184,7 @@ func TestRestore(t *testing.T) {
 		t.Error("the vault from after the copy is missing")
 	}
 	// New lines of the journal don't take numbers that were used.
-	late.send("POST", "/api/v2/vault/removal", nil, lateKey.header()).is(200)
+	late.send("POST", "/api/v2/vault/removal", withPassword, lateKey.header()).is(200)
 	r.checkSizes(keeps)
 	r.runJobs()
 }

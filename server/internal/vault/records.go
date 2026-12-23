@@ -35,17 +35,18 @@ type record struct {
 	Revision  int64  `json:"revision"`
 	KeyNumber int    `json:"keyNumber"`
 	Box       []byte `json:"box"`
+	SetAside  bool   `json:"setAside,omitempty"`
 }
 
 type olderRecord struct {
 	record
-	ReplacedAt platform.Time `json:"replacedAt"`
+	ReplacedOn string `json:"replacedOn"` // a day. The server doesn't keep the time
 }
 
 func scanRecord(row pgx.CollectableRow) (record, error) {
 	var x record
 	var id []byte
-	err := row.Scan(&id, &x.Revision, &x.KeyNumber, &x.Box)
+	err := row.Scan(&id, &x.Revision, &x.KeyNumber, &x.Box, &x.SetAside)
 	x.ID = writeID(id)
 	return x, err
 }
@@ -56,14 +57,14 @@ var cursorShape = regexp.MustCompile(`^[0-9]{1,18}$`)
 // the vault's lock, so when number 12 can be seen, number 11 can too: a reader never skips one.
 func (s *Service) readRecords(c *call) error {
 	after := int64(0)
-	if c.r.URL.Query().Has("after") {
-		text := c.r.URL.Query().Get("after")
+	if text := c.r.Header.Get("Vault-After"); text != "" {
 		if !cursorShape.MatchString(text) {
-			p := platform.Invalid("VALIDATION_ERROR", "Must be a cursor from an earlier answer")
-			p.Details = []platform.Issue{{Location: "query", Path: "after", Message: p.Message}}
-			return p
+			return headerProblem("Vault-After", "Must be a cursor from an earlier answer")
 		}
 		after, _ = strconv.ParseInt(text, 10, 64)
+	}
+	if c.r.URL.RawQuery != "" { // an app that sends its cursor there would get everything, every time
+		return headerProblem("Vault-After", "The cursor goes in this header, not in the address")
 	}
 	ctx := c.ctx()
 	var vaultID, g string
@@ -87,7 +88,7 @@ func (s *Service) readRecords(c *call) error {
 		WITH sizes AS (
 			SELECT revision, sum(octet_length(box)) OVER (ORDER BY revision) AS total, row_number() OVER (ORDER BY revision) AS n
 			FROM (SELECT revision, box FROM vault.record WHERE user_id = $1 AND revision > $2 ORDER BY revision LIMIT $4) next)
-		SELECT r.id, r.revision, r.key_number, r.box, (SELECT max(revision) FROM vault.record WHERE user_id = $1) AS newest
+		SELECT r.id, r.revision, r.key_number, r.box, r.set_aside, (SELECT max(revision) FROM vault.record WHERE user_id = $1) AS newest
 		FROM vault.record r
 		WHERE r.user_id = $1 AND r.revision > $2 AND r.revision <= (SELECT max(revision) FROM sizes WHERE total <= $3 OR n = 1)
 		ORDER BY r.revision`, c.user, after, pageBytes, pageBytes/4096+1)
@@ -98,7 +99,7 @@ func (s *Service) readRecords(c *call) error {
 	var x record
 	var id []byte
 	var newest int64
-	if _, err := pgx.ForEachRow(rows, []any{&id, &x.Revision, &x.KeyNumber, &x.Box, &newest}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &x.Revision, &x.KeyNumber, &x.Box, &x.SetAside, &newest}, func() error {
 		x.ID = writeID(id)
 		list = append(list, x)
 		return nil
@@ -294,9 +295,9 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, v *vaultRow, changes []c
 		}
 		replaced = append(replaced, x.id)
 		olderAdded += old.size
-		batch.Queue(`INSERT INTO vault.older (user_id, id, revision, key_number, box, saved_at)
-			SELECT user_id, id, revision, key_number, box, updated_at FROM vault.record WHERE user_id = $1 AND id = $2`, v.user, x.id)
-		batch.Queue(`UPDATE vault.record SET revision = $3, key_number = $4, box = $5, updated_at = now() WHERE user_id = $1 AND id = $2`,
+		batch.Queue(`INSERT INTO vault.older (user_id, id, revision, key_number, box, saved_on)
+			SELECT user_id, id, revision, key_number, box, saved_on FROM vault.record WHERE user_id = $1 AND id = $2`, v.user, x.id)
+		batch.Queue(`UPDATE vault.record SET revision = $3, key_number = $4, box = $5, set_aside = false, saved_on = (now() AT TIME ZONE 'UTC')::date WHERE user_id = $1 AND id = $2`,
 			v.user, x.id, revision, x.keyNumber, x.box)
 	}
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
@@ -354,7 +355,7 @@ func (s *Service) addCurrent(ctx context.Context, tx pgx.Tx, user string, change
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `SELECT id, revision, key_number, box FROM vault.record WHERE user_id = $1 AND id = ANY($2)`, user, ids)
+	rows, err := tx.Query(ctx, `SELECT id, revision, key_number, box, set_aside FROM vault.record WHERE user_id = $1 AND id = ANY($2)`, user, ids)
 	if err != nil {
 		return err
 	}
@@ -373,15 +374,15 @@ func thinOlder(ctx context.Context, tx pgx.Tx, user string, ids [][]byte) (freed
 	}
 	err = tx.QueryRow(ctx, `
 		WITH ranked AS (
-			SELECT id, revision, replaced_at,
+			SELECT id, revision, replaced_on,
 				row_number() OVER (PARTITION BY id ORDER BY revision DESC) AS newest,
-				row_number() OVER (PARTITION BY id, (saved_at AT TIME ZONE 'UTC')::date ORDER BY revision DESC) AS of_day,
-				(saved_at AT TIME ZONE 'UTC')::date < (now() AT TIME ZONE 'UTC')::date AS earlier
+				row_number() OVER (PARTITION BY id, saved_on ORDER BY revision DESC) AS of_day,
+				saved_on < (now() AT TIME ZONE 'UTC')::date AS earlier
 			FROM vault.older WHERE user_id = $1 AND id = ANY($2)),
 		dropped AS (
 			DELETE FROM vault.older o USING ranked k
 			WHERE o.user_id = $1 AND o.id = k.id AND o.revision = k.revision
-				AND (k.replaced_at < now() - make_interval(days => $4) OR (k.newest > $3 AND NOT (k.of_day = 1 AND k.earlier)))
+				AND (k.replaced_on < (now() AT TIME ZONE 'UTC')::date - $4::int OR (k.newest > $3 AND NOT (k.of_day = 1 AND k.earlier)))
 			RETURNING octet_length(o.box) AS size)
 		SELECT coalesce(sum(size), 0) FROM dropped`, user, ids, olderCount, olderDays).Scan(&freed)
 	return freed, err
@@ -391,7 +392,7 @@ func thinOlder(ctx context.Context, tx pgx.Tx, user string, ids [][]byte) (freed
 func dropOldest(ctx context.Context, tx pgx.Tx, user string, need int64) (freed int64, err error) {
 	err = tx.QueryRow(ctx, `
 		WITH line AS (
-			SELECT id, revision, sum(octet_length(box)) OVER (ORDER BY replaced_at, revision) - octet_length(box) AS before
+			SELECT id, revision, sum(octet_length(box)) OVER (ORDER BY replaced_on, revision) - octet_length(box) AS before
 			FROM vault.older WHERE user_id = $1),
 		dropped AS (
 			DELETE FROM vault.older o USING line l
@@ -401,7 +402,7 @@ func dropOldest(ctx context.Context, tx pgx.Tx, user string, need int64) (freed 
 }
 
 func (s *Service) olderCopies(c *call) error {
-	id, err := pathID(c.r)
+	id, err := headerID(c.r, "Vault-Record")
 	if err != nil {
 		return err
 	}
@@ -413,17 +414,14 @@ func (s *Service) olderCopies(c *call) error {
 	if !exists {
 		return platform.NotFound("RECORD_NOT_FOUND", "There is no such record")
 	}
-	rows, err := s.db.Query(ctx, `SELECT revision, key_number, box, replaced_at FROM vault.older
-		WHERE user_id = $1 AND id = $2 AND replaced_at >= now() - make_interval(days => $3) ORDER BY revision DESC`, c.user, id, olderDays)
+	rows, err := s.db.Query(ctx, `SELECT revision, key_number, box, replaced_on::text FROM vault.older
+		WHERE user_id = $1 AND id = $2 AND replaced_on >= (now() AT TIME ZONE 'UTC')::date - $3::int ORDER BY revision DESC`, c.user, id, olderDays)
 	if err != nil {
 		return err
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (olderRecord, error) {
 		x := olderRecord{record: record{ID: writeID(id)}}
-		var at time.Time
-		err := row.Scan(&x.Revision, &x.KeyNumber, &x.Box, &at)
-		x.ReplacedAt = platform.Time(at)
-		return x, err
+		return x, row.Scan(&x.Revision, &x.KeyNumber, &x.Box, &x.ReplacedOn)
 	})
 	if err != nil {
 		return err
@@ -437,7 +435,7 @@ func (s *Service) Clean(ctx context.Context) error {
 	if _, err := s.db.Exec(ctx, `DELETE FROM vault.transfer WHERE expires_at < now()`); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(ctx, `SELECT DISTINCT user_id FROM vault.older WHERE replaced_at < now() - make_interval(days => $1)`, olderDays)
+	rows, err := s.db.Query(ctx, `SELECT DISTINCT user_id FROM vault.older WHERE replaced_on < (now() AT TIME ZONE 'UTC')::date - $1::int`, olderDays)
 	if err != nil {
 		return err
 	}
@@ -447,7 +445,7 @@ func (s *Service) Clean(ctx context.Context) error {
 	}
 	for _, user := range users {
 		err := s.inOneStep(ctx, user, func(tx pgx.Tx, v *vaultRow) error {
-			_, err := tx.Exec(ctx, `WITH dropped AS (DELETE FROM vault.older WHERE user_id = $1 AND replaced_at < now() - make_interval(days => $2) RETURNING octet_length(box) AS size)
+			_, err := tx.Exec(ctx, `WITH dropped AS (DELETE FROM vault.older WHERE user_id = $1 AND replaced_on < (now() AT TIME ZONE 'UTC')::date - $2::int RETURNING octet_length(box) AS size)
 				UPDATE vault.vault SET older_bytes = older_bytes - (SELECT coalesce(sum(size), 0) FROM dropped) WHERE user_id = $1`, user, olderDays)
 			return err
 		})

@@ -94,9 +94,12 @@ func (n notice) words() (subject, text string, err error) {
 	case "vault_removal_waiting":
 		return "Your history will be erased - Muhasabah",
 			fmt.Sprintf("Someone signed in to your Muhasabah account asked to start again, on a device that doesn't have your key. Your locked history will be erased on %s. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
+	case "email_change_waiting":
+		return "Your account will get another email address - Muhasabah",
+			fmt.Sprintf("Someone signed in to your Muhasabah account asked to give it another email address, on a device that doesn't have your key. It will change on %s. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
 	case "removal_stopped":
-		return "Nothing will be erased - Muhasabah",
-			"A device that has your key stopped the removal that was waiting. Your account and your history stay as they are.", nil
+		return "Stopped, nothing changes - Muhasabah",
+			"A device that has your key stopped what was waiting. Your account and your history stay as they are.", nil
 	case "key_changed":
 		return "Your history has a new key - Muhasabah",
 			"Your history was locked with a new key, from a device that had the old one. Your earlier recovery code no longer works. If this wasn't you, someone else is holding a device that can open your history.", nil
@@ -230,18 +233,24 @@ func (s *Service) sendOne(ctx context.Context, tx pgx.Tx, n notice) error {
 		// A waiting removal needs its notice, however long that takes. Others are given up after three days.
 		_, err := tx.Exec(ctx, `
 			WITH given_up AS (DELETE FROM mail.outbox WHERE id = $1 AND created_at < now() - $3::interval
-				AND kind NOT IN ('account_deletion_waiting', 'vault_removal_waiting') RETURNING id)
+				AND kind NOT IN ('account_deletion_waiting', 'vault_removal_waiting', 'email_change_waiting') RETURNING id)
 			UPDATE mail.outbox SET attempts = attempts + 1, next_try_at = now() + $2::interval
 			WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM given_up)`, n.id, wait, keepTrys)
 		return err
 	}
-	if n.userID != nil && (n.kind == "account_deletion_waiting" || n.kind == "vault_removal_waiting") {
-		if _, err := tx.Exec(ctx, `UPDATE vault.removal SET notified_at = now() WHERE user_id = $1`, *n.userID); err != nil {
+	// The wait counts from here. Only for the date that this notice names: another may have taken its place.
+	if table, waits := waiting[n.kind]; waits && n.userID != nil {
+		if _, err := tx.Exec(ctx, `UPDATE `+table+` SET notified_at = now() WHERE user_id = $1 AND due_at = $2::timestamptz`, *n.userID, n.params["due"]); err != nil {
 			return err
 		}
 	}
 	_, err := tx.Exec(ctx, `DELETE FROM mail.outbox WHERE id = $1`, n.id)
 	return err
+}
+
+// waiting says where it is noted that a notice about something waiting was handed over.
+var waiting = map[string]string{
+	"account_deletion_waiting": "vault.removal", "vault_removal_waiting": "vault.removal", "email_change_waiting": "accounts.email_change",
 }
 
 // Off sends nothing. For tests and for a rehearsal with made-up people.

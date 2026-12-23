@@ -5,7 +5,7 @@ CREATE TABLE mail.outbox (
   user_id     text,                   -- who, if the account still exists
   to_address  text,                   -- when it doesn't, or for the address before a change
   kind        text NOT NULL CHECK (kind IN ('email_changed','account_deleted','account_deletion_waiting',
-                                            'vault_removal_waiting','removal_stopped','key_changed')),
+                                            'vault_removal_waiting','email_change_waiting','removal_stopped','key_changed')),
   params      jsonb NOT NULL DEFAULT '{}',  -- dates only
   attempts    int NOT NULL DEFAULT 0,
   next_try_at timestamptz NOT NULL DEFAULT now(),

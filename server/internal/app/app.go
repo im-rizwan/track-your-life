@@ -95,6 +95,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		{Name: "clean journal", Every: 20 * time.Hour, DB: platformDB, Run: func(ctx context.Context) error { return platform.CleanJournal(ctx, platformDB) }},
 		{Name: "clean accounts", Every: 20 * time.Hour, DB: accountsDB, Run: people.Clean},
 		{Name: "clean vault", Every: 20 * time.Hour, DB: vaultDB, Run: locked.Clean},
+		{Name: "waiting addresses", Every: 50 * time.Minute, DB: accountsDB, Run: people.ChangeWaitingEmails},
 		{Name: "waiting removals", Every: 50 * time.Minute, DB: vaultDB, Run: locked.RemoveDue},
 	}}
 	return a, nil

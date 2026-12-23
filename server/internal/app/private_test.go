@@ -88,9 +88,9 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 		"entry": []byte("felt ashamed 47110815"), "name in Arabic": []byte("سُبْحَان الشخص 47110815"), "record's name": []byte("day/2026-12-22/1"),
 	}
 	answers := &strings.Builder{}
-	do := func(k key, method, path string, body any) *answer {
+	do := func(k key, method, path string, body any, more ...header) *answer {
 		t.Helper()
-		a := who.send(method, path, body, k.header())
+		a := who.send(method, path, body, append(more, k.header())...)
 		fmt.Fprintln(answers, a.raw, a.header)
 		return a
 	}
@@ -111,15 +111,17 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 	do(token(first), "POST", "/api/v2/records", object{"changes": []object{record(first, "day/2026-12-22/1", entry, 1)}}).is(200) // a conflict
 	do(token(first), "POST", "/api/v2/transfers", object{"id": base64.RawURLEncoding.EncodeToString(derive(transfer, "transfer-id", 16)),
 		"box": b64(first.wrap("transfer-wrap", derive(transfer, "transfer-box", 32), first.accountKey, 1))}).is(201)
-	do(token(first), "GET", "/api/v2/transfers/"+base64.RawURLEncoding.EncodeToString(derive(transfer, "transfer-id", 16)), nil).is(200)
+	do(token(first), "GET", "/api/v2/transfers", nil, header{"Vault-Transfer": base64.RawURLEncoding.EncodeToString(derive(transfer, "transfer-id", 16))}).is(200)
 
 	// Another key and another recovery code, as after a lost phone.
 	second := phone{vaultBytes, first.idKey, random(32), 2}
 	newCode := random(16)
 	hidden["second account key"], hidden["second recovery code"] = second.accountKey, newCode
-	do(token(first), "PUT", "/api/v2/vault", put(second, 1, b64(second.wrap("previous-wrap", derive(second.accountKey, "wrap", 32), first.accountKey, 2)), newCode)).is(200)
+	newKeyBody := put(second, 1, b64(second.wrap("previous-wrap", derive(second.accountKey, "wrap", 32), first.accountKey, 2)), newCode)
+	newKeyBody["password"] = goodPassword
+	do(token(first), "PUT", "/api/v2/vault", newKeyBody).is(200)
 	do(token(second), "POST", "/api/v2/records", object{"changes": []object{record(second, "profile", arabic, 2)}}).is(200)
-	who.send("POST", "/api/v2/vault/removal", nil).is(202)
+	who.send("POST", "/api/v2/vault/removal", withPassword).is(202)
 	w.sendMail()
 	do(token(second), "GET", "/api/v2/vault", nil).is(200)
 	page := do(token(second), "GET", "/api/v2/records", nil).is(200).data()["records"].([]any)
@@ -231,7 +233,7 @@ func TestReadableThingsAreRefused(t *testing.T) {
 		}
 	}
 	// One field too many: refused by every request that has a body.
-	for _, extra := range []string{"accountKey", "recoveryCode", "name", "notes", "date", "email", "password", "Box", "text47110815"} {
+	for _, extra := range []string{"accountKey", "recoveryCode", "name", "notes", "date", "email", "Password", "Box", "text47110815"} {
 		c := change(newID(), 0, k, box(4096))
 		c[extra] = "felt ashamed 47110815"
 		p.save(k, c).is(422)
@@ -250,8 +252,10 @@ func TestReadableThingsAreRefused(t *testing.T) {
 	}
 	// In places where nothing should be.
 	where := header{"X-Request-ID": "felt.ashamed.47110815", "User-Agent": "felt ashamed 47110815", "Idempotency-Key": "47110815", "Vault-Write-Token": "ashamed47110815"}
-	p.send("GET", "/api/v2/records?note=ashamed47110815", nil, where).is(200)
-	p.send("GET", "/api/v2/records/ashamed47110815/older", nil, where).is(422)
+	p.send("GET", "/api/v2/records?note=ashamed47110815", nil, where).is(422)
+	p.send("GET", "/api/v2/records/ashamed47110815/older", nil, where).is(404)
+	p.send("GET", "/api/v2/records/older", nil, where, header{"Vault-Record": "ashamed47110815"}).is(422)
+	p.send("GET", "/api/v2/records", nil, where, header{"Vault-After": "ashamed47110815"}).is(422)
 	p.send("GET", "/api/v2/ashamed47110815", nil, where).is(404)
 	p.send("POST", "/api/v2/records", `{"changes":[{"id":"ashamed47110815`, where)
 	p.send("POST", "/api/v2/records", `{"changes":"ashamed47110815"}`, where)
@@ -285,8 +289,8 @@ func TestTheVaultHasNoReadableColumn(t *testing.T) {
 	w := start(t)
 	want := []string{
 		"gone.removed_at", "gone.user_id", "gone.vault_id",
-		"older.box", "older.id", "older.key_number", "older.replaced_at", "older.revision", "older.saved_at", "older.user_id",
-		"record.box", "record.id", "record.key_number", "record.revision", "record.updated_at", "record.user_id",
+		"older.box", "older.id", "older.key_number", "older.replaced_on", "older.revision", "older.saved_on", "older.user_id",
+		"record.box", "record.id", "record.key_number", "record.revision", "record.saved_on", "record.set_aside", "record.user_id",
 		"removal.due_at", "removal.kind", "removal.notified_at", "removal.requested_at", "removal.user_id",
 		"transfer.box", "transfer.expires_at", "transfer.id", "transfer.user_id",
 		"vault.created_at", "vault.id_wrap", "vault.key_number", "vault.last_revision", "vault.older_bytes", "vault.previous_token_hash", "vault.previous_wrap",

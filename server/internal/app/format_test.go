@@ -143,7 +143,7 @@ func TestTheAgreedFormat(t *testing.T) {
 		// And the server takes all of it.
 		put, with := setup(f.VaultID, k), k
 		if i > 0 {
-			put["replaces"], put["previousWrap"], with = i, wrap(), key{f.Keys[i-1].KeyNumber, f.Keys[i-1].WriteToken}
+			put["replaces"], put["previousWrap"], put["password"], with = i, wrap(), goodPassword, key{f.Keys[i-1].KeyNumber, f.Keys[i-1].WriteToken}
 		}
 		if a := who.send("PUT", "/api/v2/vault", put, with.header()); a.status != 200 && a.status != 201 {
 			t.Fatal(a.raw)

@@ -378,6 +378,8 @@ func box(size int) string {
 
 type object = map[string]any
 
+var withPassword = object{"password": goodPassword}
+
 func setup(id string, k key) object {
 	return object{"replaces": nil, "vaultId": id, "keyNumber": k.number, "recoveryWrap": wrap(), "idWrap": wrap(), "previousWrap": nil, "writeTokenHash": k.hash()}
 }
@@ -423,7 +425,7 @@ func (p *person) all(after string) (records []object, cursor string) {
 	p.w.t.Helper()
 	cursor = after
 	for {
-		d := p.send("GET", "/api/v2/records?after="+cursor, nil).is(200).data()
+		d := p.send("GET", "/api/v2/records", nil, header{"Vault-After": cursor}).is(200).data()
 		page := d["records"].([]any)
 		for _, r := range page {
 			records = append(records, r.(object))
