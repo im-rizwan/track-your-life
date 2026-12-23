@@ -82,7 +82,7 @@ func (s *Service) putNow(c *call) error {
 		if err := checkKeyNumber(v, *body.KeyNumber); err != nil {
 			return err
 		}
-		if !s.today.allows(v.user, int64(len(box)), dailyTimes*s.cfg.VaultMaxBytes) {
+		if !s.today.allows(v.user, int64(len(box)), dailyTimes*s.room(v)) {
 			return tooMuchToday(c.w)
 		}
 		if tag, err = replaceNow(ctx, tx, v.user, base, *body.KeyNumber, box); err != nil {

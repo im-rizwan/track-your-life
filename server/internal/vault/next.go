@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
@@ -26,21 +27,19 @@ import (
 
 const nextDays = 7 // how long a change may be getting ready, and how long an old vault is set aside
 
-// newKeys: each one ends with an email and sets a whole vault aside.
-var newKeys = platform.Rule{Name: "new-key-user", Max: 6, Day: true, Message: "Too many new keys today, please try again tomorrow."}
-
 type nextRow struct {
-	id      []byte
-	version int
+	id            []byte
+	version       int
+	signOutOthers bool
 	keys
 }
 
 // readNext gives nil when nothing is getting ready, or when it was begun too long ago.
 func readNext(ctx context.Context, tx pgx.Tx, user string) (*nextRow, error) {
 	var n nextRow
-	err := tx.QueryRow(ctx, `SELECT id, version, key_number, recovery_wrap, previous_wrap, write_token_hash FROM vault.next
+	err := tx.QueryRow(ctx, `SELECT id, version, sign_out_others, key_number, recovery_wrap, previous_wrap, write_token_hash FROM vault.next
 		WHERE user_id = $1 AND begun >= (now() AT TIME ZONE 'UTC')::date - $2::int`, user, nextDays).
-		Scan(&n.id, &n.version, &n.number, &n.recoveryWrap, &n.previousWrap, &n.tokenHash)
+		Scan(&n.id, &n.version, &n.signOutOthers, &n.number, &n.recoveryWrap, &n.previousWrap, &n.tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -119,21 +118,21 @@ func (s *Service) beginNext(c *call) error {
 		}
 		if present != nil && bytes.Equal(id, present.id) { // sent again after a lost answer
 			if k.number == present.number && bytes.Equal(k.recoveryWrap, present.recoveryWrap) &&
-				bytes.Equal(k.previousWrap, present.previousWrap) && bytes.Equal(k.tokenHash, present.tokenHash) {
+				bytes.Equal(k.previousWrap, present.previousWrap) && bytes.Equal(k.tokenHash, present.tokenHash) && *body.SignOutOthers == present.signOutOthers {
 				return nil
 			}
 			return used
 		}
 		if k.number > v.keyNumber {
-			if _, err := s.limits.Take(ctx, c.w.Header(), newKeys, c.user); err != nil {
+			if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM vault.next WHERE user_id = $1`, v.user); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO vault.next (user_id, id, version, key_number, recovery_wrap, previous_wrap, write_token_hash)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, v.user, id, v.version, k.number, k.recoveryWrap, k.previousWrap, k.tokenHash); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO vault.next (user_id, id, version, key_number, recovery_wrap, previous_wrap, write_token_hash, sign_out_others)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, v.user, id, v.version, k.number, k.recoveryWrap, k.previousWrap, k.tokenHash, *body.SignOutOthers); err != nil {
 			return err
 		}
 		if *body.SignOutOthers {
@@ -206,7 +205,7 @@ func (s *Service) fillNext(c *call) error {
 		if n.number == v.keyNumber {
 			return platform.FieldProblem("next", "Only a new key needs the records again, not a new code")
 		}
-		if !s.today.allows(v.user, int64(total), dailyTimes*s.cfg.VaultMaxBytes) {
+		if !s.today.allows(v.user, int64(total), dailyTimes*s.room(v)) {
 			return tooMuchToday(c.w)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO vault.next_record (user_id, id, box) SELECT $1, * FROM unnest($2::bytea[], $3::bytea[])
@@ -217,7 +216,7 @@ func (s *Service) fillNext(c *call) error {
 		if err := tx.QueryRow(ctx, `SELECT count(*), sum(octet_length(box)) FROM vault.next_record WHERE user_id = $1`, v.user).Scan(&there, &size); err != nil {
 			return err
 		}
-		if size > s.cfg.VaultMaxBytes {
+		if size > s.room(v) {
 			return platform.Conflict("VAULT_FULL", "That is more than one account may hold")
 		}
 		return nil
@@ -232,6 +231,7 @@ func (s *Service) fillNext(c *call) error {
 type takeBody struct {
 	Next    *string `json:"next"`
 	Records *int    `json:"records"` // how many boxes are ready
+	Check   *string `json:"check"`   // SHA-256 of what this device believes is ready, see readyCheck
 	Leaving *int    `json:"leaving"` // records that nobody can open. The person agreed to their number
 	Now     *string `json:"now"`     // the box, or null for none
 	After   *string `json:"after"`   // the cursor up to which this device has read
@@ -243,6 +243,7 @@ type taking struct {
 	next             []byte
 	forKey           bool
 	records, leaving int
+	check            []byte
 	now, nowTag      []byte
 	after            int64
 }
@@ -253,12 +254,14 @@ func (b takeBody) check() (t taking, err error) {
 	if t.next, err = readNextID("next", b.Next); err != nil {
 		return t, err
 	}
-	if t.forKey = b.Records != nil || b.Leaving != nil || b.Now != nil || b.After != nil || b.NowTag != nil; !t.forKey {
+	if t.forKey = b.Records != nil || b.Check != nil || b.Leaving != nil || b.Now != nil || b.After != nil || b.NowTag != nil; !t.forKey {
 		return t, nil
 	}
 	switch {
 	case b.Records == nil || *b.Records < 0:
 		return t, platform.FieldProblem("records", "Must be 0 or more")
+	case b.Check == nil:
+		return t, platform.FieldProblem("check", "Is missing")
 	case b.Leaving == nil || *b.Leaving < 0:
 		return t, platform.FieldProblem("leaving", "Must be 0 or more")
 	case b.After == nil || !wholeNumber.MatchString(*b.After):
@@ -266,6 +269,9 @@ func (b takeBody) check() (t taking, err error) {
 	}
 	t.records, t.leaving = *b.Records, *b.Leaving
 	t.after, _ = strconv.ParseInt(*b.After, 10, 64)
+	if t.check, err = base64.StdEncoding.Strict().DecodeString(*b.Check); err != nil || len(t.check) != 32 {
+		return t, platform.FieldProblem("check", "Must be 32 bytes in base64")
+	}
 	if b.Now != nil {
 		var problem string
 		if t.now, problem = readBox(b.Now); problem != "" {
@@ -341,23 +347,31 @@ func (s *Service) takeNext(c *call) error {
 	return platform.OK(c.w, saved, "")
 }
 
+// readyCheck is the SHA-256 over every id with the SHA-256 of its box, in the order of the ids' bytes
+// (FORMAT.md, "The check of a new key"). The number of boxes alone isn't enough: a slow request can arrive after
+// a newer one and leave an older box.
+const readyCheck = `sha256(coalesce((SELECT string_agg(id || sha256(box), ''::bytea ORDER BY id) FROM vault.next_record WHERE user_id = $1), ''::bytea))`
+
 // replaceVault puts what is ready in the place of what is there. It refuses when the device hasn't seen
 // everything, or when fewer records are ready than there are: that would be a mistake in the app.
 func replaceVault(ctx context.Context, tx pgx.Tx, v *vaultRow, n *nextRow, want taking) error {
+	if want.after > v.lastRevision {
+		return errAhead()
+	}
 	var unseen bool
 	var underPresent, underOlder, ready int
-	var nowTag []byte
+	var nowTag, check []byte
 	err := tx.QueryRow(ctx, `SELECT coalesce(max(revision) > $2, false), count(*) FILTER (WHERE key_number = $3), count(*) FILTER (WHERE key_number <> $3),
-			(SELECT count(*) FROM vault.next_record WHERE user_id = $1), (SELECT tag FROM vault.now WHERE user_id = $1)
-		FROM vault.record WHERE user_id = $1`, v.user, want.after, v.keyNumber).Scan(&unseen, &underPresent, &underOlder, &ready, &nowTag)
+			(SELECT count(*) FROM vault.next_record WHERE user_id = $1), (SELECT tag FROM vault.now WHERE user_id = $1), `+readyCheck+`
+		FROM vault.record WHERE user_id = $1`, v.user, want.after, v.keyNumber).Scan(&unseen, &underPresent, &underOlder, &ready, &nowTag, &check)
 	if err != nil {
 		return err
 	}
 	if unseen || !bytes.Equal(nowTag, want.nowTag) {
 		return platform.Conflict("RECORDS_CHANGED", "Another device saved something meanwhile. Read it first")
 	}
-	if ready != want.records {
-		p := platform.Conflict("NEXT_CHANGED", "Another number of records is ready")
+	if ready != want.records || !bytes.Equal(check, want.check) {
+		p := platform.Conflict("NEXT_CHANGED", "Something else is ready than this device believes. Make it ready again")
 		p.Facts = map[string]any{"there": ready}
 		return p
 	}
@@ -368,7 +382,7 @@ func replaceVault(ctx context.Context, tx pgx.Tx, v *vaultRow, n *nextRow, want 
 		return p
 	}
 
-	if err := setAside(ctx, tx, v, false); err != nil {
+	if err := setAside(ctx, tx, v, v.keyNumber); err != nil {
 		return err
 	}
 	first := nextThousand(v.lastRevision)
@@ -385,7 +399,7 @@ func replaceVault(ctx context.Context, tx pgx.Tx, v *vaultRow, n *nextRow, want 
 				SELECT user_id, id, $2 + ` + pageOf + `, $3, box FROM vault.next_record WHERE user_id = $1 ORDER BY id RETURNING revision)
 			UPDATE vault.vault SET last_revision = greatest(last_revision, (SELECT max(revision) FROM moved)) WHERE user_id = $1`, []any{first, n.number}},
 		{`UPDATE vault.vault SET version = version + 1, key_number = $2, recovery_wrap = $3, previous_wrap = $4,
-			previous_token_hash = write_token_hash, write_token_hash = $5, last_next = $6 WHERE user_id = $1`,
+			previous_token_hash = write_token_hash, write_token_hash = $5, last_next = $6, earlier_wraps = NULL WHERE user_id = $1`,
 			[]any{n.number, n.recoveryWrap, n.previousWrap, n.tokenHash, n.id}},
 	} {
 		if _, err := tx.Exec(ctx, step.sql, append([]any{v.user}, step.args...)...); err != nil {
@@ -399,12 +413,9 @@ func replaceVault(ctx context.Context, tx pgx.Tx, v *vaultRow, n *nextRow, want 
 			return err
 		}
 	}
-	if n.previousWrap == nil {
-		// A browser made this key and has no way to the one before. An earlier copy of the database could
-		// never be opened with the new code, so a new copy should be made soon.
-		if _, err := tx.Exec(ctx, `UPDATE platform.meta SET copy_wanted_at = now()`); err != nil {
-			return err
-		}
+	// Until the next nightly copy, a restore would bring back records under the old key. So one is wanted soon.
+	if _, err := tx.Exec(ctx, `UPDATE platform.meta SET copy_wanted_at = now()`); err != nil {
+		return err
 	}
 	return leaveNotice(ctx, tx, v.user, "key_changed", nil)
 }
@@ -416,40 +427,3 @@ const pageOf = `(sum(octet_length(box)) OVER (ORDER BY id) - 1) / 983040`
 // nextThousand is where the revisions go on after a line or a new key: at a round number, so that they
 // don't show how many saves there were before.
 func nextThousand(last int64) int64 { return (last/1000 + 1) * 1000 }
-
-// setAside keeps what is about to be deleted for 7 days: the whole vault, or only the records of older
-// keys that a restore had brought back. At most two are kept, the first and the newest: the first is from
-// before whatever went wrong.
-func setAside(ctx context.Context, tx pgx.Tx, v *vaultRow, onlyOlderKeys bool) error {
-	n := 1
-	var there int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM vault.aside WHERE user_id = $1 AND n = 1 AND since >= (now() AT TIME ZONE 'UTC')::date - $2::int`, v.user, nextDays).Scan(&there); err != nil {
-		return err
-	}
-	if there > 0 {
-		n = 2
-	}
-	number, recoveryWrap, previousWrap, tokenHash := v.keyNumber, v.recoveryWrap, v.previousWrap, v.tokenHash
-	which := `key_number <= $3`
-	if onlyOlderKeys {
-		number, recoveryWrap, previousWrap, tokenHash = v.keyNumber-1, nil, nil, nil
-	}
-	for _, step := range []struct {
-		sql  string
-		args []any
-	}{
-		{`DELETE FROM vault.aside WHERE user_id = $1 AND n = $2`, []any{n}},
-		{`INSERT INTO vault.aside (user_id, n, key_number, recovery_wrap, previous_wrap, write_token_hash) VALUES ($1, $2, $3, $4, $5, $6)`,
-			[]any{n, number, recoveryWrap, previousWrap, tokenHash}},
-		{`INSERT INTO vault.aside_record (user_id, n, id, key_number, box)
-			SELECT user_id, $2::smallint, id, key_number, box FROM vault.record WHERE user_id = $1 AND ` + which + ` ORDER BY id`, []any{n, number}},
-		{`INSERT INTO vault.aside_record (user_id, n, id, key_number, box)
-			SELECT user_id, $2::smallint, NULL::bytea, key_number, box FROM vault.now WHERE user_id = $1 AND ` + which + `
-			UNION ALL SELECT user_id, $2::smallint, NULL::bytea, key_number, box FROM vault.now_older WHERE user_id = $1 AND kind = 4 AND ` + which, []any{n, number}},
-	} {
-		if _, err := tx.Exec(ctx, step.sql, append([]any{v.user}, step.args...)...); err != nil {
-			return err
-		}
-	}
-	return nil
-}

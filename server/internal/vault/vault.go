@@ -113,20 +113,33 @@ type vaultRow struct {
 	line                            int    // the highest line so far
 	lastNext                        []byte // the last change that was put in place
 	heldUntil, removalDue, emailDue *time.Time
+	isNew                           bool // the account is less than a week old
+	earlierWraps                    []earlierWrap
+	lowestKey                       *int // of what is there, only looked up when there are earlier wraps
 }
 
 const vaultColumns = `v.user_id, v.vault_id::text, v.version, v.key_number, v.recovery_wrap, v.previous_wrap,
-	v.write_token_hash, v.previous_token_hash, v.last_revision, v.line, v.last_next, v.removal_held_until,
-	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id)`
+	v.write_token_hash, v.previous_token_hash, v.last_revision, v.line, v.last_next, (SELECT until FROM vault.hold h WHERE h.user_id = v.user_id),
+	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id), accounts.is_new(v.user_id), v.earlier_wraps,
+	CASE WHEN v.earlier_wraps IS NOT NULL THEN least((SELECT min(key_number) FROM vault.record r WHERE r.user_id = v.user_id), (SELECT key_number FROM vault.now n WHERE n.user_id = v.user_id)) END`
 
 func scanVault(row pgx.Row) (*vaultRow, error) {
 	var v vaultRow
 	err := row.Scan(&v.user, &v.id, &v.version, &v.keyNumber, &v.recoveryWrap, &v.previousWrap,
-		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.line, &v.lastNext, &v.heldUntil, &v.removalDue, &v.emailDue)
+		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.line, &v.lastNext, &v.heldUntil, &v.removalDue, &v.emailDue, &v.isNew, &v.earlierWraps, &v.lowestKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	return &v, err
+}
+
+// room is what an account may hold. In its first week it is less: otherwise a few made-up accounts could fill
+// the free database in an evening, and nobody could save any more.
+func (s *Service) room(v *vaultRow) int64 {
+	if v.isNew {
+		return min(s.cfg.VaultNewBytes, s.cfg.VaultMaxBytes)
+	}
+	return s.cfg.VaultMaxBytes
 }
 
 // lockVault reads a vault and keeps everyone else from changing it until the transaction ends. The

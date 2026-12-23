@@ -140,7 +140,7 @@ func (c copies) tidy(ctx context.Context, tx pgx.Tx) error {
 		}
 	}
 	_, err := tx.Exec(ctx, `WITH counted AS (SELECT ctid, sum(octet_length(box)) OVER (ORDER BY line DESC, kind, id) AS total FROM vault.older WHERE user_id = $1)
-		DELETE FROM vault.older o USING counted c WHERE o.ctid = c.ctid AND c.total > $2`, c.v.user, c.s.cfg.VaultMaxBytes)
+		DELETE FROM vault.older o USING counted c WHERE o.ctid = c.ctid AND c.total > $2`, c.v.user, c.s.room(c.v))
 	return err
 }
 
@@ -153,7 +153,7 @@ func setOlderKeysAside(ctx context.Context, tx pgx.Tx, v *vaultRow) error {
 		AND EXISTS (SELECT 1 FROM vault.now WHERE user_id = $1 AND key_number = $2)`, v.user, v.keyNumber).Scan(&there); err != nil || !there {
 		return err
 	}
-	if err := setAside(ctx, tx, v, true); err != nil {
+	if err := setAside(ctx, tx, v, v.keyNumber-1); err != nil {
 		return err
 	}
 	for _, table := range []string{`vault.record`, `vault.now_older`} {
@@ -161,7 +161,8 @@ func setOlderKeysAside(ctx context.Context, tx pgx.Tx, v *vaultRow) error {
 			return err
 		}
 	}
-	return nil
+	_, err := tx.Exec(ctx, `UPDATE vault.vault SET earlier_wraps = NULL WHERE user_id = $1`, v.user)
+	return err
 }
 
 // olderCopy is what a box once was. When that was, only the box itself knows.
@@ -221,6 +222,6 @@ func (s *Service) Clean(ctx context.Context) error {
 	if _, err := s.db.Exec(ctx, `DELETE FROM vault.next WHERE begun < (now() AT TIME ZONE 'UTC')::date - $1::int`, nextDays); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, `DELETE FROM vault.aside WHERE since < (now() AT TIME ZONE 'UTC')::date - $1::int`, nextDays)
+	_, err := s.db.Exec(ctx, `DELETE FROM vault.aside a WHERE `+tooOld+` AND NOT `+asked)
 	return err
 }

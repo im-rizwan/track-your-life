@@ -19,13 +19,21 @@ CREATE TABLE vault.vault (
   last_revision       bigint NOT NULL DEFAULT 0,     -- one counter for the account, given out under this row's lock
   line                int    NOT NULL DEFAULT 0,     -- the highest line so far: a day since 1970, divided by 28
   last_next           bytea,                         -- the last change that was put in place, so that asking twice does no harm
-  removal_held_until  timestamptz                    -- set when a device with the key stops a waiting removal
+  earlier_wraps       jsonb                          -- only after a restore: the way from each key to the one before it
 );
 
--- Waiting removals of a vault or of the whole account, in one place.
+-- After a device with the key has stopped something that waited, nothing of that kind may begin without the key
+-- until this day. It belongs to the account, so that a new vault doesn't end it.
+CREATE TABLE vault.hold (
+  user_id text PRIMARY KEY REFERENCES accounts.account(id) ON DELETE CASCADE,
+  until   timestamptz NOT NULL
+);
+
+-- What waits 14 days: removing a vault or the whole account, or bringing an earlier vault back.
 CREATE TABLE vault.removal (
   user_id      text PRIMARY KEY REFERENCES vault.vault(user_id) ON DELETE CASCADE,
-  kind         text NOT NULL CHECK (kind IN ('vault','account')),  -- 'account' replaces 'vault', never the other way
+  kind         text NOT NULL CHECK (kind IN ('vault','account','put_back')),  -- 'account' replaces 'vault', never the other way
+  put_back     int,                                   -- which one comes back: the number of its key
   requested_at timestamptz NOT NULL DEFAULT now(),
   due_at       timestamptz NOT NULL,
   notified_at  timestamptz                            -- set by Mail when the notice was really handed over
@@ -103,6 +111,7 @@ CREATE TABLE vault.next (
   recovery_wrap    bytea NOT NULL CHECK (octet_length(recovery_wrap) BETWEEN 61 AND 256),
   previous_wrap    bytea CHECK (octet_length(previous_wrap) BETWEEN 61 AND 256),
   write_token_hash bytea NOT NULL CHECK (octet_length(write_token_hash) = 32),
+  sign_out_others  boolean NOT NULL,                 -- was asked for. It has happened already
   begun            date  NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date   -- it goes after 7 days
 );
 CREATE TABLE vault.next_record (
@@ -118,23 +127,22 @@ ALTER TABLE vault.next_record ALTER COLUMN box SET STORAGE EXTERNAL;
 -- hold the same.
 CREATE TABLE vault.aside (
   user_id          text     NOT NULL REFERENCES vault.vault(user_id) ON DELETE CASCADE,
-  n                smallint NOT NULL CHECK (n IN (1, 2)),   -- the first of the last 7 days, and the newest
   since            date     NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
-  key_number       int      NOT NULL,
+  key_number       int      NOT NULL,                       -- its key's. At most two: the first of the last 7 days, and the newest
   recovery_wrap    bytea,                                   -- these three are null for records that a restore had brought back
   previous_wrap    bytea,
   write_token_hash bytea,
-  PRIMARY KEY (user_id, n)
+  PRIMARY KEY (user_id, key_number)
 );
 CREATE TABLE vault.aside_record (
   user_id    text     NOT NULL,
-  n          smallint NOT NULL,
+  vault_key  int      NOT NULL,                             -- of the vault that it was in
   id         bytea,                                         -- null: this was Now
   key_number int      NOT NULL,
   box        bytea    NOT NULL,
-  FOREIGN KEY (user_id, n) REFERENCES vault.aside(user_id, n) ON DELETE CASCADE
+  FOREIGN KEY (user_id, vault_key) REFERENCES vault.aside(user_id, key_number) ON DELETE CASCADE
 );
-CREATE INDEX ON vault.aside_record (user_id, n);
+CREATE INDEX ON vault.aside_record (user_id, vault_key);
 ALTER TABLE vault.aside_record ALTER COLUMN box SET STORAGE EXTERNAL;
 
 -- The account key on its way to a new device, locked with a one-time code. Ten minutes.
@@ -152,4 +160,4 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA vault TO vault_app;
 
 -- Mail notes when the notice about a waiting removal was really handed over. Nothing is removed before.
 GRANT USAGE ON SCHEMA vault TO mail_app;
-GRANT SELECT (user_id, due_at), UPDATE (notified_at) ON vault.removal TO mail_app;
+GRANT SELECT (user_id, due_at), UPDATE (due_at, notified_at) ON vault.removal TO mail_app;

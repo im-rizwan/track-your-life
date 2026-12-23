@@ -44,8 +44,8 @@ func TestEachPartOpensOnlyItsTables(t *testing.T) {
 	w := start(t)
 	ctx := context.Background()
 	may := map[string][]string{
-		"accounts_app":  {"accounts.account", "accounts.code", "accounts.email_change", "accounts.failed_sign_in", "accounts.session", "platform.job_run"},
-		"vault_app":     {"platform.job_run", "platform.meta", "vault.aside", "vault.aside_record", "vault.gone", "vault.next", "vault.next_record", "vault.now", "vault.now_older", "vault.older", "vault.record", "vault.removal", "vault.transfer", "vault.vault"},
+		"accounts_app":  {"accounts.account", "accounts.code", "accounts.email_change", "accounts.failed_sign_in", "accounts.session", "accounts.sign_up", "platform.job_run"},
+		"vault_app":     {"platform.job_run", "platform.meta", "vault.aside", "vault.aside_record", "vault.gone", "vault.hold", "vault.next", "vault.next_record", "vault.now", "vault.now_older", "vault.older", "vault.record", "vault.removal", "vault.transfer", "vault.vault"},
 		"catalogue_app": {"catalogue.app_info", "catalogue.notice"},
 		"mail_app":      {"mail.outbox", "mail.sent", "platform.job_run"},
 		"platform_app":  {"platform.job_run", "platform.meta", "platform.rate_limit"},

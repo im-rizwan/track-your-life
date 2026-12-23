@@ -207,7 +207,7 @@ func TestNoTimesBesideTheRecords(t *testing.T) {
 	p.save(k, change(id, 1, k, box(4096))).saved()
 	if got := one[[]string](w, `SELECT array_agg(table_name || '.' || column_name ORDER BY table_name, column_name) FROM information_schema.columns
 		WHERE table_schema = 'vault' AND (data_type LIKE '%time%' OR data_type = 'date')`); !slices.Equal(got, []string{
-		"aside.since", "gone.removed_at", "next.begun", "removal.due_at", "removal.notified_at", "removal.requested_at", "transfer.expires_at", "vault.removal_held_until"}) {
+		"aside.since", "gone.removed_at", "hold.until", "next.begun", "removal.due_at", "removal.notified_at", "removal.requested_at", "transfer.expires_at"}) {
 		t.Fatal("a time or a date was added: ", got)
 	}
 	// A device renews its sign-in every quarter of an hour while it is used.
@@ -278,14 +278,15 @@ func TestABorrowedPhone(t *testing.T) {
 		t.Fatal("something was changed")
 	}
 	other.send("POST", "/api/v2/next", newKeyBody, k.header()).is(200)
-	other.fill(k, newKeyBody["id"].(string), ready(newID(), box(4096))).is(200)
+	only := ready(newID(), box(4096))
+	other.fill(k, newKeyBody["id"].(string), only).is(200)
 	// Whoever has only the phone can finish what the owner began, and nothing else: the code and the key are
 	// the owner's. An answer never shows what is getting ready.
-	p.send("POST", "/api/v2/next/take", p.take(newID(), 1, nil), k.header()).is(404, "NEXT_NOT_FOUND")
+	p.send("POST", "/api/v2/next/take", p.take(newID(), nil), k.header()).is(404, "NEXT_NOT_FOUND")
 	if a := p.send("GET", "/api/v2/vault", nil).is(200); strings.Contains(a.raw, newKeyBody["id"].(string)) || strings.Contains(a.raw, newKeyBody["recoveryWrap"].(string)) {
 		t.Error("something of what is getting ready was given out")
 	}
-	other.send("POST", "/api/v2/next/take", other.take(newKeyBody["id"].(string), 1, nil), k.header()).is(200)
+	other.send("POST", "/api/v2/next/take", other.take(newKeyBody["id"].(string), nil, only), k.header()).is(200)
 	// What was sent is what comes back, so that the app can try the new wraps before it calls the old ones replaced.
 	back := other.send("GET", "/api/v2/vault", nil).is(200).data()
 	for _, field := range []string{"recoveryWrap", "previousWrap"} {

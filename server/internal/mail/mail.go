@@ -51,8 +51,6 @@ var codeWords = map[string]struct{ subject, text string }{
 		"Welcome to Muhasabah! Please use the following code to verify your email address:"},
 	"PASSWORD_RESET": {"Password Reset Request - Muhasabah",
 		"You requested to reset your password. Use the following code to continue:"},
-	"PASSWORD_RESET_AFTER_FAILED_LOGINS": {"Verify it's you - Muhasabah",
-		"There were several sign-in attempts with an incorrect password on your account. If this wasn't you, your account is safe: just use the code below to verify it's you and choose a new password."},
 	"ACCOUNT_DELETION": {"Account Deletion Confirmation - Muhasabah",
 		"You requested to delete your account. Use the following code to confirm deletion:"},
 	// These two hold no code. Nobody else learns that the address has an account.
@@ -64,18 +62,11 @@ var codeWords = map[string]struct{ subject, text string }{
 		"You requested to change your email address. Use the following code to verify your new email:"},
 }
 
-// SendCode sends a code now, and says so when that fails.
+// SendCode sends a code now, and says so when that fails. Take has made room for it.
 func (s *Service) SendCode(ctx context.Context, to, code, purpose string) error {
 	words, ok := codeWords[purpose]
 	if !ok {
 		return fmt.Errorf("no words for an email about %s", purpose)
-	}
-	column := "codes"
-	if IsSignUp(purpose) {
-		column = "sign_ups"
-	}
-	if err := s.count(ctx, column); err != nil {
-		return err
 	}
 	return s.sender.Send(ctx, Letter{To: to, Subject: words.subject, Text: words.text, Code: code,
 		Purpose: strings.Replace(strings.ToLower(purpose), "_", " ", 1)})
@@ -107,6 +98,9 @@ func (n notice) words() (subject, text string, err error) {
 	case "vault_removal_waiting":
 		return "Your history will be erased - Muhasabah",
 			fmt.Sprintf("Someone signed in to your Muhasabah account asked to start again, on a device that doesn't have your key. Your locked history will be erased on %s. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
+	case "vault_put_back_waiting":
+		return "An earlier history will come back - Muhasabah",
+			fmt.Sprintf("Someone wrote to us from this address and asked for your Muhasabah history as it was before your last new key. On %s it takes the place of the present one, and your earlier recovery code works again. If this wasn't you, open Muhasabah on a phone or browser that you use now and stop it there. Then choose a new password for this mailbox.", n.day()), nil
 	case "email_change_waiting":
 		return "Your account will get another email address - Muhasabah",
 			fmt.Sprintf("Someone signed in to your Muhasabah account asked to give it another email address, on a device that doesn't have your key. It will change on %s. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
@@ -148,8 +142,9 @@ func (s *Service) Wake() {
 }
 
 const (
-	batch    = 20
-	keepTrys = 3 * 24 * time.Hour
+	batch     = 20
+	keepTrys  = 3 * 24 * time.Hour
+	waitAfter = 14 * 24 * time.Hour // as in internal/vault/removal.go
 )
 
 // Loop sends notices until ctx ends. It asks the database only when it was woken or when a notice is
@@ -205,7 +200,7 @@ func (s *Service) sendSome(ctx context.Context) (int, error) {
 		rows, err := tx.Query(ctx, `
 			SELECT o.id, o.user_id, o.to_address, o.kind, o.params, o.attempts, u.email
 			FROM mail.outbox o LEFT JOIN accounts.account u ON u.id = o.user_id
-			WHERE o.next_try_at <= now() ORDER BY o.next_try_at LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, batch)
+			WHERE o.next_try_at <= now() ORDER BY o.kind LIKE '%_waiting' DESC, o.next_try_at LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, batch)
 		if err != nil {
 			return err
 		}
@@ -232,13 +227,31 @@ func (s *Service) sendOne(ctx context.Context, tx pgx.Tx, n notice) error {
 	if to == nil {
 		to = n.present
 	}
+	table, waits := waiting[n.kind]
 	var problem error
+	asked := n.params["due"]
 	if to != nil { // otherwise the account is gone and there is nobody to write to
+		// The service drops what is above its plan and doesn't say so. So this one stays in the list until
+		// there is room, and what waits for it goes on waiting.
+		room, err := s.roomForWarning(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if !room {
+			s.log.Error("a warning waits, because the month's emails are used up", "kind", n.kind)
+			_, err := tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = $2 WHERE id = $1`, n.id, tomorrow().Add(time.Minute))
+			return err
+		}
+		if err := count(ctx, tx, "warnings"); s.month > 0 && err != nil {
+			return err
+		}
+		if day, _ := time.Parse(time.RFC3339, asked); waits && time.Until(day) < waitAfter-time.Hour {
+			// It leaves late, and the 14 days count from here. So it names another day, and that day holds.
+			n.params["due"] = time.Now().UTC().Add(waitAfter).Truncate(time.Second).Format(time.RFC3339)
+		}
 		subject, text, err := n.words()
 		if err == nil {
-			if err = s.count(ctx, "notices"); err == nil {
-				err = s.sender.Send(ctx, Letter{To: *to, Subject: subject, Text: text})
-			}
+			err = s.sender.Send(ctx, Letter{To: *to, Subject: subject, Text: text})
 		}
 		problem = err
 	}
@@ -248,14 +261,14 @@ func (s *Service) sendOne(ctx context.Context, tx pgx.Tx, n notice) error {
 		// A waiting removal needs its notice, however long that takes. Others are given up after three days.
 		_, err := tx.Exec(ctx, `
 			WITH given_up AS (DELETE FROM mail.outbox WHERE id = $1 AND created_at < now() - $3::interval
-				AND kind NOT IN ('account_deletion_waiting', 'vault_removal_waiting', 'email_change_waiting') RETURNING id)
+				AND NOT $4 RETURNING id)
 			UPDATE mail.outbox SET attempts = attempts + 1, next_try_at = now() + $2::interval
-			WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM given_up)`, n.id, wait, keepTrys)
+			WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM given_up)`, n.id, wait, keepTrys, waits)
 		return err
 	}
 	// The wait counts from here. Only for the date that this notice names: another may have taken its place.
-	if table, waits := waiting[n.kind]; waits && n.userID != nil {
-		if _, err := tx.Exec(ctx, `UPDATE `+table+` SET notified_at = now() WHERE user_id = $1 AND due_at = $2::timestamptz`, *n.userID, n.params["due"]); err != nil {
+	if waits && n.userID != nil {
+		if _, err := tx.Exec(ctx, `UPDATE `+table+` SET notified_at = now(), due_at = $3::timestamptz WHERE user_id = $1 AND due_at = $2::timestamptz`, *n.userID, asked, n.params["due"]); err != nil {
 			return err
 		}
 	}
@@ -266,6 +279,7 @@ func (s *Service) sendOne(ctx context.Context, tx pgx.Tx, n notice) error {
 // waiting says where it is noted that a notice about something waiting was handed over.
 var waiting = map[string]string{
 	"account_deletion_waiting": "vault.removal", "vault_removal_waiting": "vault.removal", "email_change_waiting": "accounts.email_change",
+	"vault_put_back_waiting": "vault.removal",
 }
 
 // Off sends nothing. For tests and for a rehearsal with made-up people.

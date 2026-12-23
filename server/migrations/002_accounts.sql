@@ -28,6 +28,17 @@ CREATE TABLE accounts.session (
 CREATE INDEX ON accounts.session (user_id);
 CREATE INDEX ON accounts.session (expires_at);
 
+-- Sign-ups that nobody has confirmed yet. Anyone can sign up with anyone's address, also twice at once. So
+-- each has a random number that only the one who began it knows, and a password of its own. The code from the
+-- email counts only together with that number, and only that password goes on the account.
+CREATE TABLE accounts.sign_up (
+  number_hash bytea PRIMARY KEY CHECK (octet_length(number_hash) = 32),
+  user_id     text NOT NULL REFERENCES accounts.account(id) ON DELETE CASCADE,
+  password    text NOT NULL,                    -- Argon2id
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON accounts.sign_up (user_id, created_at);
+
 -- Codes sent by email.
 CREATE TABLE accounts.code (
   id         text PRIMARY KEY,
@@ -35,6 +46,7 @@ CREATE TABLE accounts.code (
   purpose    text NOT NULL CHECK (purpose IN ('EMAIL_VERIFICATION','PASSWORD_RESET','ACCOUNT_DELETION','EMAIL_CHANGE')),
   code_hash  text NOT NULL,                     -- keyed: without the server's secret it can't be tried out
   new_email  text,                              -- when it is for changing the address
+  sign_up    bytea REFERENCES accounts.sign_up(number_hash) ON UPDATE CASCADE ON DELETE CASCADE,  -- when it confirms a sign-up
   expires_at timestamptz NOT NULL,
   used_at    timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
@@ -78,6 +90,12 @@ CREATE FUNCTION accounts.sign_out_others(who text, this_session text) RETURNS vo
   AS $$ DELETE FROM accounts.session WHERE user_id = who AND id <> this_session $$;
 REVOKE ALL ON FUNCTION accounts.sign_out_others(text, text) FROM PUBLIC;
 
+-- In its first week an account gets less room, see internal/vault/vault.go.
+CREATE FUNCTION accounts.is_new(who text) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+  AS $$ SELECT created_at > now() - interval '7 days' FROM accounts.account WHERE id = who $$;
+REVOKE ALL ON FUNCTION accounts.is_new(text) FROM PUBLIC;
+
 -- The one way to delete a person. In one step it also leaves the goodbye notice and the journal row.
 -- The vault's job uses it too, for deletions that had to wait, and has no other right here.
 CREATE FUNCTION accounts.delete_user(gone text) RETURNS boolean
@@ -99,8 +117,8 @@ END $$;
 REVOKE ALL ON FUNCTION accounts.delete_user(text) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA accounts TO accounts_app, vault_app, mail_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON accounts.account, accounts.session, accounts.code, accounts.failed_sign_in, accounts.email_change TO accounts_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON accounts.account, accounts.session, accounts.sign_up, accounts.code, accounts.failed_sign_in, accounts.email_change TO accounts_app;
 GRANT EXECUTE ON FUNCTION accounts.delete_user(text) TO accounts_app, vault_app;
-GRANT EXECUTE ON FUNCTION accounts.email_change_due(text), accounts.stop_email_change(text), accounts.sign_out_others(text, text) TO vault_app;
+GRANT EXECUTE ON FUNCTION accounts.email_change_due(text), accounts.stop_email_change(text), accounts.sign_out_others(text, text), accounts.is_new(text) TO vault_app;
 GRANT SELECT (id, email) ON accounts.account TO mail_app;
-GRANT SELECT (user_id, due_at), UPDATE (notified_at) ON accounts.email_change TO mail_app;
+GRANT SELECT (user_id, due_at), UPDATE (due_at, notified_at) ON accounts.email_change TO mail_app;

@@ -33,7 +33,7 @@ paths:
       tags:
       - Accounts
       summary: Register a new user
-      description: 'Answers 201 whether or not the address has an account, so that a stranger can''t find out who has one. A new address gets an account and a code by email. One that was never confirmed gets the new password and a new code. Someone who already has an account gets an email that says so, and nothing changes. The app says: look in your mailbox.'
+      description: 'Answers 201 whether or not the address has an account, so that a stranger can''t find out who has one. A new address gets an account and a code by email. One that was never confirmed gets another sign-up beside the ones before, with a password, a number and a code of its own. Someone who already has an account gets an email that says so, and nothing changes. The app says: look in your mailbox.'
       requestBody:
         required: true
         content:
@@ -67,6 +67,8 @@ paths:
                       email:
                         type: string
                         example: user@example.com
+                      signUp:
+                        $ref: '#/components/schemas/SignUp'
                       message:
                         type: string
                         example: Registration successful. Please check your email for verification code.
@@ -99,7 +101,7 @@ paths:
       tags:
       - Accounts
       summary: Verify email with OTP
-      description: 'Confirms the address with the emailed code. An unknown address, one that is confirmed already and a wrong code all get the same 422.'
+      description: 'Confirms the address with the emailed code and the number of the sign-up, and gives the account the password of that sign-up. A stranger may have signed up with the same address: without the number, the owner''s code would confirm the stranger''s password. An unknown address, one that is confirmed already, a wrong code and a wrong number all get the same 422.'
       requestBody:
         required: true
         content:
@@ -108,12 +110,15 @@ paths:
               type: object
               required:
               - email
+              - signUp
               - otp
               properties:
                 email:
                   type: string
                   format: email
                   example: user@example.com
+                signUp:
+                  $ref: '#/components/schemas/SignUp'
                 otp:
                   type: string
                   pattern: ^\d{6}$
@@ -153,7 +158,7 @@ paths:
       tags:
       - Accounts
       summary: Resend email verification OTP
-      description: Send a new verification OTP to the user's email address. Always responds 200 with the same message,
+      description: Send a new verification OTP to the user's email address, for the sign-up with this number. Always responds 200 with the same message,
         whether or not the email exists or is already verified, so account existence is not revealed. Codes expire
         after 10 minutes; at most 5 code emails per email address per 15 minutes. If the email cannot be sent, the answer is still
         this 200, and the failure is only logged.
@@ -165,11 +170,14 @@ paths:
               type: object
               required:
               - email
+              - signUp
               properties:
                 email:
                   type: string
                   format: email
                   example: user@example.com
+                signUp:
+                  $ref: '#/components/schemas/SignUp'
       responses:
         '200':
           description: Verification code sent
@@ -242,8 +250,10 @@ paths:
                     example: Login successful
         '401':
           description: 'Login refused. `error.code` is one of `INVALID_CREDENTIALS` (unknown email or wrong password),
-            `PASSWORD_RESET_REQUIRED` (5 wrong passwords in 15 minutes: a code was emailed; send the user to the
-            verify code / new password screens), `EMAIL_NOT_VERIFIED` (route the user to the verify-email screen)
+            `PASSWORD_RESET_REQUIRED` (5 wrong passwords in 15 minutes. No code is sent by
+            itself: offer to send one, with `POST /v1/auth/forgot-password`, or to wait 15 minutes), `EMAIL_NOT_VERIFIED`
+            (route the user to the verify-email screen; `details: { signUp }` is the number for it, in place of the one
+            from signing up. A code that was sent already still works. None is sent by this)
             or `ACCOUNT_DEACTIVATED`. `EMAIL_NOT_VERIFIED` and `ACCOUNT_DEACTIVATED` are only returned when the
             password is correct.'
           content:
@@ -1267,6 +1277,8 @@ paths:
 
         A device that puts back a vault that a restore has lost sends it as it was. Then `keyNumber` may be higher than 1 and `previousWrap` may be there.
 
+        In its first week an account may hold less (`VAULT_NEW_MB`).
+
         Changing a vault that is there goes through `POST /v2/next`.
       security:
       - BearerAuth: []
@@ -1301,6 +1313,12 @@ paths:
           $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '503':
+          description: '`SERVER_FULL` with `Retry-After`: the database is nearly full, and what is left is for those who are here already'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /v2/vault/removal:
     post:
       operationId: startAgain
@@ -1310,7 +1328,9 @@ paths:
       description: |-
         With the write token and the password, at once. Without the token, 14 days later, and an email goes out first; that needs no password. Nothing is removed until the notice has really been sent and 14 days have passed since. Asking again while one is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting removal of the vault, and starts 14 days of its own.
 
-        For 30 days after a device with the key has stopped a removal, a request without the token gets 409 `REMOVAL_HELD`. The request has no body.
+        For 30 days after a device with the key has stopped a removal, a request without the token gets 409 `REMOVAL_HELD`. That holds for the account, also when it has a new vault by then. The request has no body.
+
+        At most six a day of everything that sends a warning (this, a new key, deleting the account or changing its address without the token), or 429.
       security:
       - BearerAuth: []
       - BearerAuth: []
@@ -1384,8 +1404,8 @@ paths:
                         nullable: true
                       kind:
                         type: string
-                        enum: [vault, account]
-                        description: What will be removed. Only there when something will
+                        enum: [vault, account, put_back]
+                        description: What will happen then. The vault or the account is removed, or an earlier vault (from before a new key) takes the place of this one, with its earlier code. Only there when something will
                       emailChangeDue:
                         type: string
                         format: date-time
@@ -1586,8 +1606,9 @@ paths:
 
         **For a new key** the server looks first:
 
+        - 409 `CURSOR_AHEAD`: `after` is beyond the newest revision. The server was restored from a backup.
         - 409 `RECORDS_CHANGED`: a record has a higher revision than `after`, or Now has another tag than `nowTag`. Another device saved something that this one hasn't read.
-        - 409 `NEXT_CHANGED` with `details: { there }`: not exactly `records` boxes are ready.
+        - 409 `NEXT_CHANGED` with `details: { there }`: not exactly `records` boxes are ready, or `check` isn't theirs: a slow request came in after a newer one. Make everything ready again.
         - 409 `RECORDS_MISSING` with `details: { present, there }`: together with `leaving` they are fewer than the vault holds. After a restore records may be there under two keys, and then the larger number counts.
 
         Then the vault with its records and Now is set aside for 7 days, given to nobody. Its older copies and waiting transfers go. What was ready takes its place, with revisions from the next multiple of 1,000 on: one for each MB, because a page holds no more. `now` becomes Now, with a new tag. An email tells the person.
@@ -1613,6 +1634,12 @@ paths:
                   type: integer
                   minimum: 0
                   description: How many boxes are ready
+                check:
+                  type: string
+                  format: byte
+                  minLength: 44
+                  maxLength: 44
+                  description: SHA-256 over the id (16 bytes) and the SHA-256 of the box, for each box that this device believes is ready, in the order of the ids' bytes. FORMAT.md, "The check of a new key"
                 leaving:
                   type: integer
                   minimum: 0
@@ -1654,7 +1681,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: '`VAULT_CHANGED`, `RECORDS_CHANGED`, `NEXT_CHANGED` or `RECORDS_MISSING`'
+          description: '`VAULT_CHANGED`, `CURSOR_AHEAD`, `RECORDS_CHANGED`, `NEXT_CHANGED` or `RECORDS_MISSING`'
           content:
             application/json:
               schema:
@@ -2548,6 +2575,10 @@ components:
           minimum: 1
         box:
           $ref: '#/components/schemas/Box'
+    SignUp:
+      type: string
+      description: The number of a sign-up, random. Only the app that began it gets it. It goes with every code that confirms the address
+      example: yiwgv8bJQd10ey9Kmy5Aug
     Vault:
       type: object
       required:
@@ -2556,6 +2587,7 @@ components:
       - keyNumber
       - recoveryWrap
       - previousWrap
+      - earlierWraps
       - removalDue
       - emailChangeDue
       - generation
@@ -2577,11 +2609,25 @@ components:
           nullable: true
           description: The account key before this one, wrapped by the present one. Null for the first key, and after
             a new one from a browser
+        earlierWraps:
+          type: array
+          description: Empty except after a restore that brought back boxes under earlier keys. Then the way from this key down to those, the newest first
+          items:
+            type: object
+            required: [keyNumber, previousWrap]
+            properties:
+              keyNumber:
+                type: integer
+                description: The key that locks this wrap
+              previousWrap:
+                type: string
+                format: byte
+                description: The account key before that one
         removalDue:
           type: string
           format: date-time
           nullable: true
-          description: When a waiting removal of the vault or the account happens
+          description: When something waiting happens, see `GET /v2/vault/removal`
         emailChangeDue:
           type: string
           format: date-time

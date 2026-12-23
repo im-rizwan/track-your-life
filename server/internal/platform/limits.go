@@ -30,6 +30,11 @@ type Rule struct {
 	Day        bool // for a whole day, and not for 15 minutes
 }
 
+// Warnings is for what sends somebody a warning: a new key, or anything that then waits. Above it the act
+// itself is refused, or one account could use up the emails that everyone's warnings need. Stopping something
+// is never refused.
+var Warnings = Rule{Name: "warnings-user", Max: 6, Day: true, Message: "Too many changes today, please try again tomorrow."}
+
 // Limiter counts strict limits.
 type Limiter struct {
 	db     *pgxpool.Pool

@@ -175,16 +175,16 @@ var again = map[string][]string{
 		`DELETE FROM vault.vault v USING platform.journal j WHERE j.id = $1 AND v.user_id = j.user_id AND v.vault_id = (j.state->>'vault_id')::uuid`,
 	},
 	"vault_put": {
-		`INSERT INTO vault.vault AS v (user_id, vault_id, version, key_number, recovery_wrap, previous_wrap, write_token_hash, previous_token_hash)
+		`INSERT INTO vault.vault AS v (user_id, vault_id, version, key_number, recovery_wrap, previous_wrap, write_token_hash, previous_token_hash, last_next, earlier_wraps)
 			SELECT j.user_id, (s->>'vault_id')::uuid, (s->>'version')::int, (s->>'key_number')::int, decode(s->>'recovery_wrap', 'base64'),
-				decode(s->>'previous_wrap', 'base64'), decode(s->>'write_token_hash', 'base64'), decode(s->>'previous_token_hash', 'base64')
+				decode(s->>'previous_wrap', 'base64'), decode(s->>'write_token_hash', 'base64'), decode(s->>'previous_token_hash', 'base64'), decode(s->>'last_next', 'base64'), s->'wraps'
 			FROM platform.journal j JOIN accounts.account u ON u.id = j.user_id CROSS JOIN LATERAL (SELECT j.state AS s) x WHERE j.id = $1
 			ON CONFLICT (user_id) DO UPDATE SET version = excluded.version, key_number = excluded.key_number, recovery_wrap = excluded.recovery_wrap,
 				write_token_hash = excluded.write_token_hash, previous_token_hash = excluded.previous_token_hash,
-				previous_wrap = excluded.previous_wrap`,
+				previous_wrap = excluded.previous_wrap, last_next = excluded.last_next, earlier_wraps = excluded.earlier_wraps`,
 	},
 	"password_changed": {
-		`UPDATE accounts.account u SET password = j.state->>'password' FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
+		`UPDATE accounts.account u SET password = j.state->>'password', email_verified = u.email_verified OR coalesce((j.state->>'verified')::boolean, false) FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
 	},
 	"email_changed": {
 		`UPDATE accounts.account u SET email = j.state->>'email', email_verified = true FROM platform.journal j WHERE j.id = $1 AND u.id = j.user_id`,
@@ -192,7 +192,8 @@ var again = map[string][]string{
 	"removal_stopped": {
 		`DELETE FROM accounts.email_change e USING platform.journal j WHERE j.id = $1 AND e.user_id = j.user_id`,
 		`DELETE FROM vault.removal r USING platform.journal j WHERE j.id = $1 AND r.user_id = j.user_id`,
-		`UPDATE vault.vault v SET removal_held_until = (j.state->>'held_until')::timestamptz FROM platform.journal j WHERE j.id = $1 AND v.user_id = j.user_id`,
+		`INSERT INTO vault.hold (user_id, until) SELECT j.user_id, (j.state->>'held_until')::timestamptz FROM platform.journal j JOIN accounts.account a ON a.id = j.user_id
+			WHERE j.id = $1 ON CONFLICT (user_id) DO UPDATE SET until = excluded.until`,
 	},
 }
 
@@ -248,14 +249,15 @@ func playAll(ctx context.Context, tx pgx.Tx) (notes []string, err error) {
 	for _, kind := range slices.Sorted(maps.Keys(counts)) {
 		notes = append(notes, fmt.Sprintf("Done again: %s, %d times.", kind, counts[kind]))
 	}
-	// The wrap holds only the key right before the present one.
+	// The wraps lead from key to key, down to these records. A key from a browser has none, and there it ends.
 	var stranded int
 	if err := tx.QueryRow(ctx, `SELECT count(DISTINCT r.user_id) FROM vault.record r JOIN vault.vault v USING (user_id)
-		WHERE r.key_number < v.key_number - 1 OR r.key_number < v.key_number AND v.previous_wrap IS NULL`).Scan(&stranded); err != nil {
+		WHERE r.key_number < v.key_number AND EXISTS (SELECT 1 FROM jsonb_array_elements(v.earlier_wraps) w
+			WHERE (w->>'key_number')::int > r.key_number AND w->>'previous_wrap' IS NULL)`).Scan(&stranded); err != nil {
 		return nil, err
 	}
 	if stranded > 0 {
-		notes = append(notes, fmt.Sprintf("%d accounts hold records of a key from before the last one. Only a phone that still has them can send them again.", stranded))
+		notes = append(notes, fmt.Sprintf("%d accounts hold records from before a key that was made in a browser. Only a device that still has them can send them again.", stranded))
 	}
 	return notes, nil
 }
@@ -267,17 +269,19 @@ func afterwards(ctx context.Context, tx pgx.Tx) error {
 		`DELETE FROM platform.journal j WHERE kind IN ('vault_put', 'password_changed', 'email_changed')
 			AND EXISTS (SELECT 1 FROM platform.journal n WHERE n.user_id = j.user_id AND n.id > j.id AND (n.kind = j.kind OR j.kind = 'vault_put' AND n.kind = 'vault_removed'))`,
 		// Everything that waits starts its 14 days again, with a new notice: its owner may have stopped it.
-		`DELETE FROM mail.outbox WHERE kind IN ('vault_removal_waiting', 'account_deletion_waiting', 'email_change_waiting')`,
+		`DELETE FROM mail.outbox WHERE kind LIKE '%_waiting'`,
 		`UPDATE accounts.email_change SET due_at = date_trunc('second', now()) + interval '14 days', requested_at = now(), notified_at = NULL`,
 		`INSERT INTO mail.outbox (user_id, kind, params) SELECT user_id, 'email_change_waiting',
 			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM accounts.email_change`,
+		// What was getting ready belongs to a time that is gone. And what was set aside isn't in a copy, so it
+		// can't be put back.
+		`DELETE FROM vault.next`,
+		`DELETE FROM vault.removal WHERE put_back IS NOT NULL`,
 		`UPDATE vault.removal SET due_at = date_trunc('second', now()) + interval '14 days', requested_at = now(), notified_at = NULL`,
 		`INSERT INTO mail.outbox (user_id, kind, params) SELECT user_id, CASE kind WHEN 'account' THEN 'account_deletion_waiting' ELSE 'vault_removal_waiting' END,
 			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM vault.removal`,
 		// Numbers given out after the copy must not be given out again.
 		`UPDATE vault.vault SET last_revision = last_revision + 1000000`,
-		// What was getting ready belongs to a time that is gone.
-		`DELETE FROM vault.next`,
 		// Devices see another generation, read everything again and send what is missing.
 		`UPDATE platform.meta SET generation = gen_random_uuid()`,
 		// Everyone signs in again.

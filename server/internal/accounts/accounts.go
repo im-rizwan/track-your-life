@@ -30,8 +30,8 @@ type Vault interface {
 // Codes sends emails that hold a code. They go out during the request and are never stored.
 type Codes interface {
 	SendCode(ctx context.Context, to, code, purpose string) error
-	// Room says whether an email for this purpose may leave now, or gives the answer when it may not.
-	Room(ctx context.Context, purpose string) error
+	// Take takes the place of one email of the day, or gives the answer when none is left.
+	Take(ctx context.Context, purpose string) error
 	// Wake is called after a notice was left in the list, so that it goes out now.
 	Wake()
 }

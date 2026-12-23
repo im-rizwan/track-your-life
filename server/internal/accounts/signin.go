@@ -2,6 +2,8 @@ package accounts
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"net/http"
 	"time"
 
@@ -10,18 +12,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// After five wrong passwords in 15 minutes an account takes no password at all, not even the right
-// one, until its owner has proved by email that it's them and chosen a new one. A code is sent by
-// itself, at most every ten minutes.
+// After five wrong passwords in 15 minutes an account takes no password at all, not even the right one,
+// until its owner has proved by email that it's them and chosen a new one, or the 15 minutes are over. No
+// code is sent by itself: with one, anybody could use up the emails of everyone.
 const (
 	mostFailures  = 5
 	failureWindow = 15 * time.Minute
-	codeGap       = 10 * time.Minute
 )
 
 func errProveByEmail() error {
 	return platform.Unauthorized("PASSWORD_RESET_REQUIRED",
-		"Too many incorrect passwords. We've emailed a code so you can verify it's you and choose a new password.")
+		"Too many incorrect passwords. Ask for a code by email to choose a new password, or try again in 15 minutes.")
+}
+
+// newNumber is the number of a sign-up: 16 random bytes. Only its hash is stored.
+func newNumber() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // register answers the same whether or not the address has an account. An account here says something about
@@ -36,16 +44,16 @@ func (s *Service) register(c *call) error {
 		return err
 	}
 	ctx := c.ctx()
-	if err := s.codes.Room(ctx, forVerifying); err != nil {
+	if err := s.codes.Take(ctx, forVerifying); err != nil {
 		return err
 	}
 	hash, err := s.gate.hash(ctx, password)
 	if err != nil {
 		return err
 	}
-	code, words := newCode(), forVerifying
+	code, words, number := newCode(), forVerifying, newNumber()
 	signUp := func(tx pgx.Tx) error {
-		// Under a lock: someone who confirms the address at this moment must not get another password.
+		// Under a lock: someone may confirm the address at this moment.
 		user, err := lockUserByEmail(ctx, tx, email)
 		if err != nil {
 			return err
@@ -57,15 +65,14 @@ func (s *Service) register(c *call) error {
 				return err
 			}
 		case !user.IsEmailVerified:
-			// Somebody began before and didn't finish. Whoever has the mailbox now decides on the password.
-			id = user.ID
-			if _, err := setPassword(ctx, tx, user, hash, false); err != nil {
-				return err
-			}
+			id = user.ID // somebody began before and didn't finish. Theirs stays, with its own number
 		default:
 			code, words = "", alreadyThere
 		}
-		return replaceCode(ctx, tx, id, forVerifying, s.storable(id, forVerifying, code), "")
+		if err := addSignUp(ctx, tx, id, hashToken(number), hash); err != nil {
+			return err
+		}
+		return replaceSignUpCode(ctx, tx, id, s.storable(id, forVerifying, code), hashToken(number))
 	}
 	err = platform.InTransaction(ctx, s.db, signUp)
 	if platform.IsDuplicate(err) { // two sign-ups at the same moment: the second finds the first
@@ -78,7 +85,7 @@ func (s *Service) register(c *call) error {
 		return err
 	}
 	return platform.Answer(c.w, http.StatusCreated, map[string]string{
-		"email": email, "message": "Registration successful. Please check your email for verification code.",
+		"email": email, "signUp": number, "message": "Registration successful. Please check your email for verification code.",
 	}, "User registered successfully")
 }
 
@@ -113,7 +120,7 @@ func (s *Service) login(c *call) error {
 		return err
 	}
 	if user == nil || !right {
-		return s.wrongPassword(c, user, who)
+		return s.wrongPassword(c, who)
 	}
 	// Someone may send many guesses at the same moment, all counted as "no failures yet" above. Only
 	// a few are checked at a time, so by now the wrong ones are counted: look again.
@@ -130,7 +137,7 @@ func (s *Service) login(c *call) error {
 		return errDeactivated()
 	}
 	if !user.IsEmailVerified {
-		return platform.Unauthorized("EMAIL_NOT_VERIFIED", "Please verify your email first")
+		return s.notVerified(ctx, user)
 	}
 	if err := noteSignIn(ctx, s.db, user.ID); err != nil {
 		return err
@@ -142,8 +149,22 @@ func (s *Service) login(c *call) error {
 	return platform.OK(c.w, signedInAnswer{user, tokens}, "Login successful")
 }
 
-// wrongPassword counts a failure. user is nil for an unknown email.
-func (s *Service) wrongPassword(c *call, user *User, who string) error {
+// notVerified gives someone who closed the app while signing up a number again. Their password was right, and
+// the number belongs to that password. So a stranger's sign-up with the same address gets nothing from it.
+func (s *Service) notVerified(ctx context.Context, user *User) error {
+	number := newNumber()
+	if err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return renumberSignUp(ctx, tx, user, hashToken(number))
+	}); err != nil {
+		return err
+	}
+	p := platform.Unauthorized("EMAIL_NOT_VERIFIED", "Please verify your email first")
+	p.Facts = map[string]any{"signUp": number}
+	return p
+}
+
+// wrongPassword counts a failure, for an unknown email too.
+func (s *Service) wrongPassword(c *call, who string) error {
 	ctx := c.ctx()
 	if err := addFailure(ctx, s.db, who); err != nil {
 		return err
@@ -154,18 +175,6 @@ func (s *Service) wrongPassword(c *call, user *User, who string) error {
 	}
 	if n < mostFailures {
 		return platform.Unauthorized("INVALID_CREDENTIALS", "Invalid email or password")
-	}
-	send := user != nil
-	if user != nil {
-		sent, err := codeSentSince(ctx, s.db, user.ID, forReset, codeGap)
-		if err != nil {
-			return err
-		}
-		send = !sent && s.codes.Room(ctx, forReset) == nil
-	}
-	if err := s.sendResetCode(ctx, user, send, afterFailures); err != nil {
-		// The answer must not change because of it: it would show that there is an account.
-		s.log.Warn("no code after failed sign-ins", "why", platform.SafeError(err))
 	}
 	return errProveByEmail()
 }

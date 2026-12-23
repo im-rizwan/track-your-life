@@ -258,8 +258,8 @@ func TestTheWayIn(t *testing.T) {
 	w := start(t)
 	email := "way_" + short() + "@example.com"
 	w.send("POST", "/api/v1/auth/register", object{"email": strings.ToUpper(email), "password": goodPassword}, nil).is(201)
-	w.send("POST", "/api/v1/auth/login", object{"email": email, "password": goodPassword}, nil).is(401, "EMAIL_NOT_VERIFIED")
-	in := w.send("POST", "/api/v1/auth/verify-email", object{"email": email, "otp": w.mail.to(email)[0].Code}, nil).is(200).data()
+	number := w.send("POST", "/api/v1/auth/login", object{"email": email, "password": goodPassword}, nil).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"]
+	in := w.send("POST", "/api/v1/auth/verify-email", object{"signUp": number, "email": email, "otp": w.mail.to(email)[0].Code}, nil).is(200).data()
 	tokens := in["tokens"].(object)
 	// Nothing usable is in the database: not a password, not a code, not a token.
 	text := strings.Join(slices.Collect(maps.Values(w.everything())), "\n")

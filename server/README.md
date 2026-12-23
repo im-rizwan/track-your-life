@@ -66,7 +66,8 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
 | `VAULT_MAX_MB` | Space for one account. 20 fits the free database |
-| `DATABASE_MAX_MB` | Size of the database plan. At 70% the log says so |
+| `VAULT_NEW_MB` | The same in an account's first week. 5 if left out, so that made-up accounts can't fill the database in an evening |
+| `DATABASE_MAX_MB` | Size of the database plan. At 70% the log says so. At 90% nobody new can set up a vault |
 | `PASSWORD_CHECKS` | How many passwords are checked at once. 2 is right for the smallest server |
 
 Secrets are only in the hosting company's settings. This repository is public.
@@ -92,7 +93,7 @@ DATABASE_URL=… WORK_DATABASE_URL=… BACKUP_KEY=age1… go run ./cmd/backup co
 
 A private repository, `muhasabah-backups`, does all this every night. A copy a night takes the whole size out of Neon's free 5 GB a month, so there it allows a database of about 150 MB.
 
-**`backup wanted TIME`** says `yes` when the server has asked for a copy since the last one, made at `TIME`: somebody made a new key in a browser, and earlier copies can't be opened with their new code. The nightly job asks that every six hours.
+**After a new key** the server notes that a copy is wanted (`copy_wanted_at` in `platform.meta`). Until there is one, a restore would bring back boxes under the key before. The private repository looks for that note every three hours, with one line of SQL.
 
 **To bring a copy back:** stop the server. Make a new, empty database. Then:
 
@@ -106,7 +107,14 @@ Then run `migrate` for the six passwords, point the settings at the new database
 
 **If Neon took the database back in time itself,** run `go run ./cmd/backup play-back` with the same two addresses, `PRESENT_DATABASE_URL` being the branch that Neon kept. Never start the server before that.
 
-**If the app made a mistake with someone's new key:** what was there before is set aside for 7 days. When they ask for it, `DATABASE_URL=… go run ./cmd/backup put-back their@address 2` brings the newest back, and `1` the first of those days. It says what they have to do next. Nobody can look into it first, because it is locked.
+**If the app made a mistake with someone's new key:** what was there before is set aside for 7 days, at most two: the first of those days and the newest. When they ask for it:
+
+```bash
+DATABASE_URL=… go run ./cmd/backup aside their@address        # what is there, each with the number of its key
+DATABASE_URL=… go run ./cmd/backup put-back their@address 3   # bring back the one with key 3
+```
+
+The one just before the present key comes back at once, beside what is there. Any other has to take the present one's place, with its old recovery code. Whoever asks might be someone who saw that old code. So this waits 14 days, an email tells the person, and any of their devices can stop it. The command says what they have to do next. Nobody can look into it first, because it is locked.
 
 A copy older than 8 days is refused, because deleted accounts would come back.
 
@@ -118,10 +126,10 @@ Logs are one line of JSON for each event. Every answer carries `X-Request-ID`, a
 | --- | --- | --- |
 | `the settings are not right` | A setting is missing or wrong | The same line names each one |
 | `the server can't start` with `database error 28P01` | A wrong database password | Run `migrate` with the password that the settings have |
-| `the database is filling up` | 70% of the plan is used | A larger plan, or a lower `VAULT_MAX_MB` |
+| `the database is filling up` | 70% of the plan is used | A larger plan, or a lower `VAULT_MAX_MB`. At 90% new people get 503 `SERVER_FULL`, so that everyone else can go on |
 | `an email with a code could not be sent` | The email service refuses, often because its monthly number is used up | Look at its own page. Nobody can sign up until it works |
-| Answers with 503 `EMAIL_LIMIT` | The server has sent as many sign-ups or codes as fit in a day or a month, so that the plan lasts | It goes on the next day. If it happens often, a larger plan and a higher `EMAILS_PER_MONTH` |
-| `removals wait because their notice can't be sent` | Same cause. Nothing is erased before its notice has gone out | The same. They go on by themselves |
+| Answers with 503 `EMAIL_LIMIT` | The server has sent as many sign-ups or codes as fit in a day, so that the plan lasts the month. After busy days it is fewer, and never none | It goes on the next day. If it happens often, a larger plan and a higher `EMAILS_PER_MONTH` |
+| `a warning waits`, `removals wait because their notice can't be sent` | Same cause, or the warnings' part of the month is used up. Nothing is erased before its notice has gone out | The same. They go on by themselves |
 | `job failed` | A daily clean-up didn't work | It is tried again within half an hour. The line says why |
 | `crash` | A mistake in the code. The person got a 500, everyone else noticed nothing | `where` names the file and line |
 | Many answers with 503 `TRY_AGAIN` | More people sign in than one small server can check | It passes. If not, a larger server |

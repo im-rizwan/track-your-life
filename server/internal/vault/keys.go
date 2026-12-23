@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"muhasabah/server/internal/platform"
 
@@ -13,19 +14,44 @@ import (
 
 // vaultAnswer is the vault as the app sees it.
 type vaultAnswer struct {
-	VaultID      string         `json:"vaultId"`
-	Version      int            `json:"version"`
-	KeyNumber    int            `json:"keyNumber"`
-	RecoveryWrap []byte         `json:"recoveryWrap"` // Go writes bytes as base64
-	PreviousWrap []byte         `json:"previousWrap"` // null when there is none
-	RemovalDue   *platform.Time `json:"removalDue"`
-	EmailDue     *platform.Time `json:"emailChangeDue"`
-	Generation   string         `json:"generation"`
+	VaultID      string          `json:"vaultId"`
+	Version      int             `json:"version"`
+	KeyNumber    int             `json:"keyNumber"`
+	RecoveryWrap []byte          `json:"recoveryWrap"` // Go writes bytes as base64
+	PreviousWrap []byte          `json:"previousWrap"` // null when there is none
+	EarlierWraps []earlierAnswer `json:"earlierWraps"`
+	RemovalDue   *platform.Time  `json:"removalDue"`
+	EmailDue     *platform.Time  `json:"emailChangeDue"`
+	Generation   string          `json:"generation"`
 }
 
 func (v *vaultRow) answer(generation string) vaultAnswer {
-	return vaultAnswer{v.id, v.version, v.keyNumber, v.recoveryWrap, v.previousWrap,
+	return vaultAnswer{v.id, v.version, v.keyNumber, v.recoveryWrap, v.previousWrap, v.wayBack(),
 		platform.TimeOrNull(v.removalDue), platform.TimeOrNull(v.emailDue), generation}
+}
+
+// earlierWrap is the way from one key to the one before it, as the journal kept it.
+type earlierWrap struct {
+	KeyNumber    int    `json:"key_number"`
+	PreviousWrap []byte `json:"previous_wrap"`
+}
+
+type earlierAnswer struct {
+	KeyNumber    int    `json:"keyNumber"`
+	PreviousWrap []byte `json:"previousWrap"`
+}
+
+// wayBack gives, after a restore, the wraps that lead from the present key down to the oldest one that
+// something here is still locked with. A key from a browser has no way back, and there it ends.
+func (v *vaultRow) wayBack() []earlierAnswer {
+	list := []earlierAnswer{}
+	for _, w := range v.earlierWraps { // the newest first
+		if v.lowestKey == nil || w.KeyNumber <= *v.lowestKey || w.PreviousWrap == nil {
+			break
+		}
+		list = append(list, earlierAnswer(w))
+	}
+	return list
 }
 
 func (s *Service) readVault(c *call) error {
@@ -131,8 +157,19 @@ func (s *Service) putVault(c *call) error {
 		if gone {
 			return platform.Conflict("VAULT_REMOVED", "This vault was removed and can't be set up again")
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO vault.vault (user_id, vault_id, key_number, recovery_wrap, previous_wrap, write_token_hash)
-			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, c.user, id, k.number, k.recoveryWrap, k.previousWrap, k.tokenHash)
+		// A full database takes no entries from anybody. So the last tenth is for those who are here already.
+		var size int64
+		if err := tx.QueryRow(ctx, `SELECT pg_database_size(current_database())`).Scan(&size); err != nil {
+			return err
+		}
+		if size > s.cfg.DatabaseMaxBytes/10*9 {
+			s.log.Error("the database is nearly full, so nobody new gets in", "mb", size>>20)
+			return platform.TryAgain("SERVER_FULL", "There is no room for new people right now. Please try again later", time.Hour)
+		}
+		// It begins with the line before the present one. Otherwise an app that counts wrongly could go through
+		// many low ones, and each would push out good copies.
+		tag, err := tx.Exec(ctx, `INSERT INTO vault.vault (user_id, vault_id, key_number, recovery_wrap, previous_wrap, write_token_hash, line)
+			VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`, c.user, id, k.number, k.recoveryWrap, k.previousWrap, k.tokenHash, time.Now().Unix()/86400/28-1)
 		if err != nil {
 			return err
 		}
@@ -161,6 +198,6 @@ func noteKeys(ctx context.Context, tx pgx.Tx, user string) (a vaultAnswer, err e
 	}
 	return v.answer(g), journal(ctx, tx, user, "vault_put", map[string]any{
 		"vault_id": v.id, "version": v.version, "key_number": v.keyNumber, "recovery_wrap": v.recoveryWrap,
-		"previous_wrap": v.previousWrap, "write_token_hash": v.tokenHash, "previous_token_hash": v.previousTokenHash,
+		"previous_wrap": v.previousWrap, "write_token_hash": v.tokenHash, "previous_token_hash": v.previousTokenHash, "last_next": v.lastNext,
 	})
 }

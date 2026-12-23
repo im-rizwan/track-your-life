@@ -56,9 +56,9 @@ class Person {
   static async make() {
     const p = Object.assign(new Person(), { email: `${randomUUID()}@example.com`, vaultId: randomUUID() });
     const line = new Line();
-    await line.call('POST', '/v1/auth/register', { email: p.email, password: PASSWORD });
+    const { signUp } = await line.call('POST', '/v1/auth/register', { email: p.email, password: PASSWORD });
     p.id = sql(`SELECT id FROM accounts.account WHERE email = '${p.email}'`);
-    await line.call('POST', '/v1/auth/verify-email', { email: p.email, otp: sql(`SELECT code_hash FROM accounts.code WHERE user_id = '${p.id}'`) });
+    await line.call('POST', '/v1/auth/verify-email', { email: p.email, signUp, otp: sql(`SELECT code_hash FROM accounts.code WHERE user_id = '${p.id}'`) });
     p.key = await Key.make(p.vaultId, 1);
     p.version = (await (await line.signIn(p.email)).call('PUT', '/v2/vault', { vaultId: p.vaultId, keyNumber: 1, recoveryWrap: wrap(), previousWrap: null, writeTokenHash: p.key.hash })).version;
     p.line = line;
@@ -129,9 +129,12 @@ await busy.line.call('POST', '/v2/confirm', { password: PASSWORD });
 const id = randomBytes(16).toString('base64url');
 await busy.line.call('POST', '/v2/next', { id, keyNumber: 2, recoveryWrap: wrap(), previousWrap: wrap(), writeTokenHash: next.hash, signOutOthers: false }, token);
 let ready = 0, now = null, seen;
+const pieces = new Map(); // what the check is made of, by id
+const sha = (b) => createHash('sha256').update(b).digest();
 await sync(before.ledger, { ...next.vault, previous: { records: old.vault.records, ids: old.vault.ids } }, {
   read: async (after) => { const r = await busy.line.records('').read(after, null); if (!r.more) seen = r; return { ...r, keyNumber: 2 }; },
   save: async (changes) => {
+    for (const c of changes) pieces.set(c.id, Buffer.concat([Buffer.from(c.id, 'base64url'), sha(Buffer.from(c.box, 'base64'))]));
     ({ there: ready } = await busy.line.call('POST', '/v2/next/records', { next: id, changes: changes.map((c) => ({ id: c.id, box: c.box })) }, token));
     return { revision: 1, generation: seen.generation, results: changes.map((c) => ({ id: c.id, status: 'saved', revision: 1 })) };
   },
@@ -139,7 +142,8 @@ await sync(before.ledger, { ...next.vault, previous: { records: old.vault.record
 }, () => a.last);
 check('until the last step the old key counts', (await busy.line.call('GET', '/v2/vault')).keyNumber === 1);
 const { cursor, now: present } = await busy.line.records('').read(seen.cursor, null);
-await busy.line.call('POST', '/v2/next/take', { next: id, records: ready, leaving: 0, now, after: cursor, nowTag: present?.tag ?? null }, token);
+const newCheck = sha(Buffer.concat([...pieces.values()].sort(Buffer.compare))).toString('base64');
+await busy.line.call('POST', '/v2/next/take', { next: id, records: ready, check: newCheck, leaving: 0, now, after: cursor, nowTag: present?.tag ?? null }, token);
 busy.key = next;
 const after = await busy.device(), result = await after.sync(a.last);
 check('the new key lost something', after.ids() === a.all && !result.gaps && !result.broken && !result.retired);

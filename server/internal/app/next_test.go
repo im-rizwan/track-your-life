@@ -1,9 +1,14 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -11,6 +16,7 @@ import (
 	"time"
 
 	"muhasabah/server/internal/backup"
+	"muhasabah/server/internal/mail"
 	"muhasabah/server/internal/platform"
 
 	"github.com/jackc/pgx/v5"
@@ -47,8 +53,8 @@ func TestNewKey(t *testing.T) {
 	if n := p.fill(old, id, ready(a2, box(4096))).is(200).data()["there"]; n != 1.0 {
 		t.Fatal(n)
 	}
-	last := box(16384)
-	if n := p.fill(old, id, ready(a2, last), ready(b2, box(4096))).is(200).data()["there"]; n != 2.0 {
+	last, other2 := box(16384), box(4096)
+	if n := p.fill(old, id, ready(a2, last), ready(b2, other2)).is(200).data()["there"]; n != 2.0 {
 		t.Fatal("one that is there is replaced", n)
 	}
 	// Until the last step nothing has changed for anybody.
@@ -65,7 +71,7 @@ func TestNewKey(t *testing.T) {
 	// The last step needs no password: it was given for all of this.
 	w.sql(`UPDATE accounts.session SET password_until = NULL`)
 	now := box(4096)
-	take := p.take(id, 2, now)
+	take := p.take(id, now, ready(a2, last), ready(b2, other2))
 	refused := func(status int, code string, change object) *answer {
 		t.Helper()
 		body := object{}
@@ -86,7 +92,7 @@ func TestNewKey(t *testing.T) {
 	if e := refused(409, "NEXT_CHANGED", object{"records": 3}).facts(); e["there"] != 2.0 {
 		t.Fatal(e)
 	}
-	for field, values := range map[string][]any{"next": {nil, "x", 5}, "records": {nil, -1, "2", "left out"}, "leaving": {nil, -1, "left out"},
+	for field, values := range map[string][]any{"next": {nil, "x", 5}, "records": {nil, -1, "2", "left out"}, "leaving": {nil, -1, "left out"}, "check": {nil, "x", box(33), "left out"},
 		"after": {nil, 2, "x", "left out"}, "nowTag": {"x", 1}, "now": {"x", box(5000)}, "keyNumber": {2}} {
 		for _, v := range values {
 			refused(422, "VALIDATION_ERROR", object{field: v})
@@ -144,13 +150,14 @@ func TestANewKeyLosesNothing(t *testing.T) {
 	next, id := newKey(5), newID()
 	p.typesPassword()
 	p.send("POST", "/api/v2/next", nextBody(id, next, wrap()), old.header()).is(200)
-	take := p.take(id, 0, nil)
+	take := p.take(id, nil)
 	if e := p.send("POST", "/api/v2/next/take", take, old.header()).is(409, "RECORDS_MISSING").facts(); e["present"] != 3.0 || e["there"] != 0.0 {
 		t.Fatal(e)
 	}
 	good := newID()
-	p.fill(old, id, ready(good, box(4096))).is(200)
-	take["records"], take["leaving"] = 1, 1
+	kept := box(4096)
+	p.fill(old, id, ready(good, kept)).is(200)
+	take["records"], take["check"], take["leaving"] = 1, readyCheck(ready(good, kept)), 1
 	p.send("POST", "/api/v2/next/take", take, old.header()).is(409, "RECORDS_MISSING")
 	if n := one[int](w, `SELECT count(*) FROM vault.record`); n != 3 {
 		t.Fatal("a refused step changed something")
@@ -162,7 +169,7 @@ func TestANewKeyLosesNothing(t *testing.T) {
 	p.send("POST", "/api/v2/next/take", take, old.header()).is(409, "RECORDS_CHANGED")
 	p.putNow(old, nil, box(4096)).tag()
 	p.send("POST", "/api/v2/next/take", take, old.header()).is(409, "RECORDS_CHANGED")
-	take = p.take(id, 1, nil)
+	take = p.take(id, nil, ready(good, kept))
 	take["leaving"] = 3
 	p.send("POST", "/api/v2/next/take", take, old.header()).is(200)
 	if list, _ := p.all("0"); len(list) != 1 || list[0]["id"] != good || list[0]["keyNumber"] != 5.0 {
@@ -185,13 +192,14 @@ func TestTwoChangesAtOnce(t *testing.T) {
 	p.fill(old, first, ready(newID(), box(4096))).is(200)
 	second := begin(newKey(2), wrap())
 	p.fill(old, first, ready(newID(), box(4096))).is(404, "NEXT_NOT_FOUND")
-	p.send("POST", "/api/v2/next/take", p.take(first, 1, nil), old.header()).is(404, "NEXT_NOT_FOUND")
-	if n := p.fill(old, second, ready(newID(), box(4096))).is(200).data()["there"]; n != 1.0 {
+	p.send("POST", "/api/v2/next/take", p.take(first, nil), old.header()).is(404, "NEXT_NOT_FOUND")
+	only := ready(newID(), box(4096))
+	if n := p.fill(old, second, only).is(200).data()["there"]; n != 1.0 {
 		t.Fatal(n)
 	}
 	// Two devices finish at the same moment, while a third saves: the step happens once, and a box that was
 	// saved is either refused later or seen before.
-	take := p.take(second, 1, nil)
+	take := p.take(second, nil, only)
 	var done atomic.Int32
 	var late *answer
 	together(7, func(i int) {
@@ -213,22 +221,22 @@ func TestTwoChangesAtOnce(t *testing.T) {
 	id := newID()
 	x.send("POST", "/api/v2/next", nextBody(id, newKey(2), wrap()), k.header()).is(200)
 	w.sql(`UPDATE vault.next SET begun = begun - 7`)
-	x.fill(k, id, ready(newID(), box(4096))).is(200)
+	x.fill(k, id, only).is(200)
 	w.sql(`UPDATE vault.next SET begun = begun - 1`)
 	x.fill(k, id, ready(newID(), box(4096))).is(404, "NEXT_NOT_FOUND")
-	x.send("POST", "/api/v2/next/take", x.take(id, 1, nil), k.header()).is(404, "NEXT_NOT_FOUND")
+	x.send("POST", "/api/v2/next/take", x.take(id, nil, only), k.header()).is(404, "NEXT_NOT_FOUND")
 	w.runJobs()
 	if one[int](w, `SELECT count(*) FROM vault.next_record WHERE user_id = $1`, x.id) != 0 {
 		t.Fatal("the job left it")
 	}
 	// Erasing the vault takes along what is getting ready and what was set aside.
 	x.send("POST", "/api/v2/next", nextBody(id, newKey(2), wrap()), k.header()).is(200)
-	x.fill(k, id, ready(newID(), box(4096))).is(200)
-	x.send("POST", "/api/v2/next/take", x.take(id, 1, nil), k.header()).is(200)
+	x.fill(k, id, only).is(200)
+	x.send("POST", "/api/v2/next/take", x.take(id, nil, only), k.header()).is(200)
 	if one[int](w, `SELECT count(*) FROM vault.aside WHERE user_id = $1`, x.id) != 1 {
 		t.Fatal("nothing was set aside")
 	}
-	x.w.sql(`UPDATE vault.vault SET removal_held_until = NULL`)
+	x.w.sql(`DELETE FROM vault.hold`)
 	x.send("POST", "/api/v2/vault/removal", nil).is(202)
 	w.sendMail()
 	x.w.week()
@@ -250,7 +258,7 @@ func TestNewRecoveryCode(t *testing.T) {
 	id := newID()
 	p.send("POST", "/api/v2/next", nextBody(id, k, nil), k.header()).is(200)
 	p.fill(k, id, ready(newID(), box(4096))).is(422)
-	p.send("POST", "/api/v2/next/take", p.take(id, 0, nil), k.header()).is(422)
+	p.send("POST", "/api/v2/next/take", p.take(id, nil), k.header()).is(422)
 	code := nextBody(newID(), k, nil)
 	p.send("POST", "/api/v2/next", code, k.header()).is(200)
 	p.send("POST", "/api/v2/next/take", object{"next": id}, k.header()).is(404, "NEXT_NOT_FOUND")
@@ -320,15 +328,17 @@ func TestNewKeyForAFullAccount(t *testing.T) {
 	next, id := newKey(2), newID()
 	p.typesPassword()
 	p.send("POST", "/api/v2/next", nextBody(id, next, wrap()), old.header()).is(200)
+	all := []object{}
 	fill(func(boxes []string) {
 		list := []object{}
 		for _, b := range boxes {
 			list = append(list, ready(newID(), b))
 		}
+		all = append(all, list...)
 		p.fill(old, id, list...).is(200)
 	})
 	p.fill(old, id, ready(newID(), box(4096))).is(409, "VAULT_FULL")
-	p.send("POST", "/api/v2/next/take", p.take(id, records, box(65536)), old.header()).is(200)
+	p.send("POST", "/api/v2/next/take", p.take(id, box(65536), all...), old.header()).is(200)
 	pages, cursor, there := 0, "0", 0
 	for more := true; more; pages++ {
 		d := p.send("GET", "/api/v2/records", nil, header{"Vault-After": cursor}).is(200).data()
@@ -355,81 +365,139 @@ func TestNewKeyForAFullAccount(t *testing.T) {
 	}
 }
 
+func (w *world) direct() *pgx.Conn {
+	w.t.Helper()
+	db, err := pgx.Connect(context.Background(), databaseURL(w.name))
+	must(w.t, err)
+	w.t.Cleanup(func() { db.Close(context.Background()) })
+	return db
+}
+
+func (w *world) aside() string {
+	return one[string](w, `SELECT coalesce(string_agg(key_number::text, ' ' ORDER BY since, key_number), '') FROM vault.aside`)
+}
+
 // Set aside for 7 days, given to nobody, at most two, and put back only by hand.
 func TestSetAside(t *testing.T) {
 	w := start(t)
-	ctx := context.Background()
+	ctx, db := context.Background(), w.direct()
 	p, _, k1 := w.withVault()
 	lost, lostNow := box(4096), box(16384)
 	p.save(k1, change(newID(), 0, k1, lost), change(newID(), 0, k1, box(4096))).results()
 	p.putNow(k1, nil, lostNow).tag()
-	k2, k3, k4 := newKey(2), newKey(3), newKey(4)
-	id := newID()
-	_, a := p.changeKey(k1, k2, wrap(), box(4096), ready(newID(), box(4096)), ready(id, box(4096)))
-	a.is(200)
-	if n := one[int](w, `SELECT count(*) FROM vault.aside_record WHERE n = 1`); n != 3 {
-		t.Fatal(n)
+	k := []key{k1, k1, newKey(2), newKey(3), newKey(4)}
+	for n := 2; n <= 4; n++ {
+		_, a := p.changeKey(k[n-1], k[n], wrap(), box(4096), ready(newID(), box(4096)), ready(newID(), box(4096)))
+		a.is(200)
+	}
+	// The first stays, and the newest took the place of the one before it.
+	if got := w.aside(); got != "1 3" {
+		t.Fatal(got)
 	}
 	// Nobody is given it, whatever they show.
-	for _, k := range []key{k1, k2} {
+	for _, k := range k {
 		for _, path := range []string{"/api/v2/vault", "/api/v2/records"} {
 			if strings.Contains(p.send("GET", path, nil, k.header()).raw, lost) {
 				t.Fatal(path, "gives it out")
 			}
 		}
 	}
-	for i, k := range []key{k3, k4} { // the first stays, and the newest takes the place of the one before it
-		_, a := p.changeKey([]key{k2, k3}[i], k, wrap(), nil, ready(newID(), box(4096)), ready(newID(), box(4096)))
-		a.is(200)
-	}
-	if got := one[string](w, `SELECT string_agg(n || ':' || key_number, ' ' ORDER BY n) FROM vault.aside`); got != "1:1 2:3" {
-		t.Fatal(got)
-	}
-
-	db, err := pgx.Connect(ctx, databaseURL(w.name))
+	list, err := backup.ListAside(ctx, db, strings.ToUpper(p.email))
 	must(t, err)
-	defer db.Close(ctx)
+	if len(list) != 2 || list[0].Key != 1 || list[0].Records != 2 || list[1].Key != 3 {
+		t.Fatal(list)
+	}
 	for _, wrong := range []struct {
 		email string
-		n     int
-	}{{"nobody@example.com", 1}, {w.person().email, 1}} {
-		if _, err := backup.PutBack(ctx, db, wrong.email, wrong.n); err == nil {
-			t.Error("put back for nobody")
+		key   int
+	}{{"nobody@example.com", 1}, {w.person().email, 1}, {p.email, 2}, {p.email, 4}} {
+		if _, err := backup.PutBack(ctx, db, wrong.email, wrong.key); err == nil {
+			t.Error("put back what isn't there")
 		}
 	}
 	// The newest comes back beside the present ones: the present key leads to it.
-	note, err := backup.PutBack(ctx, db, strings.ToUpper(p.email), 2)
+	note, err := backup.PutBack(ctx, db, strings.ToUpper(p.email), 3)
 	must(t, err)
-	list, cursor := p.all("0")
+	there, _ := p.all("0")
 	numbers := []any{}
-	for _, x := range list {
+	for _, x := range there {
 		numbers = append(numbers, x["keyNumber"])
 	}
-	if len(list) != 4 || !slices.Equal(numbers, []any{4.0, 4.0, 3.0, 3.0}) || !strings.Contains(note, "present code") {
+	if len(there) != 4 || !slices.Equal(numbers, []any{4.0, 4.0, 3.0, 3.0}) || !strings.Contains(note, "present code") {
 		t.Fatal(numbers, note)
 	}
-	if p.save(k4, change(newID(), 0, k4, box(4096))).saved(); cursor == "0" {
-		t.Fatal(cursor)
+	p.save(k[4], change(newID(), 0, k[4], box(4096))).saved()
+
+	// The first one: no key that the present one leads to. It has to take the present one's place, and its old
+	// code counts again. So somebody with an old code or a lost phone may be behind it, and it waits.
+	putBack := func() string {
+		t.Helper()
+		note, err := backup.PutBack(ctx, db, p.email, 1)
+		must(t, err)
+		return note
 	}
-	// The first one is opened by no key that the present one leads to. So all of it comes back.
-	note, err = backup.PutBack(ctx, db, p.email, 1)
-	must(t, err)
-	list, _ = p.all("0")
+	if note := putBack(); !strings.Contains(note, "14 days") {
+		t.Fatal(note)
+	}
+	if _, err := backup.PutBack(ctx, db, p.email, 1); err == nil {
+		t.Fatal("asked for twice")
+	}
+	w.runJobs() // this wakes the one who sends
+	for range 50 {
+		if w.sendMail(); one[int](w, `SELECT count(*) FROM mail.outbox`) == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if l := w.mail.to(p.email); !slices.ContainsFunc(l, func(l mail.Letter) bool { return strings.Contains(l.Subject, "earlier history will come back") }) {
+		t.Fatal("no warning")
+	}
+	byKey := byKeyHeader(one[string](w, `SELECT vault_id::text FROM vault.vault WHERE user_id = $1`, p.id), k[4])
+	if d := w.send("GET", "/api/v2/vault/removal", nil, byKey).is(200).data(); d["kind"] != "put_back" || d["removalDue"] == nil {
+		t.Fatal(d)
+	}
+	// Any device with the present key stops it, and then it can't be asked for again right away.
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(byKey["Vault-Id"], k[1])).is(403)
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKey).is(200)
+	if _, err := backup.PutBack(ctx, db, p.email, 1); err == nil {
+		t.Fatal("asked for again at once")
+	}
+	w.sql(`DELETE FROM vault.hold`)
+	putBack()
+	// While it waits, the first one stays, however long that takes and whatever happens.
+	w.sendMail()
+	w.sql(`UPDATE vault.aside SET since = since - 12`)
+	w.runJobs()
+	_, a := p.changeKey(k[4], newKey(6), wrap(), nil, ready(newID(), box(4096)), ready(newID(), box(4096)), ready(newID(), box(4096)))
+	if a.is(200); w.aside() != "1 4" {
+		t.Fatal(w.aside())
+	}
+	w.runJobs()
+	if d := p.send("GET", "/api/v2/vault", nil).is(200).data(); d["keyNumber"] != 6.0 {
+		t.Fatal("it didn't wait")
+	}
+	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '15 days', notified_at = notified_at - interval '15 days'`)
+	w.runJobs()
+	p.send("GET", "/api/v2/vault", nil).is(401) // everyone has to sign in again
+	p.signIn()
 	d := p.send("GET", "/api/v2/records", nil).is(200).data()
-	if len(list) != 2 || list[0]["keyNumber"] != 1.0 || d["keyNumber"] != 1.0 || d["now"].(object)["box"] != lostNow || !strings.Contains(note, "code they had then") {
-		t.Fatal(len(list), note)
+	there, _ = p.all("0")
+	if len(there) != 2 || there[0]["keyNumber"] != 1.0 || d["keyNumber"] != 1.0 || d["now"].(object)["box"] != lostNow {
+		t.Fatal(len(there))
 	}
-	if list[0]["box"] != lost && list[1]["box"] != lost {
+	if there[0]["box"] != lost && there[1]["box"] != lost {
 		t.Fatal("it isn't what was there")
 	}
 	p.save(k1, change(newID(), 0, k1, box(4096))).saved()
-	if n := one[int](w, `SELECT count(*) FROM vault.aside_record WHERE n = 1 AND id IS NOT NULL`); n != 5 {
-		t.Fatal("the present one wasn't set aside in turn", n)
+	if w.aside() != "4 6" {
+		t.Fatal("the present one wasn't set aside in turn: ", w.aside())
+	}
+	if n := one[int](w, `SELECT count(*) FROM vault.removal`); n != 0 {
+		t.Fatal("it still waits")
 	}
 	// 7 days.
-	w.sql(`UPDATE vault.aside SET since = since - 7`)
-	w.runJobs()
-	if one[int](w, `SELECT count(*) FROM vault.aside`) != 2 {
+	w.sql(`UPDATE vault.aside SET since = (now() AT TIME ZONE 'UTC')::date - 7`)
+	if w.runJobs(); w.aside() != "4 6" {
 		t.Fatal("went too early")
 	}
 	w.sql(`UPDATE vault.aside SET since = since - 1`)
@@ -439,29 +507,145 @@ func TestSetAside(t *testing.T) {
 	}
 }
 
-// A browser has no way to the key before its own. So the server asks for a copy of the database soon.
+// What a stranger or a broken app does first must not push out what was there before it.
+func TestTheFirstOneSetAsideStays(t *testing.T) {
+	w := start(t)
+	p, _, k := w.withVault()
+	next := func(n int) {
+		t.Helper()
+		w.sql(`DELETE FROM platform.rate_limit`)
+		to := newKey(n)
+		_, a := p.changeKey(k, to, wrap(), nil)
+		a.is(200)
+		k = to
+	}
+	for n := 2; n <= 6; n++ {
+		if next(n); one[int](w, `SELECT min(key_number) FROM vault.aside`) != 1 || one[int](w, `SELECT count(*) FROM vault.aside`) > 2 {
+			t.Fatal(n, w.aside())
+		}
+	}
+	// The first is too old after 7 days, and then the newest of those becomes the first.
+	w.sql(`UPDATE vault.aside SET since = since - 8 WHERE key_number = 1`)
+	if next(7); w.aside() != "5 6" {
+		t.Fatal(w.aside())
+	}
+}
+
+// Six new keys a day are enough for anybody, and each sends a warning.
+func TestSixWarningsADay(t *testing.T) {
+	w := start(t)
+	p, vault, k := w.withVault()
+	for n := 2; n <= 7; n++ {
+		to := newKey(n)
+		_, a := p.changeKey(k, to, wrap(), nil)
+		a.is(200)
+		k = to
+	}
+	p.typesPassword()
+	p.send("POST", "/api/v2/next", nextBody(newID(), newKey(8), wrap()), k.header()).is(429)
+	p.send("POST", "/api/v2/vault/removal", nil).is(429)
+	// A new code alone warns nobody.
+	p.send("POST", "/api/v2/next", nextBody(newID(), k, nil), k.header()).is(200)
+	// Stopping something is never refused.
+	w.sql(`INSERT INTO vault.removal (user_id, kind, due_at) VALUES ($1, 'vault', now() + interval '14 days')`, p.id)
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
+	if one[int](w, `SELECT count(*) FROM vault.removal`) != 0 {
+		t.Fatal("it wasn't stopped")
+	}
+}
+
+// The number of boxes can be right and one of them wrong: a slow request came in after a newer one.
+func TestTheCheckOfANewKey(t *testing.T) {
+	w := start(t)
+	var given struct {
+		NextCheck struct {
+			Boxes []struct {
+				ID   string
+				Fill byte // what follows the first byte, 1
+			}
+			Check, OfNone string
+		}
+	}
+	text, err := os.ReadFile("testdata/format-test-values.json")
+	must(t, err)
+	must(t, json.Unmarshal(text, &given))
+	list := []object{}
+	for _, r := range given.NextCheck.Boxes {
+		list = append(list, ready(r.ID, base64.StdEncoding.EncodeToString(append([]byte{1}, bytes.Repeat([]byte{r.Fill}, 4095)...))))
+	}
+	if len(list) == 0 || readyCheck(list...) != given.NextCheck.Check || readyCheck() != given.NextCheck.OfNone {
+		t.Fatal("not the check of FORMAT.md")
+	}
+	// The server's own way to work it out gives the same.
+	p, _, k := w.withVault()
+	id := newID()
+	begin := nextBody(id, newKey(2), wrap())
+	p.typesPassword()
+	p.send("POST", "/api/v2/next", begin, k.header()).is(200)
+	for _, r := range list {
+		raw, _ := base64.StdEncoding.DecodeString(r["box"].(string))
+		name, _ := base64.RawURLEncoding.DecodeString(r["id"].(string))
+		w.sql(`INSERT INTO vault.next_record (user_id, id, box) VALUES ($1, $2, $3)`, p.id, name, raw)
+	}
+	// The same id with another wish is another change. It isn't quietly forgotten.
+	other := maps.Clone(begin)
+	other["signOutOthers"] = true
+	p.send("POST", "/api/v2/next", other, k.header()).is(422)
+
+	newer, late := ready(newID(), box(4096)), ready("", box(4096))
+	late["id"] = newer["id"]
+	p.fill(k, id, newer).is(200)
+	p.fill(k, id, late).is(200) // it was sent first and comes in last
+	all := append(list, newer)
+	p.send("POST", "/api/v2/next/take", p.take(id, nil, all...), k.header()).is(409, "NEXT_CHANGED")
+	if n := p.send("GET", "/api/v2/vault", nil).is(200).data()["keyNumber"]; n != 1.0 {
+		t.Fatal("the late box was taken")
+	}
+	p.fill(k, id, newer).is(200)
+	ahead := p.take(id, nil, all...)
+	ahead["after"] = "1"
+	p.send("POST", "/api/v2/next/take", ahead, k.header()).is(409, "CURSOR_AHEAD")
+	p.send("POST", "/api/v2/next/take", p.take(id, nil, all...), k.header()).is(200)
+}
+
+// Until the next copy, a restore would bring back what was locked with the key before. So one is wanted soon.
 func TestACopyIsWanted(t *testing.T) {
 	w := start(t)
-	ctx := context.Background()
 	p, _, k := w.withVault()
-	last := one[time.Time](w, `SELECT now()`)
-	wanted := func() bool { x, err := backup.Wanted(ctx, databaseURL(w.name), last); must(t, err); return x }
-	k2, k3 := newKey(2), newKey(3)
-	_, a := p.changeKey(k, k2, wrap(), nil)
-	if a.is(200); wanted() {
-		t.Fatal("a phone's key needs no copy")
+	wanted := func() bool { return one[bool](w, `SELECT copy_wanted_at IS NOT NULL FROM platform.meta`) }
+	p.typesPassword()
+	code := nextBody(newID(), k, nil)
+	p.send("POST", "/api/v2/next", code, k.header()).is(200)
+	p.send("POST", "/api/v2/next/take", object{"next": code["id"]}, k.header()).is(200)
+	if wanted() {
+		t.Fatal("a new code needs no copy")
 	}
-	_, a = p.changeKey(k2, k3, nil, nil)
+	_, a := p.changeKey(k, newKey(2), wrap(), nil)
 	if a.is(200); !wanted() {
 		t.Fatal("no copy is wanted")
-	}
-	last = one[time.Time](w, `SELECT now()`)
-	if wanted() {
-		t.Fatal("there is one now")
 	}
 	if w.copy("not a key", io.Discard) == nil {
 		t.Fatal("copied without a key")
 	}
+}
+
+// In its first week an account gets less room, and nobody new gets in when the database is nearly full.
+func TestRoomForNewPeople(t *testing.T) {
+	w := start(t, func(c *platform.Config) { c.VaultMaxBytes, c.VaultNewBytes = 64<<10, 8<<10 })
+	p, _, k := w.withVault()
+	for i, want := range []string{"saved", "saved", "full"} {
+		if got := p.save(k, change(newID(), 0, k, box(4096))).results()[0]["status"]; got != want {
+			t.Fatal(i, got)
+		}
+	}
+	w.sql(`UPDATE accounts.account SET created_at = created_at - interval '8 days'`)
+	p.save(k, change(newID(), 0, k, box(4096))).saved()
+	late := w.person()
+	w.run(func(c *platform.Config) { c.DatabaseMaxBytes = 1 << 20 })
+	if a := late.send("PUT", "/api/v2/vault", setup(platform.NewUUID(), newKey(1))).is(503, "SERVER_FULL"); a.header.Get("Retry-After") == "" {
+		t.Fatal("no word on when")
+	}
+	p.save(k, change(newID(), 0, k, box(4096))).saved() // those who are here go on
 }
 
 // --- Older copies and lines ---
@@ -477,6 +661,11 @@ func (p *person) older(what object) (boxes []string) {
 func TestOlderCopies(t *testing.T) {
 	w := start(t)
 	p, _, k := w.withVault()
+	// A new vault begins with the line before the present one, so an app that counts from 0 pushes nothing out.
+	if got := one[int](w, `SELECT line FROM vault.vault`); got != theLine()-1 {
+		t.Fatal(got)
+	}
+	w.sql(`UPDATE vault.vault SET line = 0`)
 	id := newID()
 	p.send("POST", "/api/v2/records/older", object{"id": id}).is(404, "RECORD_NOT_FOUND")
 	p.send("POST", "/api/v2/records/older", object{"id": "short"}).is(422)
@@ -564,7 +753,7 @@ func TestOlderCopies(t *testing.T) {
 		t.Fatal(r)
 	}
 	if got := p.older(object{"id": id}); got[0] != was[1] || !slices.Contains(got, was[0]) {
-		t.Fatal("both lines must be there")
+		t.Fatal("both lines must be there", len(got), slices.Index(got, was[0]), slices.Index(got, was[1]))
 	}
 	for range 8 {
 		day()

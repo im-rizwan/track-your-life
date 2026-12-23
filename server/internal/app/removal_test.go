@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"muhasabah/server/internal/platform"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -101,7 +103,7 @@ func TestStoppingARemoval(t *testing.T) {
 		t.Fatal("removed although it was stopped")
 	}
 	// After 30 days it may be asked again. With the key it was possible all along.
-	w.sql(`UPDATE vault.vault SET removal_held_until = now() - interval '1 second'`)
+	w.sql(`UPDATE vault.hold SET until = now() - interval '1 second'`)
 	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 	p.typesPassword()
 	p.send("POST", "/api/v2/vault/removal", nil, k.header()).is(200)
@@ -164,7 +166,7 @@ func TestDeletingAnAccountWithAVault(t *testing.T) {
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
 	p.send("POST", path, object{"otp": p.askToDelete()}).is(409, "REMOVAL_HELD")
 
-	w.sql(`UPDATE vault.vault SET removal_held_until = NULL`)
+	w.sql(`DELETE FROM vault.hold`)
 	p.send("POST", path, object{"otp": p.askToDelete()}).is(202)
 	w.sendMail()
 	w.runJobs()
@@ -299,7 +301,7 @@ func TestAStolenMailbox(t *testing.T) {
 	}
 
 	// Nobody stops it, and it happens. Its old address is told.
-	w.sql(`UPDATE vault.vault SET removal_held_until = NULL`)
+	w.sql(`DELETE FROM vault.hold`)
 	confirm(ask(second)).is(202)
 	w.week() // not yet: the notice was never handed over
 	w.runJobs()
@@ -344,10 +346,24 @@ func TestStopAgainstTheAddressJob(t *testing.T) {
 				w.app.Jobs.RunDue(context.Background())
 			}
 		})
-		held := one[bool](w, `SELECT removal_held_until IS NOT NULL FROM vault.vault WHERE user_id = $1`, p.id)
+		held := one[bool](w, `SELECT EXISTS (SELECT 1 FROM vault.hold WHERE user_id = $1)`, p.id)
 		changed := one[bool](w, `SELECT email = $2 FROM accounts.account WHERE id = $1`, p.id, thief)
 		if held == changed {
 			t.Fatalf("stopped: %v, changed: %v", held, changed)
 		}
 	}
+}
+
+// Stopping counts for the account. Otherwise whoever is in the mailbox would only need a new vault to ask again.
+func TestTheHoldOutlivesTheVault(t *testing.T) {
+	w := start(t)
+	p, vault, k := w.withVault()
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)
+	p.typesPassword()
+	p.send("POST", "/api/v2/vault/removal", nil, k.header()).is(200) // with the key it may go at once
+	p.send("PUT", "/api/v2/vault", setup(platform.NewUUID(), newKey(1))).is(201)
+	p.send("POST", "/api/v2/vault/removal", nil).is(409, "REMOVAL_HELD")
+	w.sql(`UPDATE vault.hold SET until = now() - interval '1 second'`)
+	p.send("POST", "/api/v2/vault/removal", nil).is(202)
 }

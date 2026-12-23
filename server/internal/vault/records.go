@@ -88,7 +88,7 @@ func (s *Service) readRecords(c *call) error {
 			return err
 		}
 		if after > last {
-			return platform.Conflict("CURSOR_AHEAD", "The server was restored from a backup. Read everything from the beginning")
+			return errAhead()
 		}
 		list, more, err := page(ctx, tx, c.user, after)
 		if err != nil {
@@ -109,6 +109,10 @@ func (s *Service) readRecords(c *call) error {
 		return s.explain(ctx, c.user, err)
 	}
 	return platform.OK(c.w, answer, "")
+}
+
+func errAhead() error {
+	return platform.Conflict("CURSOR_AHEAD", "The server was restored from a backup. Read everything from the beginning")
 }
 
 // page gives as many whole revisions as fit in 1 MB, and always at least one. It never splits a
@@ -266,7 +270,7 @@ func (s *Service) saveRecords(c *call) error {
 				return err
 			}
 		}
-		if !s.today.allows(v.user, total, dailyTimes*s.cfg.VaultMaxBytes) {
+		if !s.today.allows(v.user, total, dailyTimes*s.room(v)) {
 			return tooMuchToday(c.w)
 		}
 		if results, revision, copied, err = s.apply(ctx, tx, v, changes, body.Line); err != nil {
@@ -307,7 +311,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, v *vaultRow, changes []c
 		return nil, nil, nil, err
 	}
 
-	copies := s.copiesFor(v, line)
+	copies, room := s.copiesFor(v, line), s.room(v)
 	revision := v.lastRevision + 1
 	if copies.newLine {
 		revision = nextThousand(v.lastRevision)
@@ -333,7 +337,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, v *vaultRow, changes []c
 			results[i].Status = "conflict"
 			conflicts = append(conflicts, i)
 			continue
-		case used-counted+size > s.cfg.VaultMaxBytes:
+		case used-counted+size > room:
 			results[i].Status = "full"
 			continue
 		}

@@ -87,8 +87,67 @@ func addUser(ctx context.Context, db database, email, passwordHash string) (id s
 	return id, err
 }
 
-func markVerified(ctx context.Context, db database, id string) (*User, error) {
-	return scanUser(db.QueryRow(ctx, `UPDATE accounts.account SET email_verified = true, updated_at = $2 WHERE id = $1 RETURNING `+userColumns, id, now()))
+// --- Sign-ups that nobody has confirmed yet ---
+
+const mostSignUps = 5 // for one address. More at once are somebody's game
+
+// addSignUp stores a sign-up with its own password. For an account that doesn't exist ("") it does the same
+// work and stores nothing. The account's own password is that of the newest one, for signing in before it is
+// confirmed.
+func addSignUp(ctx context.Context, tx pgx.Tx, userID string, number []byte, passwordHash string) error {
+	at := now()
+	if _, err := tx.Exec(ctx, `UPDATE accounts.account SET password = $2, updated_at = $3 WHERE id = $1 AND NOT email_verified`, userID, passwordHash, at); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO accounts.sign_up (number_hash, user_id, password, created_at)
+		SELECT $1, id, $3, clock_timestamp() FROM accounts.account WHERE id = $2 AND NOT email_verified`, number, userID, passwordHash); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM accounts.sign_up WHERE number_hash IN
+		(SELECT number_hash FROM accounts.sign_up WHERE user_id = $1 ORDER BY created_at DESC OFFSET $2)`, userID, mostSignUps)
+	return err
+}
+
+// renumberSignUp gives the sign-up with this password a new number. Its code, if one is in the mailbox, still
+// works. The sign-ups of others stay as they are.
+func renumberSignUp(ctx context.Context, tx pgx.Tx, user *User, number []byte) error {
+	tag, err := tx.Exec(ctx, `UPDATE accounts.sign_up SET number_hash = $3 WHERE user_id = $1 AND password = $2`, user.ID, user.password, number)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	return addSignUp(ctx, tx, user.ID, number, user.password) // it was forgotten after 7 days
+}
+
+// userBySignUp finds the unconfirmed account that a sign-up's number belongs to, or nil.
+func userBySignUp(ctx context.Context, db database, email, number string) (*User, error) {
+	return scanUser(db.QueryRow(ctx, `SELECT `+userColumns+` FROM accounts.account WHERE email = $1 AND NOT email_verified
+		AND id IN (SELECT user_id FROM accounts.sign_up WHERE number_hash = $2)`, email, hashToken(number)))
+}
+
+// replaceSignUpCode stores a new code for one sign-up. Codes of others with the same address stay.
+func replaceSignUpCode(ctx context.Context, db database, userID, hash string, number []byte) error {
+	at := now()
+	if _, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $3 WHERE user_id = $1 AND sign_up = $2 AND used_at IS NULL`, userID, number, at); err != nil {
+		return err
+	}
+	_, err := db.Exec(ctx, `INSERT INTO accounts.code (id, user_id, purpose, code_hash, sign_up, expires_at, created_at)
+		SELECT $1, id, $3, $4, $5, $6, $7 FROM accounts.account WHERE id = $2 AND NOT email_verified`,
+		platform.NewUUID(), userID, forVerifying, hash, number, at.Add(codeTTL), at)
+	return err
+}
+
+// finishSignUp confirms the address, with the password of this sign-up. The others are gone. It gives nil
+// when somebody was quicker.
+func finishSignUp(ctx context.Context, tx pgx.Tx, id string, number []byte) (*User, error) {
+	user, err := scanUser(tx.QueryRow(ctx, `UPDATE accounts.account a SET email_verified = true, password = s.chosen, updated_at = $3
+		FROM (SELECT password AS chosen FROM accounts.sign_up WHERE number_hash = $2 AND user_id = $1) s WHERE id = $1 AND NOT email_verified RETURNING `+userColumns, id, number, now()))
+	if err != nil || user == nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM accounts.sign_up WHERE user_id = $1`, id); err != nil {
+		return nil, err
+	}
+	return user, journal(ctx, tx, id, "password_changed", map[string]any{"password": user.password, "verified": true})
 }
 
 func noteSignIn(ctx context.Context, db database, id string) error {
@@ -109,7 +168,7 @@ func setPassword(ctx context.Context, db database, user *User, newHash string, v
 	if _, err := db.Exec(ctx, `DELETE FROM accounts.session WHERE user_id = $1`, user.ID); err != nil {
 		return nil, err
 	}
-	return updated, journal(ctx, db, user.ID, "password_changed", map[string]any{"password": newHash})
+	return updated, journal(ctx, db, user.ID, "password_changed", map[string]any{"password": newHash, "verified": updated.IsEmailVerified})
 }
 
 // setEmail changes the address. The old one is told, in the same step, in case it wasn't its owner who
@@ -232,12 +291,13 @@ func replaceCode(ctx context.Context, db database, userID, purpose, hash, newEma
 	return err
 }
 
-// codeByHash finds a code that still works. It gives nil for a wrong, used or expired one.
-func codeByHash(ctx context.Context, db database, userID, purpose, hash string) (*storedCode, error) {
+// codeByHash finds a code that still works. It gives nil for a wrong, used or expired one. signUp is the hash
+// of the sign-up's number, for a code that confirms an address.
+func codeByHash(ctx context.Context, db database, userID, purpose, hash string, signUp []byte) (*storedCode, error) {
 	var c storedCode
 	err := db.QueryRow(ctx, `SELECT id, coalesce(new_email, '') FROM accounts.code
-		WHERE user_id = $1 AND purpose = $2 AND code_hash = $3 AND used_at IS NULL AND expires_at > $4`,
-		userID, purpose, hash, now()).Scan(&c.id, &c.newEmail)
+		WHERE user_id = $1 AND purpose = $2 AND code_hash = $3 AND used_at IS NULL AND expires_at > $4 AND sign_up IS NOT DISTINCT FROM $5`,
+		userID, purpose, hash, now(), signUp).Scan(&c.id, &c.newEmail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -248,12 +308,6 @@ func codeByHash(ctx context.Context, db database, userID, purpose, hash string) 
 func useCode(ctx context.Context, db database, id string) (bool, error) {
 	tag, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $2 WHERE id = $1 AND used_at IS NULL`, id, now())
 	return tag.RowsAffected() == 1, err
-}
-
-func codeSentSince(ctx context.Context, db database, userID, purpose string, since time.Duration) (sent bool, err error) {
-	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts.code WHERE user_id = $1 AND purpose = $2 AND created_at >= $3)`,
-		userID, purpose, now().Add(-since)).Scan(&sent)
-	return sent, err
 }
 
 // --- Wrong passwords of the last 15 minutes ---
@@ -380,6 +434,7 @@ func (s *Service) Clean(ctx context.Context) error {
 	for _, sql := range []string{
 		`DELETE FROM accounts.session WHERE expires_at < $1`,
 		`DELETE FROM accounts.code WHERE expires_at < $1::timestamptz - interval '1 day'`,
+		`DELETE FROM accounts.sign_up WHERE created_at < $1::timestamptz - interval '7 days'`,
 		`DELETE FROM accounts.failed_sign_in WHERE attempted_at < $1::timestamptz - interval '1 day'`,
 	} {
 		if _, err := s.db.Exec(ctx, sql, now()); err != nil {

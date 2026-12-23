@@ -199,11 +199,29 @@ def app_process(postgres_container, test_env):
     log_file.close()
 
 
+class GoClient(MuhasabahClient):
+    """The Go server gives each sign-up a number, and wants it back beside the emailed code.
+    These tests were written before that, so the client remembers it for them."""
+
+    numbers = {}
+
+    def post(self, path, json=None, headers=None, **kwargs):
+        email = json.get("email") if isinstance(json, dict) else None
+        email = email.strip().lower() if isinstance(email, str) else None
+        if path.endswith(("/auth/verify-email", "/auth/resend-verification")) and isinstance(json, dict):
+            json = {"signUp": self.numbers.get(email, "unknown"), **json}
+        resp = super().post(path, json=json, headers=headers, **kwargs)
+        if path.endswith("/auth/register") and resp.status_code == 201:
+            self.numbers[email] = resp.json()["data"]["signUp"]
+        return resp
+
+
 @pytest.fixture(scope="session")
 def api_client(app_process, test_env) -> MuhasabahClient:
     """HTTP client pointed at the running test app."""
     port = test_env.get("PORT", "3001")
-    return MuhasabahClient(f"http://localhost:{port}")
+    client = GoClient if os.environ.get("TEST_GO_SERVER") else MuhasabahClient
+    return client(f"http://localhost:{port}")
 
 
 # ── Reusable auth fixtures (function-scoped, fresh per test) ──────────────

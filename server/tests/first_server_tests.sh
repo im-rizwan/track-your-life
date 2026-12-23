@@ -6,12 +6,15 @@
 #   TEST_GO_SERVER, TEST_GO_MIGRATE   the two built programs (go build -o … ./cmd/server ./cmd/migrate)
 #
 # Left out are tests of what no longer exists: a readable profile, and requests about readable entries. And
-# five that want a stranger to be told that an address has an account (internal/app/stranger_test.go).
+# five that want a stranger to be told that an address has an account (internal/app/stranger_test.go). And two
+# that want a code by email after five wrong passwords: with that, anybody could use up everyone's emails.
 set -e
 cd "$(dirname "$0")/../../tests"
 exec python -m pytest -q test_auth test_health test_users/test_email_change.py \
   test_cross_cutting/test_{malformed_requests,rate_limiting,security_headers,cors,404_handling}.py \
   --deselect test_auth/test_user_payload.py \
+  --deselect test_auth/test_login.py::TestLoginVerificationAfterFailures::test_code_is_emailed_automatically \
+  --deselect test_auth/test_login.py::TestLoginVerificationAfterFailures::test_verifying_by_email_and_resetting_clears_it \
   --deselect test_auth/test_register.py::TestRegisterDuplicate::test_register_duplicate_email_returns_409 \
   --deselect test_auth/test_register.py::TestRegisterDuplicate::test_register_duplicate_email_case_insensitive \
   --deselect test_auth/test_register.py::TestRegisterConcurrency::test_concurrent_duplicate_registrations_never_500 \

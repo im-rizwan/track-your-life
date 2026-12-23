@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"time"
 
 	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
@@ -21,7 +20,7 @@ import (
 // leftOut are tables whose rows are not in a copy: sessions that could be used, codes, keys on their
 // way to another device, counts, keys that are only getting ready, and vaults that were set aside.
 // After a restore everyone signs in again, so nobody misses them.
-var leftOut = []string{`accounts.session`, `accounts.code`, `accounts.failed_sign_in`, `platform.rate_limit`, `vault.transfer`,
+var leftOut = []string{`accounts.session`, `accounts.code`, `accounts.sign_up`, `accounts.failed_sign_in`, `platform.rate_limit`, `vault.transfer`,
 	`vault.next`, `vault.next_record`, `vault.aside`, `vault.aside_record`}
 
 // inOrder are tables that are put in the order of an index before they are copied. pg_dump writes rows
@@ -67,18 +66,6 @@ func Copy(ctx context.Context, database, work, publicKey string, out io.Writer) 
 		return err
 	}
 	return locked.Close() // writes the last piece; without it the copy can't be opened
-}
-
-// Wanted says whether the server has asked for a copy since the last one. It does that after somebody made
-// a new key in a browser: earlier copies can't be opened with their new code.
-func Wanted(ctx context.Context, database string, last time.Time) (wanted bool, err error) {
-	db, err := pgx.Connect(ctx, database)
-	if err != nil {
-		return false, err
-	}
-	defer db.Close(ctx)
-	err = db.QueryRow(ctx, `SELECT coalesce(copy_wanted_at > $1, false) FROM platform.meta`, last).Scan(&wanted)
-	return wanted, err
 }
 
 func putInOrder(ctx context.Context, database string) error {

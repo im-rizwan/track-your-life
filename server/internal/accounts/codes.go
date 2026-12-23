@@ -19,9 +19,6 @@ import (
 
 const codeTTL = 10 * time.Minute
 
-// afterFailures is a reset code that nobody asked for. Its email has other words.
-const afterFailures = "PASSWORD_RESET_AFTER_FAILED_LOGINS"
-
 // Two emails without a code, for an address that already has an account.
 const (
 	alreadyThere = "SIGN_UP_AGAIN"
@@ -49,7 +46,7 @@ func (s *Service) keyed(what, text string) []byte {
 
 // findCode looks for a code that still works. It doesn't use it up.
 func (s *Service) findCode(ctx context.Context, userID, code, purpose string) (*storedCode, error) {
-	return codeByHash(ctx, s.db, userID, purpose, s.storable(userID, purpose, code))
+	return codeByHash(ctx, s.db, userID, purpose, s.storable(userID, purpose, code), nil)
 }
 
 func (s *Service) send(ctx context.Context, to, code, purpose string) error {
@@ -73,58 +70,78 @@ func (s *Service) sendAfterwards(ctx context.Context, to, code, purpose string) 
 
 func errCode() error { return platform.Invalid("", "Invalid or expired OTP") }
 
-// askForCode handles the requests that answer the same whether or not the email has an account.
-// It does the same slow work either way.
-func (s *Service) askForCode(c *call, purpose string, wanted func(*User) bool, message, title string) error {
-	f, err := platform.ReadFields(c.body)
-	if err != nil {
-		return err
-	}
-	email := f.Email("email")
-	if err := f.Problem(); err != nil {
-		return err
-	}
-	if err := s.codes.Room(c.ctx(), purpose); err != nil {
-		return err
-	}
-	user, err := userByEmail(c.ctx(), s.db, email)
-	if err != nil {
-		return err
-	}
-	if err := s.issueQuietly(c.ctx(), user, user != nil && wanted(user), purpose, purpose); err != nil {
-		return err
-	}
-	return platform.OK(c.w, map[string]string{"message": message}, title)
-}
-
-// issueQuietly makes a code. If it isn't really wanted, it does the same work, and stores and sends nothing.
-func (s *Service) issueQuietly(ctx context.Context, user *User, wanted bool, purpose, words string) error {
+// issueQuietly makes a code for a new password. If there is no account, it does the same work, and stores
+// and sends nothing.
+func (s *Service) issueQuietly(ctx context.Context, user *User, purpose string) error {
 	code, id := newCode(), ""
-	if wanted {
+	if user != nil {
 		id = user.ID
 	}
 	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
 		return replaceCode(ctx, tx, id, purpose, s.storable(id, purpose, code), "")
 	})
-	if err != nil || !wanted {
+	if err != nil || user == nil {
 		return err
 	}
-	s.sendAfterwards(ctx, user.Email, code, words)
+	s.sendAfterwards(ctx, user.Email, code, purpose)
 	return nil
 }
 
-func (s *Service) sendResetCode(ctx context.Context, user *User, wanted bool, words string) error {
-	return s.issueQuietly(ctx, user, wanted, forReset, words)
-}
-
+// resendVerification sends another code for one sign-up. Its number shows that it's the one who began it.
 func (s *Service) resendVerification(c *call) error {
-	return s.askForCode(c, forVerifying, func(u *User) bool { return !u.IsEmailVerified },
-		"If the email exists and is not verified, a new verification code has been sent.", "Verification code sent")
+	f, err := platform.ReadFields(c.body)
+	if err != nil {
+		return err
+	}
+	email, number := f.Email("email"), f.Text("signUp", 1, 64, "Is missing")
+	if err := f.Problem(); err != nil {
+		return err
+	}
+	ctx := c.ctx()
+	if err := s.codes.Take(ctx, forVerifying); err != nil {
+		return err
+	}
+	user, err := userBySignUp(ctx, s.db, email, number)
+	if err != nil {
+		return err
+	}
+	code, id := newCode(), ""
+	if user != nil {
+		id = user.ID
+	}
+	if err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return replaceSignUpCode(ctx, tx, id, s.storable(id, forVerifying, code), hashToken(number))
+	}); err != nil {
+		return err
+	}
+	if user != nil {
+		s.sendAfterwards(ctx, email, code, forVerifying)
+	}
+	return platform.OK(c.w, map[string]string{"message": "If the email exists and is not verified, a new verification code has been sent."}, "Verification code sent")
 }
 
+// forgotPassword answers the same whether or not the email has an account.
 func (s *Service) forgotPassword(message string) handler {
 	return func(c *call) error {
-		return s.askForCode(c, forReset, func(*User) bool { return true }, message, "Password reset code sent")
+		f, err := platform.ReadFields(c.body)
+		if err != nil {
+			return err
+		}
+		email := f.Email("email")
+		if err := f.Problem(); err != nil {
+			return err
+		}
+		if err := s.codes.Take(c.ctx(), forReset); err != nil {
+			return err
+		}
+		user, err := userByEmail(c.ctx(), s.db, email)
+		if err != nil {
+			return err
+		}
+		if err := s.issueQuietly(c.ctx(), user, forReset); err != nil {
+			return err
+		}
+		return platform.OK(c.w, map[string]string{"message": message}, "Password reset code sent")
 	}
 }
 
@@ -138,15 +155,33 @@ func (s *Service) emailAndCode(c *call) (email, code string, err error) {
 	return email, code, f.Problem()
 }
 
+// verifyEmail needs the code from the mailbox and the number of the sign-up. Then the password of that very
+// sign-up goes on the account. With the code alone, a stranger who signed up with the same address a moment
+// later would get their own password confirmed by its owner.
 func (s *Service) verifyEmail(c *call) error {
-	email, code, err := s.emailAndCode(c)
+	f, err := platform.ReadFields(c.body)
 	if err != nil {
 		return err
 	}
+	email, code, number := f.Email("email"), f.Code("otp"), f.Text("signUp", 1, 64, "Is missing")
+	if err := f.Problem(); err != nil {
+		return err
+	}
 	ctx := c.ctx()
-	user, found, err := s.userOfCode(ctx, email, code, forVerifying)
+	user, err := userBySignUp(ctx, s.db, email, number)
 	if err != nil {
 		return err
+	}
+	id := ""
+	if user != nil {
+		id = user.ID
+	}
+	found, err := codeByHash(ctx, s.db, id, forVerifying, s.storable(id, forVerifying, code), hashToken(number))
+	if err != nil {
+		return err
+	}
+	if user == nil || found == nil {
+		return errCode()
 	}
 	var answer signedInAnswer
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
@@ -158,10 +193,10 @@ func (s *Service) verifyEmail(c *call) error {
 		} else if !won {
 			return errCode()
 		}
-		if answer.User, err = markVerified(ctx, tx, user.ID); err != nil {
+		if answer.User, err = finishSignUp(ctx, tx, user.ID, hashToken(number)); err != nil {
 			return err
 		}
-		if answer.User == nil { // deleted a moment ago
+		if answer.User == nil { // confirmed or deleted a moment ago
 			return errCode()
 		}
 		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
@@ -368,7 +403,7 @@ func (s *Service) askToChangeEmail(c *call) error {
 	if email == c.user.Email {
 		return errEmailTaken() // their own, so it's no news to them
 	}
-	if err := s.codes.Room(ctx, forChange); err != nil {
+	if err := s.codes.Take(ctx, forChange); err != nil {
 		return err
 	}
 	// Anyone can make an account and ask here about other addresses. So this too answers the same for
@@ -442,6 +477,9 @@ func (s *Service) confirmChangeEmail(c *call) error {
 	if err != nil {
 		return err
 	}
+	if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user.ID); err != nil {
+		return err
+	}
 	var due time.Time
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
 		if won, err := useCode(ctx, tx, found.id); err != nil {
@@ -495,7 +533,7 @@ func (s *Service) askToDelete(c *call) error {
 	} else if !right {
 		return platform.Forbidden("INVALID_PASSWORD", "Invalid password") // 403: 401 would mean "signed out"
 	}
-	if err := s.codes.Room(ctx, forDeletion); err != nil {
+	if err := s.codes.Take(ctx, forDeletion); err != nil {
 		return err
 	}
 	if err := s.issue(ctx, c.user.ID, c.user.Email, forDeletion, ""); err != nil {
@@ -525,6 +563,11 @@ func (s *Service) confirmDelete(c *call) error {
 	now, err := s.vault.MayActNow(ctx, c.user.ID, c.r.Header.Get("Vault-Write-Token"))
 	if err != nil {
 		return err
+	}
+	if !now {
+		if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user.ID); err != nil {
+			return err
+		}
 	}
 	if won, err := useCode(ctx, s.db, found.id); err != nil {
 		return err

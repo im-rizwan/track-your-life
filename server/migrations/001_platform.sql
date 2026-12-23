@@ -59,7 +59,17 @@ GRANT SELECT (created_at), DELETE ON platform.journal TO platform_app;
 CREATE FUNCTION platform.note(who text, what text, present jsonb) RETURNS void
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
+DECLARE before jsonb;
 BEGIN
+  IF what = 'vault_put' THEN
+    -- The way from each key to the one before it, for 8 days. After two new keys in a row a restore may bring
+    -- back records of the first one. Each is locked with the key that came after, so it opens nothing alone.
+    SELECT state INTO before FROM platform.journal WHERE user_id = who AND kind = what ORDER BY id DESC LIMIT 1;
+    present := present || jsonb_build_object('wraps', (SELECT jsonb_agg(w ORDER BY (w->>'key_number')::int DESC) FROM (
+      SELECT jsonb_build_object('key_number', present->'key_number', 'previous_wrap', present->'previous_wrap', 'since', (now() AT TIME ZONE 'UTC')::date) AS w
+      UNION ALL SELECT w FROM jsonb_array_elements(coalesce(before->'wraps', '[]')) w
+        WHERE w->'key_number' <> present->'key_number' AND (w->>'since')::date > (now() AT TIME ZONE 'UTC')::date - 8) every));
+  END IF;
   IF what IN ('vault_put','password_changed','email_changed') THEN
     DELETE FROM platform.journal WHERE user_id = who AND kind = what;
   END IF;

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -196,7 +197,7 @@ func (w *world) run(settings ...setting) {
 		Mode: "rehearsal", CORSOrigin: "*", JWTSecret: secret, RefreshSecret: refreshSecret,
 		AccessTTL: 15 * time.Minute, RefreshTTL: 7 * 24 * time.Hour,
 		LimitWindow: 15 * time.Minute, LimitSignedIn: 100000, LimitAddress: 100000, StrictLimits: true,
-		PasswordChecks: 2, VaultMaxBytes: 100 << 20, DatabaseMaxBytes: 1 << 30,
+		PasswordChecks: 2, VaultMaxBytes: 100 << 20, VaultNewBytes: 100 << 20, DatabaseMaxBytes: 1 << 30,
 		Databases: platform.Databases{Accounts: as("accounts_app"), Vault: as("vault_app"), Catalogue: as("catalogue_app"),
 			Mail: as("mail_app"), Platform: as("platform_app")},
 	}
@@ -420,15 +421,29 @@ func (p *person) fill(k key, next string, boxes ...object) *answer {
 	return p.send("POST", "/api/v2/next/records", object{"next": next, "changes": boxes}, k.header())
 }
 
-// take is what a device sends that has just read everything.
-func (p *person) take(next string, records int, now any) object {
+// readyCheck is what a device works out from the boxes that it believes are ready.
+func readyCheck(boxes ...object) string {
+	pieces := [][]byte{}
+	for _, b := range boxes {
+		id, _ := base64.RawURLEncoding.DecodeString(b["id"].(string))
+		raw, _ := base64.StdEncoding.DecodeString(b["box"].(string))
+		sum := sha256.Sum256(raw)
+		pieces = append(pieces, append(id, sum[:]...))
+	}
+	slices.SortFunc(pieces, bytes.Compare)
+	sum := sha256.Sum256(bytes.Join(pieces, nil))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// take is what a device sends that has just read everything, and has made these boxes ready.
+func (p *person) take(next string, now any, boxes ...object) object {
 	p.w.t.Helper()
 	_, cursor := p.all("0")
 	var tag any
 	if n, ok := p.send("GET", "/api/v2/records", nil, header{"Vault-After": cursor}).is(200).data()["now"].(object); ok {
 		tag = n["tag"]
 	}
-	return object{"next": next, "records": records, "leaving": 0, "now": now, "after": cursor, "nowTag": tag}
+	return object{"next": next, "records": len(boxes), "check": readyCheck(boxes...), "leaving": 0, "now": now, "after": cursor, "nowTag": tag}
 }
 
 // changeKey does all three steps. boxes are what the vault holds afterwards.
@@ -441,7 +456,7 @@ func (p *person) changeKey(old, next key, previous any, now any, boxes ...object
 	if len(boxes) > 0 {
 		p.fill(old, id, boxes...).is(200)
 	}
-	return begun, p.send("POST", "/api/v2/next/take", p.take(id, len(boxes), now), old.header())
+	return begun, p.send("POST", "/api/v2/next/take", p.take(id, now, boxes...), old.header())
 }
 
 func change(id string, base any, k key, box string) object {

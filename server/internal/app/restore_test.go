@@ -39,6 +39,10 @@ func TestRestore(t *testing.T) {
 	newKeys, _, oldKey := w.withVault()
 	locked, relocked := newID(), newID() // the same record, under the id that each key gives it
 	newKeys.save(oldKey, change(locked, 0, oldKey, box(4096))).saved()
+	twice, _, twiceKey1 := w.withVault()
+	twice.save(twiceKey1, change(newID(), 0, twiceKey1, box(4096))).saved()
+	browser, _, browserKey := w.withVault() // gets its next key in a browser, so nothing leads back
+	browser.save(browserKey, change(newID(), 0, browserKey, box(4096))).saved()
 	password, email := w.person(), w.person()
 	late := w.person() // sets its vault up after the copy
 	w.runJobs()
@@ -64,6 +68,21 @@ func TestRestore(t *testing.T) {
 	newKeys.send("POST", "/api/v2/next", nextBody(newID(), newKey(3), wrap()), newKey2.header()).is(200) // begun and not finished
 	line := theLine()
 	newKeys.send("POST", "/api/v2/records", object{"line": line, "changes": []object{change(newID(), 0, newKey2, box(4096))}}, newKey2.header()).saved()
+	// Two new keys in a row, and the answer to the second was lost.
+	twiceKey2, twiceKey3 := newKey(2), newKey(3)
+	toTwo, a := twice.changeKey(twiceKey1, twiceKey2, wrap(), box(4096), ready(newID(), box(4096)))
+	a.is(200)
+	twice.typesPassword()
+	toThree, onlyBox := nextBody(newID(), twiceKey3, wrap()), ready(newID(), box(4096))
+	twice.send("POST", "/api/v2/next", toThree, twiceKey2.header()).is(200)
+	twice.fill(twiceKey2, toThree["id"].(string), onlyBox).is(200)
+	lostTake := twice.take(toThree["id"].(string), box(4096), onlyBox)
+	twice.send("POST", "/api/v2/next/take", lostTake, twiceKey2.header()).is(200)
+	if got := twice.send("GET", "/api/v2/vault", nil).is(200).data()["earlierWraps"].([]any); len(got) != 0 {
+		t.Fatal("given out without a restore", got)
+	}
+	_, a = browser.changeKey(browserKey, newKey(2), nil, nil, ready(newID(), box(4096)))
+	a.is(200)
 	password.send("PUT", "/api/v1/auth/password", object{"currentPassword": goodPassword, "newPassword": "Fresh@12345"}).is(200)
 	newEmail := "new_" + email.email
 	email.send("POST", "/api/v1/users/email/request", object{"newEmail": newEmail, "password": goodPassword}).is(200)
@@ -114,6 +133,9 @@ func TestRestore(t *testing.T) {
 	notes, err := backup.PlayBack(ctx, restored, present)
 	must(t, err)
 	t.Log(time.Since(started), notes)
+	if !slices.ContainsFunc(notes, func(s string) bool { return strings.HasPrefix(s, "1 accounts hold records") }) {
+		t.Error("only one of them can't be helped: ", notes)
+	}
 	restored.Close(ctx)
 	present.Close(ctx)
 	r.db, err = pgxpool.New(ctx, databaseURL(r.name))
@@ -123,7 +145,7 @@ func TestRestore(t *testing.T) {
 
 	// Everyone was signed out, and signs in again.
 	keeps.send("GET", "/api/v2/vault", nil).is(200) // still on the present server
-	for _, p := range []*person{keeps, deleted, removed, stops, waits, newKeys, password, email, late} {
+	for _, p := range []*person{keeps, deleted, removed, stops, waits, newKeys, twice, password, email, late} {
 		p.w = r
 		p.send("GET", "/api/v2/vault", nil).is(401)
 	}
@@ -135,7 +157,7 @@ func TestRestore(t *testing.T) {
 	login(password.email, "Fresh@12345").is(200)
 	login(email.email, goodPassword).is(401)
 	login(newEmail, goodPassword).is(200)
-	for _, p := range []*person{keeps, removed, stops, waits, newKeys, late} {
+	for _, p := range []*person{keeps, removed, stops, waits, newKeys, twice, late} {
 		login(p.email, goodPassword).is(200)
 		p.signIn()
 	}
@@ -228,6 +250,25 @@ func TestRestore(t *testing.T) {
 	}
 	if one[int](r, `SELECT count(*) FROM vault.aside_record WHERE id IS NOT NULL AND key_number = 1`) != 1 {
 		t.Error("they weren't set aside")
+	}
+
+	// The copy still has a record under the first key, and the present one leads there in two steps.
+	d = twice.send("GET", "/api/v2/vault", nil).is(200).data()
+	way := []object{}
+	for _, x := range d["earlierWraps"].([]any) {
+		way = append(way, x.(object))
+	}
+	if len(way) != 2 || way[0]["keyNumber"] != 3.0 || way[0]["previousWrap"] != toThree["previousWrap"] || way[1]["keyNumber"] != 2.0 || way[1]["previousWrap"] != toTwo["previousWrap"] {
+		t.Fatal("no way back to the first key", d)
+	}
+	// The device that never heard back asks again, and gets the same answer.
+	if again := twice.send("POST", "/api/v2/next/take", lostTake, twiceKey2.header()).is(200).data(); again["keyNumber"] != 3.0 || len(again["earlierWraps"].([]any)) != 2 {
+		t.Fatal(again)
+	}
+	// After another whole new key nothing old is left to open.
+	_, a = twice.changeKey(twiceKey3, newKey(4), wrap(), nil, ready(newID(), box(4096)))
+	if got := a.is(200).data()["earlierWraps"].([]any); len(got) != 0 {
+		t.Fatal(got)
 	}
 
 	if late.send("GET", "/api/v2/vault", nil).is(200).data()["vaultId"] != lateVault {

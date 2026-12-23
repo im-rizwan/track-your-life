@@ -12,7 +12,7 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 401 | `EMAIL_NOT_VERIFIED` | Please verify your email first |
 | 401 | `INVALID_CREDENTIALS` | Invalid email or password |
 | 401 | `OPERATIONAL_ERROR` | no code of its own, only the message |
-| 401 | `PASSWORD_RESET_REQUIRED` | Too many incorrect passwords. We've emailed a code so you can verify it's you and choose a new password. |
+| 401 | `PASSWORD_RESET_REQUIRED` | Too many incorrect passwords. Ask for a code by email to choose a new password, or try again in 15 minutes. |
 | 401 | `SESSION_REVOKED` | Session has been revoked |
 | 403 | `CONFIRM_PASSWORD` | Please type your password for this |
 | 403 | `INVALID_PASSWORD` | Invalid password |
@@ -27,7 +27,7 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 404 | `VAULT_NOT_FOUND` | There is no vault yet |
 | 409 | `CURSOR_AHEAD` | The server was restored from a backup. Read everything from the beginning |
 | 409 | `KEY_CHANGED` | The vault has another key now |
-| 409 | `NEXT_CHANGED` | Another number of records is ready |
+| 409 | `NEXT_CHANGED` | Something else is ready than this device believes. Make it ready again |
 | 409 | `OPERATIONAL_ERROR` | no code of its own, only the message |
 | 409 | `RECORDS_CHANGED` | Another device saved something meanwhile. Read it first |
 | 409 | `RECORDS_MISSING` | Fewer records are ready than there are now |
@@ -48,4 +48,5 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 503 | `APP_TOO_OLD` | says what is wrong |
 | 503 | `EMAIL_LIMIT` | We can't send any more emails today. Please try again tomorrow. |
 | 503 | `EMAIL_SERVICE_ERROR` | Unable to send verification email. Please try again later or contact support if the issue persists. |
+| 503 | `SERVER_FULL` | There is no room for new people right now. Please try again later |
 | 503 | `TRY_AGAIN` | Something changed meanwhile. Please try again |

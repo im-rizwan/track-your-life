@@ -337,6 +337,28 @@
       "box": "AeTl5ufo6err7O3u7w1dOPgSjXLyJ1pi+a1zzfsI2weGqPjCO9YErJp+JAyTJaqI02DrMGbRrR8sT3LJSQ=="
     }
   ],
+  "nextCheck": {
+    "boxes": [
+      {
+        "id": "_wECAwQFBgcICQoLDA0ODw",
+        "fill": 1
+      },
+      {
+        "id": "AAIDBAUGBwgJCgsMDQ4PEA",
+        "fill": 2
+      },
+      {
+        "id": "-AMEBQYHCAkKCwwNDg8QEQ",
+        "fill": 3
+      },
+      {
+        "id": "fwQFBgcICQoLDA0ODxAREg",
+        "fill": 4
+      }
+    ],
+    "check": "RV0AQF6jiEy8YczOa3Q6F33QM0DD/V2+bh4LmCh/2I0=",
+    "ofNone": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+  },
   "recoveryCode": {
     "bytes": "ERITFBUWFxgZGhscHR4fIA==",
     "code": "2491-650N-2RBH-G68T-3CE1-T7GZ-40D0",

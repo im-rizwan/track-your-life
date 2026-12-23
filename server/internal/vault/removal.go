@@ -25,6 +25,8 @@ func errHeld() error {
 	return platform.Conflict("REMOVAL_HELD", "A device that holds your key stopped this a short while ago. Use that device, or write to support")
 }
 
+func (v *vaultRow) held() bool { return v.heldUntil != nil && v.heldUntil.After(time.Now()) }
+
 func (s *Service) startAgain(c *call) error {
 	ctx := c.ctx()
 	token := c.r.Header.Get(tokenHeader)
@@ -43,6 +45,11 @@ func (s *Service) startAgain(c *call) error {
 			}
 			now = true
 			return removeVault(ctx, tx, v, true)
+		}
+		if v.removalDue == nil && !v.held() { // it will send a warning
+			if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, v.user); err != nil {
+				return err
+			}
 		}
 		due, err = letWait(ctx, tx, v, "vault")
 		return err
@@ -75,7 +82,7 @@ func removeVault(ctx context.Context, tx pgx.Tx, v *vaultRow, onPurpose bool) er
 // doesn't move the date. Only deleting the account takes the place of removing the vault: it is more,
 // so it gets a notice and 14 days of its own.
 func letWait(ctx context.Context, tx pgx.Tx, v *vaultRow, kind string) (due time.Time, err error) {
-	if v.heldUntil != nil && v.heldUntil.After(time.Now()) {
+	if v.held() {
 		return due, errHeld()
 	}
 	var present string
@@ -88,7 +95,7 @@ func letWait(ctx context.Context, tx pgx.Tx, v *vaultRow, kind string) (due time
 	}
 	due = time.Now().UTC().Add(removalWait).Truncate(time.Second)
 	if _, err := tx.Exec(ctx, `INSERT INTO vault.removal (user_id, kind, due_at) VALUES ($1, $2, $3)
-		ON CONFLICT (user_id) DO UPDATE SET kind = $2, due_at = $3, requested_at = now(), notified_at = NULL`, v.user, kind, due); err != nil {
+		ON CONFLICT (user_id) DO UPDATE SET kind = $2, due_at = $3, put_back = NULL, requested_at = now(), notified_at = NULL`, v.user, kind, due); err != nil {
 		return due, err
 	}
 	notice := "vault_removal_waiting"
@@ -107,7 +114,7 @@ func (s *Service) MayActNow(ctx context.Context, user, token string) (bool, erro
 	if token != "" {
 		return true, checkToken(v, token)
 	}
-	if v.heldUntil != nil && v.heldUntil.After(time.Now()) {
+	if v.held() {
 		return false, errHeld()
 	}
 	return false, nil
@@ -186,7 +193,7 @@ func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		until := time.Now().UTC().Add(holdAfter)
-		if _, err := tx.Exec(ctx, `UPDATE vault.vault SET removal_held_until = $2 WHERE user_id = $1`, v.user, until); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO vault.hold (user_id, until) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET until = $2`, v.user, until); err != nil {
 			return err
 		}
 		if err := journal(ctx, tx, v.user, "removal_stopped", map[string]any{"held_until": until.Format(time.RFC3339)}); err != nil {
@@ -219,7 +226,8 @@ func (s *Service) RemoveDue(ctx context.Context) error {
 		err := s.inOneStep(ctx, user, func(tx pgx.Tx, v *vaultRow) error {
 			// Look again under the lock: it may have been stopped a moment ago.
 			var kind string
-			err := tx.QueryRow(ctx, `SELECT kind FROM vault.removal WHERE user_id = $1 AND `+ready, user).Scan(&kind)
+			var number *int
+			err := tx.QueryRow(ctx, `SELECT kind, put_back FROM vault.removal WHERE user_id = $1 AND `+ready, user).Scan(&kind, &number)
 			if err == pgx.ErrNoRows || v == nil {
 				return nil
 			}
@@ -230,6 +238,9 @@ func (s *Service) RemoveDue(ctx context.Context) error {
 				_, err = tx.Exec(ctx, `SELECT accounts.delete_user($1)`, user)
 				return err
 			}
+			if kind == "put_back" {
+				return putBack(ctx, tx, v, *number)
+			}
 			return removeVault(ctx, tx, v, true)
 		})
 		if err != nil {
@@ -238,8 +249,8 @@ func (s *Service) RemoveDue(ctx context.Context) error {
 	}
 	if len(users) > 0 {
 		s.log.Info("removals done", "count", len(users))
-		s.notify()
 	}
+	s.notify() // also for a notice that `backup put-back` has left
 	var late int
 	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM vault.removal WHERE notified_at IS NULL AND requested_at < now() - interval '1 day'`).Scan(&late); err != nil {
 		return err

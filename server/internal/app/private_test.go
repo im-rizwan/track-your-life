@@ -134,8 +134,9 @@ func TestTheServerNeverHoldsAKeyOrAnEntry(t *testing.T) {
 		x := record(second, name, text, 0)
 		return ready(x["id"].(string), x["box"].(string))
 	}
-	do(token(first), "POST", "/api/v2/next/records", object{"next": next, "changes": []object{again("profile/me", arabic), again("day/2026-12-22/1", entry)}}).is(200)
-	do(token(first), "POST", "/api/v2/next/take", who.take(next, 2, inNow(second, nil)["box"])).is(200)
+	makeReady := []object{again("profile/me", arabic), again("day/2026-12-22/1", entry)}
+	do(token(first), "POST", "/api/v2/next/records", object{"next": next, "changes": makeReady}).is(200)
+	do(token(first), "POST", "/api/v2/next/take", who.take(next, inNow(second, nil)["box"], makeReady...)).is(200)
 	do(token(second), "POST", "/api/v2/records", object{"line": theLine(), "changes": []object{record(second, "profile/me", arabic, 1000)}}).is(200)
 	// And another code that nobody has finished yet.
 	third := random(16)
@@ -326,19 +327,20 @@ func TestLockedBoxesAreNeverTakenForReadable(t *testing.T) {
 func TestTheVaultHasNoReadableColumn(t *testing.T) {
 	w := start(t)
 	want := []string{
-		"aside.key_number", "aside.n", "aside.previous_wrap", "aside.recovery_wrap", "aside.since", "aside.user_id", "aside.write_token_hash",
-		"aside_record.box", "aside_record.id", "aside_record.key_number", "aside_record.n", "aside_record.user_id",
+		"aside.key_number", "aside.previous_wrap", "aside.recovery_wrap", "aside.since", "aside.user_id", "aside.write_token_hash",
+		"aside_record.box", "aside_record.id", "aside_record.key_number", "aside_record.user_id", "aside_record.vault_key",
 		"gone.removed_at", "gone.user_id", "gone.vault_id",
-		"next.begun", "next.id", "next.key_number", "next.previous_wrap", "next.recovery_wrap", "next.user_id", "next.version", "next.write_token_hash",
+		"hold.until", "hold.user_id",
+		"next.begun", "next.id", "next.key_number", "next.previous_wrap", "next.recovery_wrap", "next.sign_out_others", "next.user_id", "next.version", "next.write_token_hash",
 		"next_record.box", "next_record.id", "next_record.user_id",
 		"now.box", "now.key_number", "now.tag", "now.user_id",
 		"now_older.box", "now_older.key_number", "now_older.kind", "now_older.line", "now_older.user_id",
 		"older.box", "older.id", "older.key_number", "older.kind", "older.line", "older.user_id",
 		"record.box", "record.id", "record.key_number", "record.revision", "record.user_id",
-		"removal.due_at", "removal.kind", "removal.notified_at", "removal.requested_at", "removal.user_id",
+		"removal.due_at", "removal.kind", "removal.notified_at", "removal.put_back", "removal.requested_at", "removal.user_id",
 		"transfer.box", "transfer.expires_at", "transfer.id", "transfer.user_id",
-		"vault.key_number", "vault.last_next", "vault.last_revision", "vault.line", "vault.previous_token_hash", "vault.previous_wrap",
-		"vault.recovery_wrap", "vault.removal_held_until", "vault.user_id", "vault.vault_id", "vault.version", "vault.write_token_hash",
+		"vault.earlier_wraps", "vault.key_number", "vault.last_next", "vault.last_revision", "vault.line", "vault.previous_token_hash", "vault.previous_wrap",
+		"vault.recovery_wrap", "vault.user_id", "vault.vault_id", "vault.version", "vault.write_token_hash",
 	}
 	rows, err := w.db.Query(context.Background(), `SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'vault'`)
 	must(t, err)

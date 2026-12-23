@@ -4,13 +4,12 @@
 //	                           half belongs in a password manager: without it no copy can be opened
 //	backup copy FILE           DATABASE_URL (the user copies_app), BACKUP_KEY (the public half), and
 //	                           WORK_DATABASE_URL, an empty database on this computer
-//	backup wanted TIME         DATABASE_URL. Says yes when the server has asked for a copy since the last one,
-//	                           which was made at TIME (2027-01-31T02:00:00Z), else no
 //	backup restore FILE        TO_DATABASE_URL (new and empty), PRESENT_DATABASE_URL, BACKUP_SECRET_KEY
 //	backup play-back           TO_DATABASE_URL, PRESENT_DATABASE_URL: after Neon itself took the database
 //	                           back in time. PRESENT_DATABASE_URL is the branch that it keeps of before
-//	backup put-back EMAIL 1|2  DATABASE_URL: brings back what a new key took the place of in the last 7 days.
-//	                           1 is the first, 2 the newest. Only when the person asks for it
+//	backup aside EMAIL         DATABASE_URL (the owner): what a new key took the place of in the last 7 days
+//	backup put-back EMAIL KEY  brings one of them back. KEY is the number that aside shows. Only when the
+//	                           person asks for it
 //
 // PRESENT_DATABASE_URL is where the changes since the copy are read, such as deleted accounts. If that
 // database is gone, set it to the word lost.
@@ -23,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"muhasabah/server/internal/backup"
@@ -51,24 +51,20 @@ func run(args []string) error {
 		return nil
 	case len(args) == 2 && args[0] == "copy":
 		return makeCopy(ctx, args[1])
-	case len(args) == 2 && args[0] == "wanted":
-		last, err := time.Parse(time.RFC3339, args[1])
+	case len(args) == 2 && args[0] == "aside":
+		return listAside(ctx, args[1])
+	case len(args) == 3 && args[0] == "put-back":
+		key, err := strconv.Atoi(args[2])
 		if err != nil {
-			return err
+			return errors.New("KEY is a number, see backup aside")
 		}
-		wanted, err := backup.Wanted(ctx, os.Getenv("DATABASE_URL"), last)
-		if err == nil {
-			fmt.Println(map[bool]string{true: "yes", false: "no"}[wanted])
-		}
-		return err
-	case len(args) == 3 && args[0] == "put-back" && (args[2] == "1" || args[2] == "2"):
-		return putBack(ctx, args[1], int(args[2][0]-'0'))
+		return putBack(ctx, args[1], key)
 	case len(args) == 2 && args[0] == "restore":
 		return restore(ctx, args[1])
 	case len(args) == 1 && args[0] == "play-back":
 		return playBack(ctx)
 	}
-	return errors.New("use: backup key | copy FILE | wanted TIME | restore FILE | play-back | put-back EMAIL 1|2")
+	return errors.New("use: backup key | copy FILE | restore FILE | play-back | aside EMAIL | put-back EMAIL KEY")
 }
 
 // makeCopy writes beside the file first, so that a copy that failed halfway never looks like one.
@@ -87,13 +83,29 @@ func makeCopy(ctx context.Context, name string) error {
 	return os.Rename(name+".part", name)
 }
 
-func putBack(ctx context.Context, email string, n int) error {
+func listAside(ctx context.Context, email string) error {
 	db, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}
 	defer db.Close(ctx)
-	note, err := backup.PutBack(ctx, db, email, n)
+	list, err := backup.ListAside(ctx, db, email)
+	for _, x := range list {
+		fmt.Printf("key %d, set aside on %s, with %d records\n", x.Key, x.Since.Format("2 January"), x.Records)
+	}
+	if err == nil && len(list) == 0 {
+		fmt.Println("nothing is set aside for them")
+	}
+	return err
+}
+
+func putBack(ctx context.Context, email string, key int) error {
+	db, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer db.Close(ctx)
+	note, err := backup.PutBack(ctx, db, email, key)
 	if err == nil {
 		fmt.Println(note)
 	}

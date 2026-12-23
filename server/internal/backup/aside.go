@@ -10,81 +10,102 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PutBack is for a mistake in the app. When a new key takes the place of a vault, the old one is set aside
-// for 7 days, and this brings its entries back. Nobody can check here whether they are the right ones: they
-// are locked. So nothing is deleted, and it is only done when the person has asked for it.
+// When a new key takes the place of a vault, the old one is set aside for 7 days. This is for a mistake in the
+// app. Nobody can check here whether the right entries are in it: they are locked. So nothing is deleted, and
+// it is only done when the person has asked for it.
+
+// Aside is one vault that was set aside.
+type Aside struct {
+	Key     int // the number of its key, and the name by which it is asked for
+	Since   time.Time
+	Records int
+	hasCode bool
+}
+
+func asides(ctx context.Context, db interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, email string) ([]Aside, error) {
+	rows, err := db.Query(ctx, `SELECT key_number, since, (SELECT count(*) FROM vault.aside_record r WHERE r.user_id = x.user_id AND vault_key = x.key_number AND r.id IS NOT NULL), recovery_wrap IS NOT NULL
+		FROM vault.aside x JOIN accounts.account a ON a.id = x.user_id WHERE a.email = $1 ORDER BY since, key_number`, strings.ToLower(email))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (x Aside, err error) {
+		return x, row.Scan(&x.Key, &x.Since, &x.Records, &x.hasCode)
+	})
+}
+
+// ListAside says what is there for somebody, the oldest first.
+func ListAside(ctx context.Context, db *pgx.Conn, email string) ([]Aside, error) {
+	return asides(ctx, db, email)
+}
+
+// PutBack brings back what was set aside under this key.
 //
-// Usually the old records come back beside the present ones, as after a restore. A device that is set up
-// anew with the present code opens them through the key before, and joins them with the rest. There is no
-// such way after a new key from a browser, or when another key came in between. Then the whole old vault
-// takes the present one's place, and is opened with the code of that time. The present one is set aside.
+// If the present key is the very next one, it leads to the old one. Then the old records come back at once,
+// beside the present ones, as after a restore. A device that is set up anew with the present code opens them
+// and joins them with the rest.
 //
-// n is 1 for the first vault of the last 7 days, and 2 for the newest, if there are two.
-func PutBack(ctx context.Context, db *pgx.Conn, email string, n int) (note string, err error) {
+// Otherwise the whole old vault has to take the present one's place, and its old code counts again. Somebody
+// who saw that code, or has the lost phone, may be the one who asks. So this waits 14 days like a removal, an
+// email tells the person, and any device with the present key can stop it. The running server does the rest.
+func PutBack(ctx context.Context, db *pgx.Conn, email string, key int) (note string, err error) {
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var user string
 		var last int64
-		var beside bool // the present key leads to the one that is asked for
-		err := tx.QueryRow(ctx, `SELECT v.user_id, v.last_revision, v.previous_wrap IS NOT NULL AND $2 = (SELECT max(n) FROM vault.aside x WHERE x.user_id = v.user_id)
-			FROM vault.vault v JOIN accounts.account a ON a.id = v.user_id WHERE a.email = $1 FOR UPDATE OF v`, strings.ToLower(email), n).Scan(&user, &last, &beside)
+		var present int
+		var leads, waits, held bool
+		err := tx.QueryRow(ctx, `SELECT v.user_id, v.last_revision, v.key_number, v.previous_wrap IS NOT NULL, EXISTS (SELECT 1 FROM vault.removal r WHERE r.user_id = v.user_id),
+				EXISTS (SELECT 1 FROM vault.hold h WHERE h.user_id = v.user_id AND until > now())
+			FROM vault.vault v JOIN accounts.account a ON a.id = v.user_id WHERE a.email = $1 FOR UPDATE OF v`, strings.ToLower(email)).Scan(&user, &last, &present, &leads, &waits, &held)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errors.New("nobody with this address has a vault")
 		}
 		if err != nil {
 			return err
 		}
-		var since time.Time
-		var hasCode bool
-		var records int
-		err = tx.QueryRow(ctx, `SELECT since, recovery_wrap IS NOT NULL, (SELECT count(*) FROM vault.aside_record r WHERE r.user_id = a.user_id AND r.n = a.n AND id IS NOT NULL)
-			FROM vault.aside a WHERE user_id = $1 AND n = $2`, user, n).Scan(&since, &hasCode, &records)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errors.New("nothing is set aside for them under this number")
-		}
+		list, err := asides(ctx, tx, email)
 		if err != nil {
 			return err
 		}
-		do := func(sql string, args ...any) {
-			if err == nil {
-				_, err = tx.Exec(ctx, sql, args...)
+		var x *Aside
+		for i := range list {
+			if list[i].Key == key {
+				x = &list[i]
 			}
 		}
-		// As in replaceVault, internal/vault/next.go: a round number, and no more than 1 MB for each.
-		first := (last/1000 + 1) * 1000
-		const back = `INSERT INTO vault.record (user_id, id, revision, key_number, box)
-			SELECT user_id, id, $2 + (sum(octet_length(box)) OVER (ORDER BY id) - 1) / 983040, key_number, box FROM old_record WHERE user_id = $1 AND id IS NOT NULL ORDER BY id
-			ON CONFLICT DO NOTHING`
-		do(`CREATE TEMP TABLE old_vault ON COMMIT DROP AS TABLE vault.aside WITH NO DATA`)
-		do(`CREATE TEMP TABLE old_record ON COMMIT DROP AS TABLE vault.aside_record WITH NO DATA`)
-		do(`INSERT INTO old_vault SELECT * FROM vault.aside WHERE user_id = $1 AND n = $2`, user, n)
-		do(`INSERT INTO old_record SELECT * FROM vault.aside_record WHERE user_id = $1 AND n = $2`, user, n)
-		if beside {
-			note = fmt.Sprintf("%d records from before %s are back beside the present ones. Now they have to install the app again and use their present code.", records, since.Format("2 January"))
-		} else {
-			if !hasCode {
-				return errors.New("this was set aside after a restore and has no code of its own")
-			}
-			note = fmt.Sprintf("The vault from before %s is back with its %d records, and the present one is set aside in its place. "+
-				"Now they have to install the app again and use the code they had then.", since.Format("2 January"), records)
-			do(`DELETE FROM vault.aside WHERE user_id = $1 AND n = $2`, user, n)
-			do(`INSERT INTO vault.aside (user_id, n, key_number, recovery_wrap, previous_wrap, write_token_hash)
-				SELECT user_id, $2::smallint, key_number, recovery_wrap, previous_wrap, write_token_hash FROM vault.vault WHERE user_id = $1`, user, n)
-			do(`INSERT INTO vault.aside_record (user_id, n, id, key_number, box) SELECT user_id, $2::smallint, id, key_number, box FROM vault.record WHERE user_id = $1
-				UNION ALL SELECT user_id, $2::smallint, NULL::bytea, key_number, box FROM vault.now WHERE user_id = $1`, user, n)
-			for _, table := range []string{`record`, `now`, `now_older`, `next`, `transfer`} {
-				do(`DELETE FROM vault.`+table+` WHERE user_id = $1`, user)
-			}
-			do(`UPDATE vault.vault v SET version = version + 1, key_number = o.key_number, recovery_wrap = o.recovery_wrap, previous_wrap = o.previous_wrap,
-				write_token_hash = o.write_token_hash, previous_token_hash = NULL FROM old_vault o WHERE v.user_id = $1`, user)
-			do(`INSERT INTO vault.now (user_id, tag, key_number, box) SELECT user_id, uuid_send(gen_random_uuid()), key_number, box FROM old_record WHERE user_id = $1 AND id IS NULL LIMIT 1`, user)
-			// What a restore would put back is this vault from now on.
-			do(`SELECT platform.note(user_id, 'vault_put', jsonb_build_object('vault_id', vault_id, 'version', version, 'key_number', key_number,
-				'recovery_wrap', translate(encode(recovery_wrap, 'base64'), E'\n', ''), 'previous_wrap', translate(encode(previous_wrap, 'base64'), E'\n', ''),
-				'write_token_hash', translate(encode(write_token_hash, 'base64'), E'\n', ''), 'previous_token_hash', NULL)) FROM vault.vault WHERE user_id = $1`, user)
+		if x == nil {
+			return errors.New("nothing is set aside for them under this key")
 		}
-		do(back, user, first)
-		do(`UPDATE vault.vault SET last_revision = greatest($2, (SELECT max(revision) FROM vault.record WHERE user_id = $1)) WHERE user_id = $1`, user, first)
-		return err
+		if leads && key == present-1 {
+			note = fmt.Sprintf("%d records with key %d, set aside on %s, are back beside the present ones. Now they have to install the app again and use their present code.",
+				x.Records, key, x.Since.Format("2 January"))
+			// As in replaceVault, internal/vault/next.go: from a round number on, and no more than 1 MB for each.
+			_, err := tx.Exec(ctx, `WITH back AS (INSERT INTO vault.record (user_id, id, revision, key_number, box)
+					SELECT user_id, id, $3 + (sum(octet_length(box)) OVER (ORDER BY id) - 1) / 983040, key_number, box
+					FROM vault.aside_record WHERE user_id = $1 AND vault_key = $2 AND id IS NOT NULL ORDER BY id ON CONFLICT DO NOTHING RETURNING revision)
+				UPDATE vault.vault SET last_revision = greatest($3, (SELECT max(revision) FROM back)) WHERE user_id = $1`, user, key, (last/1000+1)*1000)
+			return err
+		}
+		switch {
+		case !x.hasCode:
+			return errors.New("this was set aside after a restore, so it has no code of its own, and the present key doesn't lead to it")
+		case waits:
+			return errors.New("something else of theirs is waiting already")
+		case held:
+			return errors.New("one of their devices stopped something like this in the last 30 days")
+		}
+		due := time.Now().UTC().Add(14 * 24 * time.Hour).Truncate(time.Second)
+		if _, err := tx.Exec(ctx, `INSERT INTO vault.removal (user_id, kind, put_back, due_at) VALUES ($1, 'put_back', $2, $3)`, user, key, due); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO mail.outbox (user_id, kind, params) VALUES ($1, 'vault_put_back_waiting', $2)`, user, map[string]string{"due": due.Format(time.RFC3339)}); err != nil {
+			return err
+		}
+		note = fmt.Sprintf("The vault with key %d, set aside on %s, takes the place of the present one (key %d) 14 days after an email has told them, unless one of their devices stops it. "+
+			"Then every device is signed out, and they have to install the app again and use the code they had then. The server sends the email within an hour, if it is awake.",
+			key, x.Since.Format("2 January"), present)
+		return nil
 	})
 	return note, err
 }

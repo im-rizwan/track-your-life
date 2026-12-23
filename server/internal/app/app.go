@@ -89,7 +89,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 
 	a.Jobs = &platform.Jobs{Log: log, List: []platform.Job{
 		{Name: "clean limits", Every: 20 * time.Hour, DB: platformDB, Run: limits.Clean},
-		{Name: "watch size", Every: 20 * time.Hour, DB: platformDB, Run: func(ctx context.Context) error {
+		{Name: "watch size", Every: 6 * time.Hour, DB: platformDB, Run: func(ctx context.Context) error {
 			return platform.WatchSize(ctx, platformDB, log, cfg.DatabaseMaxBytes)
 		}},
 		{Name: "clean journal", Every: 20 * time.Hour, DB: platformDB, Run: func(ctx context.Context) error { return platform.CleanJournal(ctx, platformDB) }},
