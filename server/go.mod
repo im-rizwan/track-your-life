@@ -1,6 +1,6 @@
 module muhasabah/server
 
-go 1.27
+go 1.27.5
 
 require (
 	filippo.io/age v1.4.0
