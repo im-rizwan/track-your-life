@@ -52,7 +52,7 @@ go run ./cmd/server
 go test ./...
 ```
 
-Each test gets an empty database of its own. If your Postgres is somewhere else, set `TEST_POSTGRES`. `tests/first_server_tests.sh` also runs the first server's own tests for signing in against this one. `tests/load` puts load on it. GitHub runs all but the load at every change (`.github/workflows/server.yml`).
+Each test gets an empty database of its own. If your Postgres is somewhere else, set `TEST_POSTGRES`. `tests/first_server_tests.sh` also runs the first server's own tests for signing in against this one. `tests/app/with_the_app.mjs` lets the app's own sync code live a hundred made-up days on it. `tests/load` puts load on it. GitHub runs all but the last two at every change (`.github/workflows/server.yml`).
 
 ## Settings
 

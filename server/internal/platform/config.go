@@ -66,7 +66,7 @@ func LoadConfig() (Config, error) {
 		CORSOrigin:       r.text("CORS_ORIGIN", "*"),
 		TrustedProxies:   r.number("TRUSTED_PROXIES", 1),
 		LimitWindow:      time.Duration(r.number("RATE_LIMIT_WINDOW_MS", 900000)) * time.Millisecond,
-		LimitSignedIn:    r.number("RATE_LIMIT_MAX_REQUESTS_PER_USER", 600),
+		LimitSignedIn:    r.number("RATE_LIMIT_MAX_REQUESTS_PER_USER", 1500),
 		LimitAddress:     r.number("RATE_LIMIT_MAX_REQUESTS", 1500),
 		PasswordChecks:   r.number("PASSWORD_CHECKS", 2),
 		VaultMaxBytes:    int64(r.number("VAULT_MAX_MB", 20)) << 20,

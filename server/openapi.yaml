@@ -8,7 +8,7 @@ info:
     The `/v1` requests are those of the first server, with the same answers, except that `user` no longer holds a name, age, birth date or place: those lie locked in the vault. The `/v2` requests are new. The server starts on an empty database.
 
     - **Answers** use one envelope: `{ success, data, message? }`, or `{ success: false, error: { code, message, details? } }`.
-    - **Limits:** strict ones (codes, passwords, emails, sign-ups) are counted in the database, so two copies of the server share them. The general limit (600 requests in 15 minutes for one account, 1,500 for one address when signed out) is counted by each copy.
+    - **Limits:** strict ones (codes, passwords, emails, sign-ups) are counted in the database, so two copies of the server share them. The general limit (1,500 requests in 15 minutes for one account, and as many for one address when signed out) is counted by each copy.
     - **Never logged:** boxes, wraps, record ids, vault ids, transfer ids, tokens, codes, emails, internet addresses. Logs hold the address pattern (`/v1/auth/sessions/{id}`), not the address with its values.
     - **`Idempotency-Key`** is accepted and ignored on the requests listed here, because repeating any of them is safe.
     - **No ids or cursors in an address.** The hosting company writes every address into its own log. Ids go in the body, the cursor and Now's tag in the headers `Vault-After` and `Vault-Now`.
