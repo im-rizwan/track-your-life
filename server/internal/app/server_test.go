@@ -1,9 +1,12 @@
 package app_test
 
 import (
+	"fmt"
 	"io"
 	"maps"
 	"net"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -107,6 +110,94 @@ func TestStrictLimits(t *testing.T) {
 	})
 	if tried.Load() != 10 {
 		t.Fatal(tried.Load(), "guesses got through")
+	}
+}
+
+// Neon puts the database to sleep after five quiet minutes, and forgets every UNLOGGED table then. No limit may begin again
+// because of that: somebody would only have to wait those five minutes.
+func TestLimitsOutliveASleep(t *testing.T) {
+	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 10000 })
+	sleep := func() {
+		w.stop()
+		// What Neon does.
+		w.sql(`DO $$ DECLARE x regclass; BEGIN
+			FOR x IN SELECT oid FROM pg_class WHERE relkind = 'r' AND relpersistence = 'u' LOOP EXECUTE 'TRUNCATE ' || x; END LOOP; END $$`)
+		// And a real one, with nothing put in order before, if there is a command for it. No other test may run meanwhile.
+		if command := os.Getenv("TEST_CRASH_DATABASE"); command != "" {
+			if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+				t.Fatal(err, string(out))
+			}
+			w.db.Reset()
+		}
+		same := w.cfg
+		w.run(func(c *platform.Config) { *c = same })
+	}
+	awayFromTheQuarter()
+	const auth, users = "/api/v1/auth/", "/api/v1/users/"
+	p := w.person()
+	vault, _, _ := w.withVault()
+	open := func(path string, body object) func(int) *answer {
+		return func(int) *answer { return w.send("POST", auth+path, body, nil) }
+	}
+	signedIn := func(who *person, method, path string, body object) func(int) *answer {
+		return func(int) *answer { return who.send(method, path, body) }
+	}
+	for _, limit := range []struct {
+		name string
+		most int
+		ask  func(i int) *answer
+	}{
+		// Wrong passwords, for an address.
+		{"PASSWORD_RESET_REQUIRED", 5, open("login", object{"email": p.email, "password": strangers})},
+		// Wrong codes, and emails, for an address.
+		{"RATE_LIMITED", 10, open("verify-reset-otp", object{"email": p.email, "otp": "000000"})},
+		{"RATE_LIMITED", 5, open("forgot-password", object{"email": p.email})},
+		// For somebody who is signed in: passwords, codes, and what sends a warning.
+		{"RATE_LIMITED", 5, signedIn(p, "PUT", auth+"password", object{"currentPassword": strangers, "newPassword": "Other@12345"})},
+		{"RATE_LIMITED", 10, signedIn(p, "POST", auth+"delete-account/confirm", object{"otp": "000000"})},
+		{"RATE_LIMITED", 10, signedIn(p, "POST", users+"email/confirm", object{"otp": "000000"})},
+		// For a network: sign-ups in 15 minutes, and emails in a day.
+		{"RATE_LIMITED", 10, func(i int) *answer {
+			return w.send("POST", auth+"register", object{"email": fmt.Sprintf("s%d@example.com", i), "password": goodPassword}, nil)
+		}},
+	} {
+		refused := 0
+		for i := range limit.most * 2 {
+			if i == 0 {
+				w.sql(`DELETE FROM platform.rate_limit`)
+			} else if i == limit.most-1 {
+				sleep()
+			}
+			if a := limit.ask(i); a.code() == limit.name {
+				refused++
+			} else if a.status >= 500 {
+				t.Fatal(a.raw)
+			}
+		}
+		if refused != limit.most && !(limit.name == "PASSWORD_RESET_REQUIRED" && refused == limit.most+1) { // the fifth wrong password hears it at once
+			t.Errorf("%s: %d of %d were refused, with a sleep in between", limit.ask(0).what, refused, limit.most*2)
+		}
+	}
+	// A day's emails for one network: 15, and signing up above has used them up.
+	w.sql(`DELETE FROM platform.rate_limit WHERE window_start <> date_trunc('day', now(), 'UTC')`)
+	w.send("POST", auth+"forgot-password", object{"email": "one.more@example.com"}, nil).is(429, "RATE_LIMITED")
+	// A day's warnings for one account.
+	for i := range 7 {
+		if i == 5 {
+			sleep()
+		}
+		a := vault.send("POST", "/api/v2/vault/removal", nil)
+		if i == 6 {
+			a.is(429, "RATE_LIMITED")
+			break
+		}
+		a.is(202)
+		w.sql(`DELETE FROM vault.removal`)
+	}
+	// Whatever is added later has to stay too.
+	if names := one[string](w, `SELECT coalesce(string_agg(oid::regclass::text, ', '), '') FROM pg_class WHERE relpersistence <> 'p' AND relkind IN ('r', 'S')
+		AND relnamespace::regnamespace::text IN ('platform', 'accounts', 'mail', 'vault', 'catalogue')`); names != "" {
+		t.Error("forgotten in a sleep: ", names)
 	}
 }
 

@@ -32,8 +32,9 @@ type Config struct {
 	LimitAddress  int // and for one address that isn't signed in
 	StrictLimits  bool
 
-	PasswordChecks int   // how many passwords are checked at the same time
-	VaultMaxBytes  int64 // space for one account's records, and as much again for older copies
+	PasswordChecks int           // how many passwords are checked at the same time
+	CodeWait       time.Duration // a code for a new password goes out up to this long after the answer
+	VaultMaxBytes  int64         // space for one account's records, and as much again for older copies
 
 	DatabaseMaxBytes int64 // the size at which the database stops taking entries (Neon's free plan: 1 GB)
 
@@ -117,6 +118,14 @@ func LoadConfig() (Config, error) {
 	}
 	if c.JWTSecret != "" && c.JWTSecret == c.RefreshSecret {
 		r.fail("JWT_SECRET and JWT_REFRESH_SECRET must differ")
+	}
+	usual := 3000
+	if c.Test() {
+		usual = 0
+	}
+	c.CodeWait = time.Duration(r.number("CODE_WAIT_MS", usual)) * time.Millisecond
+	if c.Live() && c.CodeWait < time.Second {
+		r.fail("CODE_WAIT_MS must be at least 1000 in live mode")
 	}
 	if c.PasswordChecks < 1 {
 		r.fail("PASSWORD_CHECKS must be at least 1")

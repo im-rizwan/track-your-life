@@ -177,7 +177,8 @@ func TestAStrangerWithPatience(t *testing.T) {
 
 // The time an answer takes may tell no more than its words. Here every row that is written costs 80 ms, except those
 // that count requests, so that one more or less shows. With a database across a network it does. Checking a password takes
-// so long that 80 ms could get lost in it, so for those the rows are counted.
+// so long that 80 ms could get lost in it, so for those only the rows count. They are counted for all, also those that are
+// written after the answer: the stranger's next request could feel them.
 func TestAStrangerWithAWatch(t *testing.T) {
 	w := start(t)
 	stranger := w.person()
@@ -267,9 +268,9 @@ func TestAStrangerWithAWatch(t *testing.T) {
 		for _, kind := range kinds {
 			different := (took[kind] - took["nobody"]).Abs() > 40*time.Millisecond
 			if name == "register" || name == "email/request" || strings.Contains(name, "login") {
-				different = rows[kind] != rows["nobody"]
+				different = false
 			}
-			if different {
+			if different || rows[kind] != rows["nobody"] {
 				t.Errorf("%s takes longer or shorter for some: %v, rows %v", name, took, rows)
 				break
 			}

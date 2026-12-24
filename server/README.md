@@ -52,7 +52,7 @@ go run ./cmd/server
 go test ./...
 ```
 
-Each test gets an empty database of its own. If your Postgres is somewhere else, set `TEST_POSTGRES`. `tests/first_server_tests.sh` also runs the first server's own tests for signing in against this one. `tests/app/with_the_app.mjs` lets the app's own sync code live a hundred made-up days on it. `tests/load` puts load on it. GitHub runs all but the last two at every change (`.github/workflows/server.yml`).
+Each test gets an empty database of its own. If your Postgres is somewhere else, set `TEST_POSTGRES`. `TEST_CRASH_DATABASE` can hold a command that stops your Postgres without warning and starts it again: then `go test -run TestLimitsOutliveASleep ./internal/app`, alone, uses it. `tests/first_server_tests.sh` also runs the first server's own tests for signing in against this one. `tests/app/with_the_app.mjs` lets the app's own sync code live a hundred made-up days on it. `tests/load` puts load on it. GitHub runs all but the last two at every change (`.github/workflows/server.yml`).
 
 ## Settings
 
@@ -65,6 +65,7 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
 | `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
+| `CODE_WAIT_MS` | A code for a new password goes out up to this long after the answer, at random, so that the next request can't show whether there was an account. 3000, in test mode 0 |
 | `VAULT_MAX_MB` | Space for one account. 20 fits the free database |
 | `VAULT_NEW_MB` | The same in an account's first week. 5 if left out, so that made-up accounts can't fill the database in an evening |
 | `DATABASE_MAX_MB` | Size of the database plan. At 70% the log says so. At 90% nobody new can set up a vault |

@@ -284,6 +284,14 @@ func replaceCode(ctx context.Context, db database, userID, purpose, hash, newEma
 	return err
 }
 
+// storeNothing writes as much as replaceCode, for an address without an account: a row that nobody reads, gone in a day.
+func storeNothing(ctx context.Context, db database) error {
+	if _, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $1 WHERE user_id = '' AND used_at IS NULL`, now()); err != nil {
+		return err
+	}
+	return addFailure(ctx, db, "nobody")
+}
+
 // codeByHash finds a code that still works. It gives nil for a wrong, used or expired one.
 func codeByHash(ctx context.Context, db database, userID, purpose, hash string) (*storedCode, error) {
 	var c storedCode

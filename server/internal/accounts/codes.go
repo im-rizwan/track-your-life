@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"time"
@@ -115,9 +116,17 @@ func (s *Service) forgotPassword(message string) handler {
 			return err
 		}
 		s.afterwards(c.ctx(), func(ctx context.Context) error {
+			// Whoever sends the next request at once might feel in its time that this one is still at work. So it begins
+			// at a moment that nobody knows, and writes as much for an address without an account.
+			if s.cfg.CodeWait > 0 {
+				time.Sleep(rand.N(s.cfg.CodeWait))
+			}
 			user, err := userByEmail(ctx, s.db, email)
-			if err != nil || user == nil {
+			if err != nil {
 				return err
+			}
+			if user == nil {
+				return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error { return storeNothing(ctx, tx) })
 			}
 			return s.issue(ctx, user.ID, user.Email, forReset)
 		})
