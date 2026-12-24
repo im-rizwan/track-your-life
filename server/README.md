@@ -146,7 +146,10 @@ DATABASE_URL=… go run ./cmd/backup put-back their@address 3   # bring back the
 
 The one just before the present key comes back at once, beside what is there. Any other has to take the present one's place, with its old recovery code. Whoever asks might be someone who saw that old code. So this waits 14 days, an email tells the person, and any of their devices can stop it. The command says what they have to do next. Nobody can look into it first, because it is locked.
 
-**Two kinds of copy are refused,** because the journal goes back only 8 days and deleted accounts could come back without a word. One is a copy that is older than that. The other is a copy from a time when a wrong copy was in use, if what it doesn't know is longer ago than that. The command then says from which day on a copy would do. An ordinary copy of the last 7 days is never refused.
+**Some copies are refused,** because the journal goes back only 8 days and deleted accounts could come back without a word. An ordinary copy of the last 7 days never is. Nothing is changed then, and the command says one of two things:
+
+- **"Stay with it, or take a copy that was made after …"** The copy is too old, or from a time when a wrong copy was in use. The present database knows all that this copy knows, so there is nothing to win. Any copy from after that day will do.
+- **"One of the two has to be chosen."** Each knows something that the other doesn't, for example because a copy that somebody kept for weeks was brought back by mistake. If the present database is the wrong one, begin again with an empty database and `PRESENT_DATABASE_URL=lost`. Then only the copy counts, and what people did from the day it names on is undone. Tell them: their addresses are in the present database, so read them there before you delete it. If the present database is the right one, stay with it.
 
 ## When something is wrong
 

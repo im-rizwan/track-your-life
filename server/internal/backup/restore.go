@@ -102,9 +102,6 @@ func PlayBack(ctx context.Context, restored, present *pgx.Conn, o Options) (note
 		if time.Since(copied) > 26*time.Hour {
 			notes = append(notes, "CHECK: that is more than a day ago. If there is a newer copy, stop here, delete the new database and bring that one back.")
 		}
-		if time.Since(copied) > platform.JournalKept && present != nil {
-			return fmt.Errorf("this is from %s, older than the journal goes back (8 days). Deleted accounts would come back", copied.Format("2 January"))
-		}
 		here, err := livesOf(ctx, tx)
 		if err != nil {
 			return err

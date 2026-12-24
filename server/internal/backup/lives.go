@@ -166,19 +166,41 @@ func together(ctx context.Context, tx pgx.Tx, here, there lives, copied time.Tim
 	return entries, deeds, checkForgotten(here, there, copied, now)
 }
 
+// checkForgotten refuses a copy that is older than the journal goes back, and one of the two databases if it lacks
+// something older than that. The words matter: whoever reads them may follow them on a bad day.
 func checkForgotten(here, there lives, copied, now time.Time) error {
-	if from, is := forgotten(there.all(now), here.all(copied), now.Add(-platform.JournalKept)); is {
-		return fmt.Errorf(`stopped, and nothing is changed. A wrong copy was brought back once, and this one is from that time. It
-doesn't know what people did from %s on, and that is longer ago than the journal goes back (8 days). Deleted accounts
-and old passwords could come back without a word. Take a copy that was made after %s, when the present
-database was brought back`, day(from), day(there.began))
+	kept := now.Add(-platform.JournalKept)
+	_, copyLacks := forgotten(there.all(now), here.all(copied), kept)
+	_, presentLacks := forgotten(here.all(copied), there.all(now), copied.Add(-platform.JournalKept))
+	if !copied.Before(kept) && !copyLacks && !presentLacks {
+		return nil
 	}
-	if from, is := forgotten(here.all(copied), there.all(now), copied.Add(-platform.JournalKept)); is {
-		return fmt.Errorf(`stopped, and nothing is changed. The present database doesn't know what people did from %s on, and that is
-more than 8 days before this copy, longer than its journal goes back. Deleted accounts could come back without a word.
-Stay with the present database`, day(from))
+
+	// Now everything that either doesn't know, however new it is.
+	undone, is := forgotten(there.all(now), here.all(copied), now)
+	if !is || copied.Before(undone) {
+		undone = copied
 	}
-	return nil
+	if missing, is := forgotten(here.all(copied), there.all(now), copied); is {
+		// Each knows something of its own. Which one is right, only a person can say.
+		return fmt.Errorf(`stopped, and nothing is changed. This copy and the present database went separate ways too long ago to be
+joined: the journal goes back only 8 days, and deleted accounts could come back without a word.
+  The present database doesn't know what people did from %s on.
+  This copy doesn't know what they did from %s on.
+So one of the two has to be chosen:
+- If the present one is there by mistake, because a wrong copy was brought back, begin again with an empty database and
+  PRESENT_DATABASE_URL=lost. Then only this copy counts. What people did from %s on is undone,
+  deleted accounts and new passwords too, and you should tell them.
+- If not, stay with the present database`, day(missing), day(undone), day(undone))
+	}
+	// The present one knows all that the copy knows, and more. A copy of it from its own time can always be joined.
+	after := there.began
+	if after.Before(kept) {
+		after = kept
+	}
+	return fmt.Errorf(`stopped, and nothing is changed. This copy doesn't know what people did from %s on, and that is
+longer ago than the journal goes back (8 days). Deleted accounts and old passwords could come back without a word.
+The present database knows all that this copy knows. Stay with it, or take a copy that was made after %s`, day(undone), day(after))
 }
 
 func day(t time.Time) string { return t.UTC().Format("2 January at 15:04 UTC") }

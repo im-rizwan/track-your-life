@@ -729,6 +729,16 @@ func (w *world) past(days int, inUse bool) {
 	}
 }
 
+// edit changes a database that no server is running on, such as one that putInto gave.
+func (w *world) edit(text string) {
+	w.t.Helper()
+	db, err := pgx.Connect(context.Background(), databaseURL(w.name))
+	must(w.t, err)
+	defer db.Close(context.Background())
+	_, err = db.Exec(context.Background(), text)
+	must(w.t, err)
+}
+
 // A wrong copy came back, and then the right one. Two weeks later somebody takes a copy from the time in between.
 // It doesn't know that somebody left before it all began, and the journal has forgotten it.
 func TestAThirdRestoreMuchLater(t *testing.T) {
@@ -765,20 +775,50 @@ func TestAThirdRestoreMuchLater(t *testing.T) {
 	right.past(9, true)
 	third := putInto(t, between)
 	third.past(9, false)
-	third.past(-2, false) // the copy is from two days after it all began, so it isn't too old by itself
-	if _, err = third.playBack(right, false); err == nil || !strings.Contains(err.Error(), "A wrong copy was brought back once") {
+	// The wrong copy was in use for two days, and this one was made at the end of them. So it isn't too old by itself.
+	right.edit(`UPDATE platform.earlier_life SET joined = joined + interval '2 days' WHERE generation = (SELECT joined_with FROM platform.meta)`)
+	right.edit(`UPDATE platform.meta SET began = began + interval '2 days'`)
+	third.edit(`UPDATE platform.meta SET copied_at = copied_at + interval '2 days'`)
+	if _, err = third.playBack(right, false); err == nil || !strings.Contains(err.Error(), "The present database knows all that this copy knows") {
 		t.Fatal("it doesn't see what the journal has forgotten: ", err)
 	}
 	// A copy of the present life is an ordinary one.
 	ordinary := putInto(t, newest)
 	ordinary.past(7, false)
-	db, err := pgx.Connect(context.Background(), databaseURL(ordinary.name))
-	must(t, err)
-	_, err = db.Exec(context.Background(), `UPDATE platform.earlier_life e SET began = e.began - interval '2 days', until = e.until - interval '2 days', joined = e.joined - interval '2 days'`)
-	must(t, err)
-	db.Close(context.Background())
+	ordinary.edit(`UPDATE platform.earlier_life SET began = began - interval '2 days', until = until - interval '2 days', joined = joined - interval '2 days'`)
+	ordinary.edit(`UPDATE platform.earlier_life SET joined = joined + interval '2 days' WHERE generation = (SELECT joined_with FROM platform.meta)`)
 	_, err = ordinary.playBack(right, false)
 	must(t, err)
+}
+
+// A copy that somebody kept for weeks is brought back by mistake, and then comes last night's. Here the present
+// database is the wrong one, so the refusal may not say to stay with it.
+func TestAVeryOldCopyByMistake(t *testing.T) {
+	w := start(t)
+	pair, err := age.GenerateX25519Identity()
+	must(t, err)
+	leaves, stays := w.person(), w.person()
+	kept := w.openCopy(pair)
+	w.past(17, true)
+	leaves.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": leaves.askToDelete()}).is(200)
+	stays.changePassword(goodPassword, "Newer@12345")
+	lastNight := w.openCopy(pair)
+
+	wrong := putInto(t, kept)
+	wrong.past(17, false)
+	_, err = wrong.playBack(nil, false)
+	must(t, err)
+	right := putInto(t, lastNight)
+	_, err = right.playBack(wrong, false)
+	if err == nil || !strings.Contains(err.Error(), "PRESENT_DATABASE_URL=lost") || strings.Contains(err.Error(), "knows all that") {
+		t.Fatal("it gives the wrong advice: ", err)
+	}
+	t.Log(err)
+	_, err = right.playBack(nil, false)
+	must(t, err)
+	right.begin()
+	right.login(leaves.email, goodPassword).is(401)
+	right.login(stays.email, "Newer@12345").is(200)
 }
 
 // Somebody erased their vault and began another, and then, on the wrong copy, got a new key for the old one.

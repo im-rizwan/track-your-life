@@ -2,11 +2,11 @@ package backup
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,13 +56,66 @@ func (g *game) days(l *life) {
 
 // refuses is what PlayBack asks before it does anything.
 func (g *game) refuses(old, present *life) error {
-	if g.clock.Sub(old.copied) > platform.JournalKept {
-		return errTooOld
+	err := checkForgotten(old.lives, present.lives, old.copied, g.clock)
+	if err != nil {
+		g.checkAdvice(err.Error(), old, present)
 	}
-	return checkForgotten(old.lives, present.lives, old.copied, g.clock)
+	return err
 }
 
-var errTooOld = errors.New("too old")
+func (g *game) tooOld(old *life) bool { return g.clock.Sub(old.copied) > platform.JournalKept }
+
+var daysSaid = regexp.MustCompile(`\d+ \w+ at \d\d:\d\d UTC`)
+
+// checkAdvice holds what a refusal says against what people really did. Somebody will follow it.
+func (g *game) checkAdvice(text string, old, present *life) {
+	var days []time.Time
+	for _, d := range daysSaid.FindAllString(text, -1) {
+		at, err := time.Parse("2 January at 15:04 UTC 2006", d+" "+g.clock.UTC().Format("2006"))
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		if at.After(g.clock) {
+			at = at.AddDate(-1, 0, 0)
+		}
+		days = append(days, at)
+	}
+	// alone gives the first thing that somebody did in a, and that b doesn't know. Of whoever is gone
+	// from b, only their leaving counts, and what settle writes down was nobody's deed.
+	alone := func(a, b *life) (at time.Time) {
+		for _, d := range a.did {
+			if d.what == "leaves" && b.people[d.who] == nil {
+				continue
+			}
+			gone := slices.ContainsFunc(b.did, func(e deed) bool { return e.who == d.who && e.what == "leaves" })
+			if d.what != "erases" && !gone && b.people[d.who] != nil && !slices.Contains(b.did, d) && (at.IsZero() || d.at.Before(at)) {
+				at = d.at
+			}
+		}
+		return at
+	}
+	inCopy, inPresent := alone(old, present), alone(present, old)
+	choose := strings.Contains(text, "PRESENT_DATABASE_URL=lost")
+	advised[choose]++
+	switch {
+	case !choose && !inCopy.IsZero():
+		g.wrong("it says to stay, and only the copy knows of something on %s\n%s", day(inCopy), text)
+	case choose && !inCopy.IsZero() && days[0].After(inCopy):
+		g.wrong("the present one lacks something from %s on\n%s", day(inCopy), text)
+	case choose && !inPresent.IsZero() && days[1].After(inPresent), !choose && !inPresent.IsZero() && days[0].After(inPresent):
+		g.wrong("the copy lacks something from %s on\n%s", day(inPresent), text)
+	}
+	if !choose {
+		// Any copy that it names must do.
+		for _, c := range append(g.copies, present.copy(g.clock)) {
+			if c.copied.After(days[1].Add(time.Minute)) && checkForgotten(c.lives, present.lives, c.copied, g.clock) != nil {
+				g.wrong("the copy of %s is refused as well\n%s", day(c.copied), text)
+			}
+		}
+	}
+}
+
+var advised = map[bool]int{}
 
 type deed struct {
 	at               time.Time
@@ -70,12 +123,13 @@ type deed struct {
 }
 
 type game struct {
-	t     *testing.T
-	r     *rand.Rand
-	seed  uint64
-	clock time.Time
-	n     int
-	story []string
+	copies []*life // for checkAdvice
+	t      *testing.T
+	r      *rand.Rand
+	seed   uint64
+	clock  time.Time
+	n      int
+	story  []string
 }
 
 func (g *game) now() time.Time { g.clock = g.clock.Add(time.Second); return g.clock }
@@ -378,7 +432,7 @@ func TestAnOrdinaryRestoreChangesNothing(t *testing.T) {
 func (g *game) ordinary(l *life, copies []*life) {
 	want := l.picture()
 	for n, c := range copies {
-		if err := g.refuses(c, l); err == errTooOld {
+		if err := g.refuses(c, l); err != nil && g.tooOld(c) {
 			continue
 		} else if err != nil {
 			g.wrong("copy %d is refused: %v", n, err)
@@ -416,7 +470,7 @@ func TestAfterAWrongCopyTheLastDeedCounts(t *testing.T) {
 		some(wrong)
 		g.story = append(g.story, "the late one comes back")
 		if err := g.refuses(late, wrong); err != nil {
-			if err != errTooOld && late.copied.Sub(early.copied) < platform.JournalKept {
+			if !g.tooOld(late) && late.copied.Sub(early.copied) < platform.JournalKept {
 				g.wrong("the right copy is refused: %v", err)
 			}
 			continue
@@ -453,6 +507,7 @@ func TestAnyCopyAfterAnyOther(t *testing.T) {
 	taken, refused := 0, map[bool]int{}
 	defer func() {
 		t.Logf("%d copies were taken, %d were too old, %d refused", taken, refused[true], refused[false])
+		t.Logf("%d refusals said to choose, %d to stay", advised[true], advised[false])
 	}()
 	for seed := range uint64(4 * games) {
 		g, l := newGame(t, seed)
@@ -462,6 +517,7 @@ func TestAnyCopyAfterAnyOther(t *testing.T) {
 				g.act(l)
 			}
 			copies = append(copies, l.copy(g.now()))
+			g.copies = copies
 			g.story = append(g.story, fmt.Sprint("copy ", len(copies)-1))
 			for range g.r.IntN(5) {
 				g.act(l)
@@ -474,7 +530,7 @@ func TestAnyCopyAfterAnyOther(t *testing.T) {
 				l = g.again(copies[n], nil)
 			case 1:
 				if err := g.refuses(copies[n], l); err != nil {
-					refused[err == errTooOld]++
+					refused[g.tooOld(copies[n])]++
 					continue
 				}
 				taken++
