@@ -6,11 +6,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const app = pathToFileURL(`${process.env.APP}/src/`).href;
 const code = {
-  'made:sha2': "import { createHash } from 'node:crypto'; export const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest());",
+  'made:sha2': "import { createHash } from 'node:crypto'; export const sha256 = (b) => new Uint8Array(createHash('sha256').update(b).digest()); sha256.create = () => { const h = createHash('sha256'), me = { update: (b) => { h.update(b); return me; }, digest: () => new Uint8Array(h.digest()) }; return me; };",
   'made:hkdf': "import { hkdfSync } from 'node:crypto'; export const hkdf = (_, key, salt, info, n) => new Uint8Array(hkdfSync('sha256', key, salt ?? new Uint8Array(), info, n));",
-  'made:dates': "export const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);",
+  'made:dates': "const at = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); export const shiftDay = at; export const addDays = at; export const toDay = (d) => d.toISOString().slice(0, 10); export const fromDay = (d) => new Date(d + 'T00:00:00Z'); export const today = () => toDay(new Date());",
 };
-const instead = [['@noble/hashes/sha2', 'made:sha2'], ['@noble/hashes/hkdf', 'made:hkdf'], ['@/features/rhythm/dates', 'made:dates']];
+const instead = [['@noble/hashes/sha2', 'made:sha2'], ['@noble/hashes/hkdf', 'made:hkdf'], ['@/features/shared/dates', 'made:dates']];
 const module = (source) => ({ format: 'module', source, shortCircuit: true });
 
 registerHooks({
