@@ -779,7 +779,7 @@ func TestAThirdRestoreMuchLater(t *testing.T) {
 	right.edit(`UPDATE platform.earlier_life SET joined = joined + interval '2 days' WHERE generation = (SELECT joined_with FROM platform.meta)`)
 	right.edit(`UPDATE platform.meta SET began = began + interval '2 days'`)
 	third.edit(`UPDATE platform.meta SET copied_at = copied_at + interval '2 days'`)
-	if _, err = third.playBack(right, false); err == nil || !strings.Contains(err.Error(), "The present database knows all that this copy knows") {
+	if _, err = third.playBack(right, false); err == nil || !strings.Contains(err.Error(), "Entries may be only in the copy") {
 		t.Fatal("it doesn't see what the journal has forgotten: ", err)
 	}
 	// A copy of the present life is an ordinary one.
@@ -810,7 +810,7 @@ func TestAVeryOldCopyByMistake(t *testing.T) {
 	must(t, err)
 	right := putInto(t, lastNight)
 	_, err = right.playBack(wrong, false)
-	if err == nil || !strings.Contains(err.Error(), "PRESENT_DATABASE_URL=lost") || strings.Contains(err.Error(), "knows all that") {
+	if err == nil || !strings.Contains(err.Error(), "PRESENT_DATABASE_URL=lost") || strings.Contains(err.Error(), "Stay with the present one, or") {
 		t.Fatal("it gives the wrong advice: ", err)
 	}
 	t.Log(err)
@@ -1000,7 +1000,7 @@ func TestACopyDoesNotShowWhoSavedFirst(t *testing.T) {
 			t.Errorf("%s: %d rows, in the order in which they were saved", name, len(keys))
 		}
 	}
-	for _, name := range []string{"vault.transfer", "vault.next", "vault.next_record", "vault.aside", "vault.aside_record", "accounts.session", "accounts.code"} {
+	for _, name := range []string{"vault.transfer", "vault.next", "vault.next_record", "vault.aside", "vault.aside_record", "accounts.session", "accounts.code", "accounts.newcomer"} {
 		if len(rows[name]) != 0 {
 			t.Error(name, "is in the copy")
 		}

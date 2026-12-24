@@ -148,7 +148,7 @@ The one just before the present key comes back at once, beside what is there. An
 
 **Some copies are refused,** because the journal goes back only 8 days and deleted accounts could come back without a word. An ordinary copy of the last 7 days never is. Nothing is changed then, and the command says one of two things:
 
-- **"Stay with it, or take a copy that was made after …"** The copy is too old, or from a time when a wrong copy was in use. The present database knows of every deletion, password and key that this copy knows of, so staying is right. Any copy from after that day will do.
+- **"Stay with the present one, or take a copy that was made after …"** The copy is too old, or from a time when a wrong copy was in use. The present database knows of every deletion, password and key that this copy knows of, so staying is right. Any copy from after that day will do.
 - **"One of the two has to be chosen."** Each knows something that the other doesn't, for example because a copy that somebody kept for weeks was brought back by mistake. If the present database is the wrong one, begin again with an empty database and `PRESENT_DATABASE_URL=lost`. Then only the copy counts, and what people did from the day it names on is undone. Tell them: their addresses are in the present database, so read them there before you delete it. If the present database is the right one, stay with it.
 
 **A refused copy can still hold entries that are nowhere else.** After a wrong copy, entries come back from the phones. Somebody whose phone is gone has theirs only in the right copy.

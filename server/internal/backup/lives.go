@@ -193,14 +193,15 @@ So one of the two has to be chosen:
   deleted accounts and new passwords too, and you should tell them.
 - If not, stay with the present database`, day(missing), day(undone), day(undone))
 	}
-	// The present one knows all that the copy knows, and more. A copy of it from its own time can always be joined.
+	// The present one knows everything that people did and the copy knows of, and more. That isn't about entries. A copy of it from its own time can always be joined.
 	after := there.began
 	if after.Before(kept) {
 		after = kept
 	}
 	return fmt.Errorf(`stopped, and nothing is changed. This copy doesn't know what people did from %s on, and that is
 longer ago than the journal goes back (8 days). Deleted accounts and old passwords could come back without a word.
-The present database knows all that this copy knows. Stay with it, or take a copy that was made after %s`, day(undone), day(after))
+The present database knows all deletions, passwords and keys that this copy knows. Entries may be only in the copy, if
+somebody's phone is gone: see the README. Stay with the present one, or take a copy that was made after %s`, day(undone), day(after))
 }
 
 func day(t time.Time) string { return t.UTC().Format("2 January at 15:04 UTC") }
