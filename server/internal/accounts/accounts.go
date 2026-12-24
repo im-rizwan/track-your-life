@@ -55,7 +55,7 @@ func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platfo
 		cfg: cfg, db: db, log: log, limits: limits, codes: codes, vault: vault,
 		gate:   newGate(cfg.PasswordChecks),
 		tokens: tokens{access: []byte(cfg.JWTSecret), refresh: []byte(cfg.RefreshSecret), accessTTL: cfg.AccessTTL, refreshTTL: cfg.RefreshTTL},
-		spare:  HashPassword("not-a-real-password"),
+		spare:  HashPassword(newNumber()), // of a password that nobody knows
 	}
 }
 

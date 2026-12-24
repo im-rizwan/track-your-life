@@ -271,8 +271,8 @@ const (
 
 type storedCode struct{ id, newEmail string }
 
-// replaceCode stores a new code and makes earlier ones for the same purpose useless. For an account
-// that doesn't exist ("") it does the same work and stores nothing.
+// replaceCode stores a new code and makes earlier ones for the same purpose useless. If the account is gone meanwhile,
+// it stores nothing.
 func replaceCode(ctx context.Context, db database, userID, purpose, hash, newEmail string) error {
 	at := now()
 	if _, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $3 WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`, userID, purpose, at); err != nil {

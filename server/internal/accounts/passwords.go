@@ -76,6 +76,21 @@ func (g *gate) hash(ctx context.Context, plain string) (string, error) {
 	return HashPassword(plain), nil
 }
 
+// signIn compares a password with an account's and, if it isn't that one, gives what a sign-up with it has stored. Both
+// are done in one turn: with two, somebody could send many guesses at once and have all of them compared with the
+// account before the first wrong one is counted.
+func (g *gate) signIn(ctx context.Context, hash string, salt []byte, plain string) (right bool, signUp string, err error) {
+	leave, err := g.enter(ctx)
+	if err != nil {
+		return false, "", err
+	}
+	defer leave()
+	if right, err = checkPassword(hash, plain); err != nil || right {
+		return right, "", err
+	}
+	return false, hashPassword(plain, salt), nil
+}
+
 // hashWith is for a salt that is chosen already.
 func (g *gate) hashWith(ctx context.Context, salt []byte, plain string) (string, error) {
 	leave, err := g.enter(ctx)

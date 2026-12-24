@@ -175,6 +175,168 @@ func TestAStrangerWithPatience(t *testing.T) {
 	}
 }
 
+// The time an answer takes may tell no more than its words. Here every row that is written costs 80 ms, except those
+// that count requests, so that one more or less shows. With a database across a network it does. Checking a password takes
+// so long that 80 ms could get lost in it, so for those the rows are counted.
+func TestAStrangerWithAWatch(t *testing.T) {
+	w := start(t)
+	stranger := w.person()
+	w.sql(`CREATE SEQUENCE public.written; GRANT USAGE ON SEQUENCE public.written TO PUBLIC`)
+	w.sql(`CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('public.written'), pg_sleep(0.08); RETURN NULL; END $$`)
+	w.sql(`DO $$ DECLARE x regclass; BEGIN
+		FOR x IN SELECT oid FROM pg_class WHERE relkind = 'r' AND relname <> 'rate_limit' AND relnamespace IN ('accounts'::regnamespace, 'mail'::regnamespace, 'platform'::regnamespace, 'vault'::regnamespace) LOOP
+			EXECUTE format('CREATE TRIGGER slow AFTER INSERT OR UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION public.slow()', x);
+		END LOOP; END $$`)
+	quickly := func(text string, args ...any) { // without the waiting
+		w.sql(`SET session_replication_role = replica`)
+		w.sql(text, args...)
+		w.sql(`SET session_replication_role = DEFAULT`)
+	}
+	post := func(path string, body object) func() *answer {
+		return func() *answer { return w.send("POST", "/api/v1/auth/"+path, body, nil) }
+	}
+	change := func(email string) func() *answer {
+		return func() *answer {
+			return stranger.send("POST", "/api/v1/users/email/request", object{"newEmail": email, "password": goodPassword})
+		}
+	}
+	number := func(email string) string {
+		n, _ := w.signUp(email, strangers)
+		return n
+	}
+	change("first@example.com")().is(200) // every later one ends the code of the one before
+	kinds := []string{"nobody", "an account", "somebody else's sign-up"}
+	address := func(kind string) string {
+		email := "w" + short() + "@example.com"
+		switch kind {
+		case "an account":
+			quickly(`UPDATE accounts.account SET email = $1 WHERE id = $2`, email, w.person().id)
+		case "somebody else's sign-up":
+			w.signUp(email, goodPassword)
+		}
+		return email
+	}
+	for name, prepare := range map[string]func(email string) func() *answer{
+		"forgot-password":  func(e string) func() *answer { return post("forgot-password", object{"email": e}) },
+		"resend-reset-otp": func(e string) func() *answer { return post("resend-reset-otp", object{"email": e}) },
+		"email/request":    change,
+		"register":         func(e string) func() *answer { return post("register", object{"email": e, "password": strangers}) },
+		"login":            func(e string) func() *answer { return post("login", object{"email": e, "password": strangers}) },
+		"login after signing up": func(e string) func() *answer {
+			number(e)
+			return post("login", object{"email": e, "password": strangers})
+		},
+		"the fifth login": func(e string) func() *answer {
+			for range 4 {
+				w.login(e, "Wrong@12345").is(401, "INVALID_CREDENTIALS")
+			}
+			return post("login", object{"email": e, "password": strangers})
+		},
+		"verify-email": func(e string) func() *answer {
+			return post("verify-email", object{"email": e, "signUp": number(e), "otp": "123456"})
+		},
+		"resend-verification": func(e string) func() *answer {
+			return post("resend-verification", object{"email": e, "signUp": number(e)})
+		},
+		"verify-reset-otp": func(e string) func() *answer {
+			return post("verify-reset-otp", object{"email": e, "otp": "123456"})
+		},
+		"reset-password": func(e string) func() *answer {
+			return post("reset-password", object{"email": e, "otp": "123456", "newPassword": strangers})
+		},
+	} {
+		took, rows := map[string]time.Duration{}, map[string]int{}
+		for _, kind := range kinds {
+			best := time.Hour // of three, because a computer sometimes does something else
+			for range 3 {
+				ask := prepare(address(kind))
+				w.app.Settle()
+				quickly(`DELETE FROM platform.rate_limit`)
+				w.sql(`ALTER SEQUENCE public.written RESTART`)
+				began := time.Now()
+				a := ask()
+				best = min(best, time.Since(began))
+				if a.status >= 500 || a.status == 429 {
+					t.Fatal(name, a.raw)
+				}
+				w.app.Settle()
+				rows[kind] = one[int](w, `SELECT nextval('public.written')::int - 1`)
+			}
+			took[kind] = best.Round(time.Millisecond)
+		}
+		for _, kind := range kinds {
+			different := (took[kind] - took["nobody"]).Abs() > 40*time.Millisecond
+			if name == "register" || name == "email/request" || strings.Contains(name, "login") {
+				different = rows[kind] != rows["nobody"]
+			}
+			if different {
+				t.Errorf("%s takes longer or shorter for some: %v, rows %v", name, took, rows)
+				break
+			}
+		}
+	}
+}
+
+// Every password that is tried counts, for every address: also one that was hidden in a sign-up, where the answer is
+// EMAIL_NOT_VERIFIED instead of a sign-in. Otherwise a stranger could try as many as they can sign up with.
+func TestEveryGuessCounts(t *testing.T) {
+	w := start(t)
+	owner := w.person()
+	for _, email := range []string{owner.email, "nobody_" + short() + "@example.com"} {
+		for i := range 5 {
+			guess := fmt.Sprintf("Guess%d@123", i)
+			w.signUp(email, guess)
+			w.login(email, guess).is(401, "EMAIL_NOT_VERIFIED")
+		}
+		w.signUp(email, "Guess6@123")
+		w.login(email, "Guess6@123").is(401, "PASSWORD_RESET_REQUIRED")
+		w.login(email, goodPassword).is(401, "PASSWORD_RESET_REQUIRED")
+	}
+	// Whoever closed the app while signing up has five tries, and what they were given last still works after the sixth.
+	email := "on_" + short() + "@example.com"
+	number, code := w.signUp(email, goodPassword)
+	for range 5 {
+		number = w.login(email, goodPassword).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"].(string)
+	}
+	w.login(email, goodPassword).is(401, "PASSWORD_RESET_REQUIRED")
+	w.confirm(email, number, code).is(200)
+
+	// Thirty at once, and the right one last. It is compared only after the ones before it were counted.
+	for range 5 {
+		p := w.person()
+		w.sql(`DELETE FROM platform.rate_limit`)
+		together(30, func(i int) {
+			password := strangers
+			if i == 29 {
+				time.Sleep(150 * time.Millisecond)
+				password = goodPassword
+			}
+			w.send("POST", "/api/v1/auth/login", object{"email": p.email, "password": password}, nil).is(401)
+		})
+	}
+}
+
+// Asking for one address ends the code for the one before, also when the second has an account. Otherwise the first code,
+// which still works or doesn't, tells about the second address.
+func TestAskingForTwoAddresses(t *testing.T) {
+	w := start(t)
+	ask := func(p *person, email string) {
+		w.sql(`DELETE FROM platform.rate_limit`)
+		p.send("POST", "/api/v1/users/email/request", object{"newEmail": email, "password": goodPassword}).is(200)
+	}
+	known := w.person()
+	for _, second := range []string{known.email, "nobody_" + short() + "@example.com"} {
+		stranger, own := w.person(), "own_"+short()+"@example.com"
+		ask(stranger, own)
+		ask(stranger, second)
+		stranger.send("POST", "/api/v1/users/email/confirm", object{"otp": w.mail.to(own)[0].Code}).is(422)
+	}
+	// The address that is taken is told so, without a code.
+	if l := w.mail.to(known.email); len(l) != 1 || l[0].Code != "" {
+		t.Fatal(l)
+	}
+}
+
 func (w *world) auth(path string, body object) *answer {
 	w.t.Helper()
 	w.sql(`DELETE FROM platform.rate_limit`)

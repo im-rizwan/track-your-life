@@ -58,34 +58,19 @@ func (s *Service) send(ctx context.Context, to, code, purpose string) error {
 	return nil
 }
 
-// sendAfterwards sends once the answer has gone out. Whoever waits for the answer can't tell from
-// the time it takes, or from a failure, whether an email was sent at all.
-func (s *Service) sendAfterwards(ctx context.Context, to, code, purpose string) error {
+// afterwards does something once the answer has gone out. Whatever depends on whether there is an account belongs here:
+// whoever waits for the answer can't tell from the time it takes, or from a failure, that a code was stored or sent.
+func (s *Service) afterwards(ctx context.Context, do func(ctx context.Context) error) {
 	s.pending.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_ = s.send(ctx, to, code, purpose) // already logged
+		if err := do(ctx); err != nil {
+			s.log.Error("a code that was asked for did not go out", "why", platform.SafeError(err))
+		}
 	})
-	return nil
 }
 
 func errCode() error { return platform.Invalid("", "Invalid or expired OTP") }
-
-// issueQuietly makes a code for a new password. If there is no account, it does the same work, and stores
-// and sends nothing.
-func (s *Service) issueQuietly(ctx context.Context, user *User, purpose string) error {
-	code, id := newCode(), ""
-	if user != nil {
-		id = user.ID
-	}
-	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		return replaceCode(ctx, tx, id, purpose, s.storable(id, purpose, code), "")
-	})
-	if err != nil || user == nil {
-		return err
-	}
-	return s.sendAfterwards(ctx, user.Email, code, purpose)
-}
 
 // resendVerification sends another code for one sign-up. Its number shows that it's the one who began it.
 func (s *Service) resendVerification(c *call) error {
@@ -110,9 +95,7 @@ func (s *Service) resendVerification(c *call) error {
 		if err := recodeNewcomer(ctx, s.db, n.id, s.storable(n.id, forVerifying, code)); err != nil {
 			return err
 		}
-		if err := s.sendToNewcomer(ctx, email, code, s.sendAfterwards); err != nil {
-			return err
-		}
+		s.afterwards(ctx, func(ctx context.Context) error { return s.sendToNewcomer(ctx, email, code) })
 	}
 	return platform.OK(c.w, map[string]string{"message": "If the email exists and is not verified, a new verification code has been sent."}, "Verification code sent")
 }
@@ -131,13 +114,13 @@ func (s *Service) forgotPassword(message string) handler {
 		if err := s.codes.Take(c.ctx(), forReset); err != nil {
 			return err
 		}
-		user, err := userByEmail(c.ctx(), s.db, email)
-		if err != nil {
-			return err
-		}
-		if err := s.issueQuietly(c.ctx(), user, forReset); err != nil {
-			return err
-		}
+		s.afterwards(c.ctx(), func(ctx context.Context) error {
+			user, err := userByEmail(ctx, s.db, email)
+			if err != nil || user == nil {
+				return err
+			}
+			return s.issue(ctx, user.ID, user.Email, forReset)
+		})
 		return platform.OK(c.w, map[string]string{"message": message}, "Password reset code sent")
 	}
 }
@@ -389,19 +372,20 @@ func (s *Service) askToChangeEmail(c *call) error {
 	if err := s.codes.Take(ctx, forChange); err != nil {
 		return err
 	}
-	// Anyone can make an account and ask here about other addresses. So this too answers the same for
-	// all, and the address itself is told.
+	// Anyone can make an account and ask here about other addresses. So this too does and answers the same for
+	// all: a code is stored, which ends the one before, and only the address itself is told that it's taken.
 	other, err := userByEmail(ctx, s.db, email)
 	if err != nil {
 		return err
 	}
+	code, err := s.newStoredCode(ctx, c.user.ID, forChange, email)
+	if err != nil {
+		return err
+	}
 	if other != nil {
-		if err := s.issueNothing(ctx, forChange); err != nil {
-			return err
-		}
 		err = s.send(ctx, email, "", alreadyTaken)
 	} else {
-		err = s.issue(ctx, c.user.ID, email, forChange, email)
+		err = s.send(ctx, email, code, forChange)
 	}
 	if err != nil {
 		return err
@@ -411,19 +395,17 @@ func (s *Service) askToChangeEmail(c *call) error {
 
 func errEmailTaken() error { return platform.Conflict("", "Email already in use") }
 
-// issueNothing does the work of making a code and stores none.
-func (s *Service) issueNothing(ctx context.Context, purpose string) error {
-	return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		return replaceCode(ctx, tx, "", purpose, s.storable("", purpose, newCode()), "")
+// newStoredCode makes and stores a code. It takes the place of an earlier one for the same purpose.
+func (s *Service) newStoredCode(ctx context.Context, userID, purpose, newEmail string) (code string, err error) {
+	code = newCode()
+	return code, platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		return replaceCode(ctx, tx, userID, purpose, s.storable(userID, purpose, code), newEmail)
 	})
 }
 
-// issue makes, stores and sends a code for someone signed in, and says so when it can't be sent.
-func (s *Service) issue(ctx context.Context, userID, to, purpose, newEmail string) error {
-	code := newCode()
-	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		return replaceCode(ctx, tx, userID, purpose, s.storable(userID, purpose, code), newEmail)
-	})
+// issue makes, stores and sends a code to the address of the account.
+func (s *Service) issue(ctx context.Context, userID, to, purpose string) error {
+	code, err := s.newStoredCode(ctx, userID, purpose, "")
 	if err != nil {
 		return err
 	}
@@ -519,7 +501,7 @@ func (s *Service) askToDelete(c *call) error {
 	if err := s.codes.Take(ctx, forDeletion); err != nil {
 		return err
 	}
-	if err := s.issue(ctx, c.user.ID, c.user.Email, forDeletion, ""); err != nil {
+	if err := s.issue(ctx, c.user.ID, c.user.Email, forDeletion); err != nil {
 		return err
 	}
 	return platform.OK(c.w, map[string]string{

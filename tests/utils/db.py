@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import os
+import time
 
 import psycopg2
 
@@ -15,6 +16,12 @@ def _go_sign_up(user_email: str, purpose: str) -> bytes | None:
     return hmac.new(os.environ["JWT_SECRET"].encode(), f"newcomer\n{user_email.lower()}".encode(), hashlib.sha256).digest()
 
 
+def _wait_for_reset_code(purpose: str) -> None:
+    """The Go server makes the code for a new password after it has answered, so that its time tells nothing."""
+    if os.environ.get("TEST_GO_SERVER") and purpose == "PASSWORD_RESET":
+        time.sleep(0.2)
+
+
 def get_db_connection(dsn: str):
     """Create a psycopg2 connection from a DATABASE_URL."""
     return psycopg2.connect(dsn)
@@ -22,6 +29,7 @@ def get_db_connection(dsn: str):
 
 def get_latest_otp(db_conn, user_email: str, purpose: str) -> str | None:
     """Read the latest unused OTP from the OtpToken table for a given user+purpose."""
+    _wait_for_reset_code(purpose)
     cursor = db_conn.cursor()
     if address := _go_sign_up(user_email, purpose):
         cursor.execute("SELECT code_hash FROM accounts.newcomer WHERE address_hash = %s AND code_until > now() ORDER BY created_at DESC LIMIT 1", (address,))
@@ -42,6 +50,7 @@ def get_latest_otp(db_conn, user_email: str, purpose: str) -> str | None:
 
 def expire_otp(db_conn, user_email: str, purpose: str) -> int:
     """Backdate all unused OTPs for a user+purpose so they're expired. Returns row count."""
+    _wait_for_reset_code(purpose)
     cursor = db_conn.cursor()
     if address := _go_sign_up(user_email, purpose):
         cursor.execute("UPDATE accounts.newcomer SET code_until = now() - interval '1 minute' WHERE address_hash = %s", (address,))

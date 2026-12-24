@@ -58,7 +58,7 @@ func (s *Service) register(c *call) error {
 	if err := addNewcomer(ctx, s.db, newcomer{id, hash}, s.addressHash(email), hashToken(number), s.storable(id, forVerifying, code)); err != nil {
 		return err
 	}
-	if err := s.sendToNewcomer(ctx, email, code, s.send); err != nil {
+	if err := s.sendToNewcomer(ctx, email, code); err != nil {
 		return err
 	}
 	return platform.Answer(c.w, http.StatusCreated, map[string]string{
@@ -67,15 +67,15 @@ func (s *Service) register(c *call) error {
 }
 
 // sendToNewcomer sends the code, or, to an address that has an account, that it has one. Only here does it matter.
-func (s *Service) sendToNewcomer(ctx context.Context, email, code string, send func(ctx context.Context, to, code, purpose string) error) error {
+func (s *Service) sendToNewcomer(ctx context.Context, email, code string) error {
 	user, err := userByEmail(ctx, s.db, email)
 	if err != nil {
 		return err
 	}
 	if user != nil {
-		return send(ctx, email, "", alreadyThere)
+		return s.send(ctx, email, "", alreadyThere)
 	}
-	return send(ctx, email, code, forVerifying)
+	return s.send(ctx, email, code, forVerifying)
 }
 
 // What is kept of a newcomer's address, and the salt of their password. All sign-ups with one address have the
@@ -105,39 +105,20 @@ func (s *Service) login(c *call) error {
 		hash = user.password
 	}
 
-	if n, err := failures(ctx, s.db, who); err != nil {
+	if err := s.mayTry(ctx, who); err != nil {
 		return err
-	} else if n >= mostFailures {
-		return errProveByEmail()
 	}
-	right, err := s.gate.matches(ctx, hash, password)
+	right, signUp, err := s.gate.signIn(ctx, hash, s.saltOf(email), password)
 	if err != nil {
 		return err
 	}
-	number := ""
-	if user == nil || !right {
-		if number, err = s.goOnSigningUp(ctx, email, password); err != nil {
-			return err
-		}
-		if number == "" {
-			return s.wrongPassword(c, who)
-		}
-	}
 	// Someone may send many guesses at the same moment, all counted as "no failures yet" above. Only
 	// a few are checked at a time, so by now the wrong ones are counted: look again.
-	if n, err := failures(ctx, s.db, who); err != nil {
+	if err := s.mayTry(ctx, who); err != nil {
 		return err
-	} else if n >= mostFailures {
-		return errProveByEmail()
 	}
-	if number != "" {
-		p := platform.Unauthorized("EMAIL_NOT_VERIFIED", "Please verify your email first")
-		p.Facts = map[string]any{"signUp": number}
-		return p
-	}
-	// Only someone who knows the password may learn this about the account.
-	if !user.IsActive {
-		return errDeactivated()
+	if user == nil || !right || !user.IsActive {
+		return s.notSignedIn(ctx, who, email, signUp, user != nil && right)
 	}
 	if err := noteSignIn(ctx, s.db, user.ID); err != nil {
 		return err
@@ -149,36 +130,38 @@ func (s *Service) login(c *call) error {
 	return platform.OK(c.w, signedInAnswer{user, tokens}, "Login successful")
 }
 
-// goOnSigningUp gives someone who closed the app while signing up a number again, or "" if this isn't the password of
-// any sign-up with this address. The number belongs to that password, so a stranger's sign-up gets nothing from it.
-// It doesn't look whether there is an account: that would be the answer to a stranger's question.
-func (s *Service) goOnSigningUp(ctx context.Context, email, password string) (number string, err error) {
-	hash, err := s.gate.hashWith(ctx, s.saltOf(email), password)
-	if err != nil {
-		return "", err
+func (s *Service) mayTry(ctx context.Context, who string) error {
+	n, err := failures(ctx, s.db, who)
+	if err == nil && n >= mostFailures {
+		return errProveByEmail()
 	}
-	number = newNumber()
-	if found, err := renumberNewcomer(ctx, s.db, s.addressHash(email), hash, hashToken(number)); err != nil || !found {
-		return "", err
-	}
-	return number, nil
+	return err
 }
 
-// wrongPassword counts a failure, for an unknown email too. A right password doesn't take the count away: somebody
-// else's next wrong one would show that the owner was here.
-func (s *Service) wrongPassword(c *call, who string) error {
-	ctx := c.ctx()
+// notSignedIn counts a failure, whatever the reason and for an unknown email too. A password that belongs to a sign-up
+// counts as well: a stranger can sign up with any guess, and would hear here that it isn't the account's. A right
+// password doesn't take the count away: somebody else's next wrong one would show that the owner was here.
+func (s *Service) notSignedIn(ctx context.Context, who, email, signUp string, right bool) error {
 	if err := addFailure(ctx, s.db, who); err != nil {
 		return err
 	}
-	n, err := failures(ctx, s.db, who)
-	if err != nil {
+	if right { // only someone who knows the password may learn this about the account
+		return errDeactivated()
+	}
+	// Someone who closed the app while signing up gets a number again. It belongs to that password, so a stranger's
+	// sign-up gets nothing from it. Whether there is an account isn't looked at: that would answer a stranger's question.
+	number := newNumber()
+	if found, err := renumberNewcomer(ctx, s.db, s.addressHash(email), signUp, hashToken(number)); err != nil {
+		return err
+	} else if found {
+		p := platform.Unauthorized("EMAIL_NOT_VERIFIED", "Please verify your email first")
+		p.Facts = map[string]any{"signUp": number}
+		return p
+	}
+	if err := s.mayTry(ctx, who); err != nil { // the fifth one hears it at once
 		return err
 	}
-	if n < mostFailures {
-		return platform.Unauthorized("INVALID_CREDENTIALS", "Invalid email or password")
-	}
-	return errProveByEmail()
+	return platform.Unauthorized("INVALID_CREDENTIALS", "Invalid email or password")
 }
 
 func errDeactivated() error {
