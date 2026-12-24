@@ -46,7 +46,7 @@ func (s *Service) keyed(what, text string) []byte {
 
 // findCode looks for a code that still works. It doesn't use it up.
 func (s *Service) findCode(ctx context.Context, userID, code, purpose string) (*storedCode, error) {
-	return codeByHash(ctx, s.db, userID, purpose, s.storable(userID, purpose, code), nil)
+	return codeByHash(ctx, s.db, userID, purpose, s.storable(userID, purpose, code))
 }
 
 func (s *Service) send(ctx context.Context, to, code, purpose string) error {
@@ -60,12 +60,13 @@ func (s *Service) send(ctx context.Context, to, code, purpose string) error {
 
 // sendAfterwards sends once the answer has gone out. Whoever waits for the answer can't tell from
 // the time it takes, or from a failure, whether an email was sent at all.
-func (s *Service) sendAfterwards(ctx context.Context, to, code, purpose string) {
+func (s *Service) sendAfterwards(ctx context.Context, to, code, purpose string) error {
 	s.pending.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		_ = s.send(ctx, to, code, purpose) // already logged
 	})
+	return nil
 }
 
 func errCode() error { return platform.Invalid("", "Invalid or expired OTP") }
@@ -83,8 +84,7 @@ func (s *Service) issueQuietly(ctx context.Context, user *User, purpose string) 
 	if err != nil || user == nil {
 		return err
 	}
-	s.sendAfterwards(ctx, user.Email, code, purpose)
-	return nil
+	return s.sendAfterwards(ctx, user.Email, code, purpose)
 }
 
 // resendVerification sends another code for one sign-up. Its number shows that it's the one who began it.
@@ -101,21 +101,18 @@ func (s *Service) resendVerification(c *call) error {
 	if err := s.codes.Take(ctx, forVerifying); err != nil {
 		return err
 	}
-	user, err := userBySignUp(ctx, s.db, email, number)
+	n, err := newcomerByNumber(ctx, s.db, s.addressHash(email), hashToken(number))
 	if err != nil {
 		return err
 	}
-	code, id := newCode(), ""
-	if user != nil {
-		id = user.ID
-	}
-	if err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		return replaceSignUpCode(ctx, tx, id, s.storable(id, forVerifying, code), hashToken(number))
-	}); err != nil {
-		return err
-	}
-	if user != nil {
-		s.sendAfterwards(ctx, email, code, forVerifying)
+	if n != nil {
+		code := newCode()
+		if err := recodeNewcomer(ctx, s.db, n.id, s.storable(n.id, forVerifying, code)); err != nil {
+			return err
+		}
+		if err := s.sendToNewcomer(ctx, email, code, s.sendAfterwards); err != nil {
+			return err
+		}
 	}
 	return platform.OK(c.w, map[string]string{"message": "If the email exists and is not verified, a new verification code has been sent."}, "Verification code sent")
 }
@@ -155,8 +152,8 @@ func (s *Service) emailAndCode(c *call) (email, code string, err error) {
 	return email, code, f.Problem()
 }
 
-// verifyEmail needs the code from the mailbox and the number of the sign-up. Then the password of that very
-// sign-up goes on the account. With the code alone, a stranger who signed up with the same address a moment
+// verifyEmail makes the account. It needs the code from the mailbox and the number of the sign-up, and the password of
+// that very sign-up goes on the account. With the code alone, a stranger who signed up with the same address a moment
 // later would get their own password confirmed by its owner.
 func (s *Service) verifyEmail(c *call) error {
 	f, err := platform.ReadFields(c.body)
@@ -168,35 +165,24 @@ func (s *Service) verifyEmail(c *call) error {
 		return err
 	}
 	ctx := c.ctx()
-	user, err := userBySignUp(ctx, s.db, email, number)
+	n, err := newcomerByNumber(ctx, s.db, s.addressHash(email), hashToken(number))
 	if err != nil {
 		return err
 	}
-	id := ""
-	if user != nil {
-		id = user.ID
-	}
-	found, err := codeByHash(ctx, s.db, id, forVerifying, s.storable(id, forVerifying, code), hashToken(number))
-	if err != nil {
-		return err
-	}
-	if user == nil || found == nil {
+	if n == nil {
 		return errCode()
 	}
 	var answer signedInAnswer
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := lockUserByEmail(ctx, tx, email); err != nil { // before the code, as in register
-			return err
-		}
-		if won, err := useCode(ctx, tx, found.id); err != nil {
+		if won, err := useNewcomer(ctx, tx, n.id, s.storable(n.id, forVerifying, code)); err != nil {
 			return err
 		} else if !won {
 			return errCode()
 		}
-		if answer.User, err = finishSignUp(ctx, tx, user.ID, hashToken(number)); err != nil {
+		if answer.User, err = addUser(ctx, tx, email, n.password); err != nil {
 			return err
 		}
-		if answer.User == nil { // confirmed or deleted a moment ago
+		if answer.User == nil { // there is an account with this address
 			return errCode()
 		}
 		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
@@ -291,9 +277,6 @@ func (s *Service) resetPassword(c *call) error {
 		}
 		if answer.User == nil { // the same token twice at the same moment
 			return errResetToken()
-		}
-		if err := forgetFailures(ctx, tx, user.ID); err != nil {
-			return err
 		}
 		answer.Tokens, err = s.startSessionWithPassword(ctx, tx, answer.User, platform.Meta(c.r))
 		return err

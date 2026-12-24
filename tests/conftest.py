@@ -125,6 +125,7 @@ def db_connection(postgres_container, test_env):
 def _go_server(env: dict):
     """Start the Go server on an empty database."""
     env = {**env, "MODE": "test"}
+    os.environ["JWT_SECRET"] = env["JWT_SECRET"]  # utils/db.py finds a sign-up's code with it
     subprocess.run([os.environ["TEST_GO_MIGRATE"]], env=env, check=True)
     # These tests look codes up under the names that the Node.js server's tables have.
     with psycopg2.connect(env["DATABASE_URL"]) as conn, conn.cursor() as cur:

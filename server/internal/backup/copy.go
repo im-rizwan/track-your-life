@@ -21,7 +21,7 @@ import (
 // leftOut are tables whose rows are not in a copy: sessions that could be used, codes, keys on their
 // way to another device, counts, keys that are only getting ready, and vaults that were set aside.
 // After a restore everyone signs in again, so nobody misses them.
-var leftOut = []string{`accounts.session`, `accounts.code`, `accounts.sign_up`, `accounts.failed_sign_in`, `platform.rate_limit`, `vault.transfer`,
+var leftOut = []string{`accounts.session`, `accounts.code`, `accounts.sign_up`, `accounts.newcomer`, `accounts.failed_sign_in`, `platform.rate_limit`, `vault.transfer`,
 	`vault.next`, `vault.next_record`, `vault.aside`, `vault.aside_record`}
 
 // inOrder are tables that are put in the order of an index before they are copied. pg_dump writes rows

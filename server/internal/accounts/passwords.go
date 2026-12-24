@@ -76,10 +76,24 @@ func (g *gate) hash(ctx context.Context, plain string) (string, error) {
 	return HashPassword(plain), nil
 }
 
+// hashWith is for a salt that is chosen already.
+func (g *gate) hashWith(ctx context.Context, salt []byte, plain string) (string, error) {
+	leave, err := g.enter(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer leave()
+	return hashPassword(plain, salt), nil
+}
+
 // HashPassword is also used by the tests, to make accounts.
 func HashPassword(plain string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
+	return hashPassword(plain, salt)
+}
+
+func hashPassword(plain string, salt []byte) string {
 	sum := argon2.IDKey([]byte(plain), salt, hashRounds, hashMemory, 1, 32)
 	return fmt.Sprintf(hashShape, hashMemory, hashRounds, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(sum))
 }

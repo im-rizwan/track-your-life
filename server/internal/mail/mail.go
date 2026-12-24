@@ -91,7 +91,7 @@ func (n notice) words() (subject, text string, err error) {
 			fmt.Sprintf("The email address on your Muhasabah account was changed%s. If this was you, no action is needed. If it wasn't, your account may have been accessed by someone else.", maskedTo(n.present)), nil
 	case "account_deleted":
 		return "Account Deleted - Muhasabah",
-			"Your Muhasabah account has been successfully deleted. All your data has been removed from our system.", nil
+			"Your account and entries have been removed. The locked backups go within 8 days.", nil
 	case "account_deletion_waiting":
 		return "Your account will be deleted - Muhasabah",
 			fmt.Sprintf("Someone signed in to your Muhasabah account asked to delete it, on a device that doesn't have your key. It will be deleted on %s, with everything in it. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil

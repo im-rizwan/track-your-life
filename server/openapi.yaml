@@ -254,8 +254,9 @@ paths:
             itself: offer to send one, with `POST /v1/auth/forgot-password`, or to wait 15 minutes), `EMAIL_NOT_VERIFIED`
             (route the user to the verify-email screen; `details: { signUp }` is the number for it, in place of the one
             from signing up. A code that was sent already still works. None is sent by this)
-            or `ACCOUNT_DEACTIVATED`. `EMAIL_NOT_VERIFIED` and `ACCOUNT_DEACTIVATED` are only returned when the
-            password is correct.'
+            or `ACCOUNT_DEACTIVATED`. `EMAIL_NOT_VERIFIED` comes with the password of a sign-up of the last 7 days that
+            nobody confirmed, also when the address has an account: that is told by email only.
+            `ACCOUNT_DEACTIVATED` comes only with the account''s own password.'
           content:
             application/json:
               schema:

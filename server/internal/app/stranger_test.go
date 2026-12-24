@@ -3,7 +3,10 @@ package app_test
 import (
 	"fmt"
 	"maps"
+	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,8 +42,8 @@ func TestAStrangerLearnsNothing(t *testing.T) {
 			return stranger.send("POST", "/api/v1/users/email/request", object{"newEmail": e, "password": goodPassword})
 		},
 	} {
-		known, unfinished, unknown := w.person().email, w.person().email, "nobody_"+short()+"@example.com"
-		w.sql(`UPDATE accounts.account SET email_verified = false WHERE email = $1`, unfinished)
+		known, unfinished, unknown := w.person().email, "somebody_"+short()+"@example.com", "nobody_"+short()+"@example.com"
+		w.signUp(unfinished, goodPassword)
 		said := map[string]string{}
 		for _, email := range []string{known, unfinished, unknown} {
 			a := ask(email)
@@ -52,6 +55,122 @@ func TestAStrangerLearnsNothing(t *testing.T) {
 		}
 		if said[known] != said[unknown] || said[unfinished] != said[unknown] {
 			t.Errorf("%s tells who has an account:\n%s\n%s\n%s", name, said[known], said[unfinished], said[unknown])
+		}
+	}
+}
+
+// What a stranger is told may not depend on what is behind an address, nor on what its owner does meanwhile. A random
+// stranger tries everything that needs no mailbox, in any order, with every number they were ever given. The same is
+// done with one address of each kind, and all have to hear the same, word for word.
+func TestAStrangerWithPatience(t *testing.T) {
+	w := start(t)
+	stranger := w.person()
+	reset := func(email string) {
+		w.auth("forgot-password", object{"email": email}).is(200)
+		w.app.Settle()
+		list := w.mail.to(email)
+		w.auth("reset-password", object{"email": email, "otp": list[len(list)-1].Code, "newPassword": "Newer@12345"}).is(200)
+	}
+	kinds := []struct {
+		name    string
+		account bool
+		owner   func(email string, step int) // before each of the stranger's steps
+	}{
+		{"nobody", false, func(string, int) {}},
+		{"an account", true, func(string, int) {}},
+		{"an account whose owner signs in all the time", true, func(e string, step int) {
+			if w.sql(`DELETE FROM platform.rate_limit`); step < 3 { // later the stranger may have locked it
+				w.login(e, goodPassword).is(200)
+			}
+		}},
+		{"an account that gets a new password", true, func(e string, step int) {
+			if step == 7 {
+				reset(e)
+			}
+		}},
+		{"an account that is deleted", true, func(e string, step int) {
+			if step == 7 {
+				w.sql(`SELECT accounts.delete_user(id) FROM accounts.account WHERE email = $1`, e)
+			}
+		}},
+		{"somebody else's sign-up", false, func(e string, step int) {
+			if step == 0 {
+				w.signUp(e, goodPassword)
+			}
+		}},
+		{"somebody who joins", false, func(e string, step int) {
+			if step == 7 {
+				number, code := w.signUp(e, goodPassword)
+				w.confirm(e, number, code).is(200)
+			}
+		}},
+		{"an account that moves to this address", false, func(e string, step int) {
+			if step == 7 {
+				w.sql(`UPDATE accounts.account SET email = $1 WHERE id = $2`, e, w.person().id)
+			}
+		}},
+		{"an account that moves away", true, func(e string, step int) {
+			if step == 7 {
+				w.sql(`UPDATE accounts.account SET email = 'gone_' || email WHERE email = $1`, e)
+			}
+		}},
+	}
+	heard := map[string]int{}                    // which answers came at all
+	seeds, _ := strconv.Atoi(os.Getenv("GAMES")) // GAMES=100 for a long run
+	for seed := range uint64(max(seeds, 3)) {
+		var first []string
+		for _, kind := range kinds {
+			r := rand.New(rand.NewPCG(seed, 1)) // the same steps for each
+			email := "e" + short() + "@example.com"
+			if kind.account {
+				w.sql(`UPDATE accounts.account SET email = $1 WHERE id = $2`, email, w.person().id)
+			}
+			numbers, told := []string{"unknown"}, []string{}
+			for step := range 16 {
+				kind.owner(email, step)
+				number, password := numbers[r.IntN(len(numbers))], []string{strangers, "Another@123", "Third@12345"}[r.IntN(3)]
+				var a *answer
+				var what string
+				switch n := r.IntN(12); n {
+				case 0, 1, 2:
+					what, a = "register "+password, w.auth("register", object{"email": email, "password": password})
+				case 3, 4, 5, 6:
+					what, a = "login "+password, w.auth("login", object{"email": email, "password": password})
+				case 7:
+					what, a = "verify-email", w.confirm(email, number, "123456")
+				case 8:
+					what, a = "resend-verification", w.auth("resend-verification", object{"email": email, "signUp": number})
+				case 9:
+					what, a = "forgot-password", w.auth("forgot-password", object{"email": email})
+				case 10:
+					what, a = "reset-password", w.auth("reset-password", object{"email": email, "otp": "123456", "newPassword": password})
+				case 11:
+					w.sql(`DELETE FROM platform.rate_limit`)
+					what, a = "email/request", stranger.send("POST", "/api/v1/users/email/request", object{"newEmail": email, "password": goodPassword})
+				}
+				for _, facts := range []object{a.data(), a.facts()} {
+					if n, ok := facts["signUp"].(string); ok {
+						a.raw = strings.ReplaceAll(a.raw, n, "NUMBER")
+						numbers = append(numbers, n)
+					}
+				}
+				heard[fmt.Sprint(what, " ", a.status, " ", a.code())]++
+				told = append(told, fmt.Sprint(what, " ", a.status, " ", strings.ReplaceAll(a.raw, email, "EMAIL"), " ", a.header["Content-Length"]))
+			}
+			w.app.Settle()
+			if first == nil {
+				first = told
+			}
+			for i := range told {
+				if told[i] != first[i] {
+					t.Fatalf("seed %d: %s is told something else than %s, after\n%s\n%s\n%s", seed, kind.name, kinds[0].name, strings.Join(told[:i], "\n"), first[i], told[i])
+				}
+			}
+		}
+	}
+	for _, answer := range []string{"register " + strangers + " 201 ", "login " + strangers + " 401 EMAIL_NOT_VERIFIED", "login " + strangers + " 401 INVALID_CREDENTIALS", "login " + strangers + " 401 PASSWORD_RESET_REQUIRED"} {
+		if heard[answer] == 0 {
+			t.Error("this never happened: ", answer, heard)
 		}
 	}
 }
@@ -91,15 +210,27 @@ func TestSigningUpWithAnAddressThatHasAnAccount(t *testing.T) {
 		t.Fatal(l)
 	}
 	w.login(p.email, goodPassword).is(200)
-	w.login(p.email, strangers).is(401, "INVALID_CREDENTIALS")
+	number = w.login(p.email, strangers).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"].(string) // as for any address
 	w.auth("resend-verification", object{"email": p.email, "signUp": number}).is(200)
 	w.app.Settle()
-	if len(w.mail.to(p.email)) != 1 {
+	if l := w.mail.to(p.email); len(l) != 2 || !strings.Contains(l[1].Subject, "already have an account") || l[1].Code != "" {
 		t.Fatal("a code for an account that is confirmed")
 	}
 	p.send("GET", "/api/v2/vault", nil).is(200)
-	if one[int](w, `SELECT (SELECT count(*) FROM accounts.code WHERE user_id = $1) + (SELECT count(*) FROM accounts.sign_up WHERE user_id = $1)`, p.id) != 0 {
-		t.Fatal("something was stored")
+	if one[int](w, `SELECT count(*) FROM accounts.code WHERE user_id = $1`, p.id) != 0 {
+		t.Fatal("something was stored with the account")
+	}
+}
+
+// The locked backups still hold a deleted account for some days, and the email says so.
+func TestTheGoodbyeIsTrue(t *testing.T) {
+	w := start(t)
+	p := w.person()
+	p.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": p.askToDelete()}).is(200)
+	w.sendMail()
+	list := w.mail.to(p.email)
+	if text := list[len(list)-1].Text; !strings.Contains(text, "The locked backups go within 8 days") || strings.Contains(text, "All your data") {
+		t.Fatal(text)
 	}
 }
 
@@ -123,7 +254,7 @@ func TestTwoSignUpsWithOneAddress(t *testing.T) {
 		w.confirm(email, "", code).is(422)
 		w.confirm(email, "unknown", code).is(422)
 		// The stranger can sign in only with their own password, and gets a number that is only good for that.
-		if !strangerFirst {
+		{
 			again := w.login(email, strangers).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"].(string)
 			w.confirm(email, again, code).is(422)
 			w.auth("resend-verification", object{"email": email, "signUp": again}).is(200)
@@ -131,14 +262,21 @@ func TestTwoSignUpsWithOneAddress(t *testing.T) {
 		// None of that took the owner's place.
 		w.confirm(email, own, code).is(200)
 		w.login(email, goodPassword).is(200)
-		w.login(email, strangers).is(401, "INVALID_CREDENTIALS")
+		// Theirs waits on, as if nobody had confirmed the address. It leads nowhere, with the code from the mailbox too.
+		again := w.login(email, strangers).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"].(string)
 		w.confirm(email, theirs, theirCode).is(422)
+		w.auth("resend-verification", object{"email": email, "signUp": again}).is(200)
+		w.confirm(email, again, theirCode).is(422)
+		w.login(email, goodPassword).is(200)
 		if n := one[int](w, `SELECT count(*) FROM accounts.account WHERE email = $1`, email); n != 1 {
 			t.Fatal(name, n, "accounts")
 		}
-		if n := one[int](w, `SELECT count(*) FROM accounts.sign_up`); n != 0 {
-			t.Fatal(name, "a sign-up is left")
+		w.sql(`UPDATE accounts.newcomer SET created_at = created_at - interval '8 days'`)
+		w.runJobs()
+		if n := one[int](w, `SELECT count(*) FROM accounts.newcomer`); n != 0 {
+			t.Fatal(name, "a sign-up is left after a week")
 		}
+		w.login(email, strangers).is(401, "INVALID_CREDENTIALS")
 	}
 }
 
@@ -169,31 +307,26 @@ func TestGoingOnWithASignUp(t *testing.T) {
 	w.confirm(email, number, second).is(200)
 	w.login(email, goodPassword).is(200)
 
-	// After 7 days the sign-up is forgotten, and signing in begins another.
+	// After 7 days the sign-up is forgotten, and they sign up again.
 	email = "late_" + short() + "@example.com"
-	old, _ = w.signUp(email, goodPassword)
-	w.sql(`UPDATE accounts.sign_up SET created_at = created_at - interval '8 days'`)
+	w.signUp(email, goodPassword)
+	w.sql(`UPDATE accounts.newcomer SET created_at = created_at - interval '8 days'`)
 	w.runJobs()
-	number = w.login(email, goodPassword).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"].(string)
-	w.auth("resend-verification", object{"email": email, "signUp": old}).is(200)
-	w.auth("resend-verification", object{"email": email, "signUp": number}).is(200)
-	w.app.Settle()
-	list := w.mail.to(email)
-	if len(list) != 2 {
-		t.Fatal(len(list), "emails")
-	}
-	w.confirm(email, number, list[1].Code).is(200)
+	w.login(email, goodPassword).is(401, "INVALID_CREDENTIALS")
+	number, code = w.signUp(email, goodPassword)
+	w.confirm(email, number, code).is(200)
 
-	// Many at once: one account, no error, and no more than five sign-ups are kept.
+	// Many at once: no error, no account, and none takes another's place.
 	email = "many_" + short() + "@example.com"
+	first, code := w.signUp(email, goodPassword)
 	w.sql(`DELETE FROM platform.rate_limit`)
 	together(5, func(int) {
-		w.send("POST", "/api/v1/auth/register", object{"email": email, "password": goodPassword}, nil).is(201)
+		w.send("POST", "/api/v1/auth/register", object{"email": email, "password": strangers}, nil).is(201)
 	})
-	w.signUp(email, goodPassword)
-	if one[int](w, `SELECT count(*) FROM accounts.account WHERE email = $1`, email) != 1 || one[int](w, `SELECT count(*) FROM accounts.sign_up`) != 5 {
-		t.Fatal("not one account with five sign-ups")
+	if one[int](w, `SELECT count(*) FROM accounts.account WHERE email = $1`, email) != 0 || one[int](w, `SELECT count(*) FROM accounts.newcomer`) != 6 {
+		t.Fatal("not six sign-ups without an account")
 	}
+	w.confirm(email, first, code).is(200)
 }
 
 // Confirming an address and signing up again with it at the same moment. Whoever confirmed it must never
@@ -212,7 +345,7 @@ func TestSigningUpAgainWhileConfirming(t *testing.T) {
 			}
 		})
 		w.login(email, goodPassword).is(200)
-		w.login(email, strangers).is(401, "INVALID_CREDENTIALS")
+		w.login(email, strangers).is(401, "EMAIL_NOT_VERIFIED")
 	}
 }
 
@@ -247,8 +380,8 @@ func TestEmailsLastTheMonth(t *testing.T) {
 	if a := w.auth("register", object{"email": known.email, "password": goodPassword}).is(503, "EMAIL_LIMIT"); a.header.Get("Retry-After") == "" {
 		t.Fatal("no word on when")
 	}
-	if n := one[int](w, `SELECT count(*) FROM accounts.account`); n != 24 {
-		t.Fatal("an account was made that can't be confirmed")
+	if n := one[int](w, `SELECT count(*) FROM accounts.newcomer`); n != 23 {
+		t.Fatal("a sign-up was written down that can't be confirmed")
 	}
 	// A new password can still be had by those who are here. A stranger's request counts the same, or the last
 	// email of a day would tell which addresses have an account.
@@ -331,6 +464,10 @@ func TestWrongPasswordsSendNothing(t *testing.T) {
 	w.app.Settle()
 	code := w.mail.to(p.email)[0].Code
 	w.auth("reset-password", object{"email": p.email, "otp": code, "newPassword": "Newer@12345"}).is(200)
+	// They are signed in now. Other devices wait: were the count taken away, a stranger would see that somebody
+	// with an account did something.
+	w.login(p.email, "Newer@12345").is(401, "PASSWORD_RESET_REQUIRED")
+	w.sql(`UPDATE accounts.failed_sign_in SET attempted_at = attempted_at - interval '16 minutes'`)
 	w.login(p.email, "Newer@12345").is(200)
 	// Whoever waits needs no email.
 	for range 5 {

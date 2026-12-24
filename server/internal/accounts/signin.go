@@ -34,6 +34,9 @@ func newNumber() string {
 
 // register answers the same whether or not the address has an account. An account here says something about
 // a person's religion, so a stranger must not be able to find out. The address itself is told by email.
+//
+// It also does the same: a sign-up is written down for every address, and nothing of an account is touched. So
+// whatever the stranger tries next with this sign-up, there is nothing that could answer differently.
 func (s *Service) register(c *call) error {
 	f, err := platform.ReadFields(c.body)
 	if err != nil {
@@ -47,41 +50,15 @@ func (s *Service) register(c *call) error {
 	if err := s.codes.Take(ctx, forVerifying); err != nil {
 		return err
 	}
-	hash, err := s.gate.hash(ctx, password)
+	hash, err := s.gate.hashWith(ctx, s.saltOf(email), password)
 	if err != nil {
 		return err
 	}
-	code, words, number := newCode(), forVerifying, newNumber()
-	signUp := func(tx pgx.Tx) error {
-		// Under a lock: someone may confirm the address at this moment.
-		user, err := lockUserByEmail(ctx, tx, email)
-		if err != nil {
-			return err
-		}
-		id := ""
-		switch {
-		case user == nil:
-			if id, err = addUser(ctx, tx, email, hash); err != nil {
-				return err
-			}
-		case !user.IsEmailVerified:
-			id = user.ID // somebody began before and didn't finish. Theirs stays, with its own number
-		default:
-			code, words = "", alreadyThere
-		}
-		if err := addSignUp(ctx, tx, id, hashToken(number), hash); err != nil {
-			return err
-		}
-		return replaceSignUpCode(ctx, tx, id, s.storable(id, forVerifying, code), hashToken(number))
-	}
-	err = platform.InTransaction(ctx, s.db, signUp)
-	if platform.IsDuplicate(err) { // two sign-ups at the same moment: the second finds the first
-		err = platform.InTransaction(ctx, s.db, signUp)
-	}
-	if err != nil {
+	id, number, code := platform.NewUUID(), newNumber(), newCode()
+	if err := addNewcomer(ctx, s.db, newcomer{id, hash}, s.addressHash(email), hashToken(number), s.storable(id, forVerifying, code)); err != nil {
 		return err
 	}
-	if err := s.send(ctx, email, code, words); err != nil {
+	if err := s.sendToNewcomer(ctx, email, code, s.send); err != nil {
 		return err
 	}
 	return platform.Answer(c.w, http.StatusCreated, map[string]string{
@@ -89,8 +66,26 @@ func (s *Service) register(c *call) error {
 	}, "User registered successfully")
 }
 
+// sendToNewcomer sends the code, or, to an address that has an account, that it has one. Only here does it matter.
+func (s *Service) sendToNewcomer(ctx context.Context, email, code string, send func(ctx context.Context, to, code, purpose string) error) error {
+	user, err := userByEmail(ctx, s.db, email)
+	if err != nil {
+		return err
+	}
+	if user != nil {
+		return send(ctx, email, "", alreadyThere)
+	}
+	return send(ctx, email, code, forVerifying)
+}
+
+// What is kept of a newcomer's address, and the salt of their password. All sign-ups with one address have the
+// same salt, so that one slow calculation at sign-in is enough to compare with every one of them.
+func (s *Service) addressHash(email string) []byte { return s.keyed("newcomer", email) }
+func (s *Service) saltOf(email string) []byte      { return s.keyed("newcomer-salt", email)[:16] }
+
 // login answers an unknown email exactly like a known one: same words, same count, about the same
-// time. Otherwise anyone could find out who has an account.
+// time. Otherwise anyone could find out who has an account. That a password is wrong is said after two slow
+// calculations, for every address: one for the account, and one for those who are still signing up.
 func (s *Service) login(c *call) error {
 	f, err := platform.ReadFields(c.body)
 	if err != nil {
@@ -105,7 +100,7 @@ func (s *Service) login(c *call) error {
 	if err != nil {
 		return err
 	}
-	who, hash := s.countedFor(user, email), s.spare
+	who, hash := s.countedFor(email), s.spare
 	if user != nil {
 		hash = user.password
 	}
@@ -119,8 +114,14 @@ func (s *Service) login(c *call) error {
 	if err != nil {
 		return err
 	}
+	number := ""
 	if user == nil || !right {
-		return s.wrongPassword(c, who)
+		if number, err = s.goOnSigningUp(ctx, email, password); err != nil {
+			return err
+		}
+		if number == "" {
+			return s.wrongPassword(c, who)
+		}
 	}
 	// Someone may send many guesses at the same moment, all counted as "no failures yet" above. Only
 	// a few are checked at a time, so by now the wrong ones are counted: look again.
@@ -129,15 +130,14 @@ func (s *Service) login(c *call) error {
 	} else if n >= mostFailures {
 		return errProveByEmail()
 	}
-	if err := forgetFailures(ctx, s.db, user.ID); err != nil {
-		return err
+	if number != "" {
+		p := platform.Unauthorized("EMAIL_NOT_VERIFIED", "Please verify your email first")
+		p.Facts = map[string]any{"signUp": number}
+		return p
 	}
 	// Only someone who knows the password may learn this about the account.
 	if !user.IsActive {
 		return errDeactivated()
-	}
-	if !user.IsEmailVerified {
-		return s.notVerified(ctx, user)
 	}
 	if err := noteSignIn(ctx, s.db, user.ID); err != nil {
 		return err
@@ -149,21 +149,23 @@ func (s *Service) login(c *call) error {
 	return platform.OK(c.w, signedInAnswer{user, tokens}, "Login successful")
 }
 
-// notVerified gives someone who closed the app while signing up a number again. Their password was right, and
-// the number belongs to that password. So a stranger's sign-up with the same address gets nothing from it.
-func (s *Service) notVerified(ctx context.Context, user *User) error {
-	number := newNumber()
-	if err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		return renumberSignUp(ctx, tx, user, hashToken(number))
-	}); err != nil {
-		return err
+// goOnSigningUp gives someone who closed the app while signing up a number again, or "" if this isn't the password of
+// any sign-up with this address. The number belongs to that password, so a stranger's sign-up gets nothing from it.
+// It doesn't look whether there is an account: that would be the answer to a stranger's question.
+func (s *Service) goOnSigningUp(ctx context.Context, email, password string) (number string, err error) {
+	hash, err := s.gate.hashWith(ctx, s.saltOf(email), password)
+	if err != nil {
+		return "", err
 	}
-	p := platform.Unauthorized("EMAIL_NOT_VERIFIED", "Please verify your email first")
-	p.Facts = map[string]any{"signUp": number}
-	return p
+	number = newNumber()
+	if found, err := renumberNewcomer(ctx, s.db, s.addressHash(email), hash, hashToken(number)); err != nil || !found {
+		return "", err
+	}
+	return number, nil
 }
 
-// wrongPassword counts a failure, for an unknown email too.
+// wrongPassword counts a failure, for an unknown email too. A right password doesn't take the count away: somebody
+// else's next wrong one would show that the owner was here.
 func (s *Service) wrongPassword(c *call, who string) error {
 	ctx := c.ctx()
 	if err := addFailure(ctx, s.db, who); err != nil {
