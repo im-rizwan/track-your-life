@@ -8,7 +8,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"muhasabah/server/internal/platform"
@@ -27,9 +26,11 @@ type Vault interface {
 	DeleteAccountLater(ctx context.Context, userID string) (time.Time, error)
 }
 
-// Codes sends emails that hold a code. They go out during the request and are never stored.
+// Codes sends emails that hold a code. They leave after the answer, one after another, and are never stored.
 type Codes interface {
-	SendCode(ctx context.Context, to, code, purpose string) error
+	// Later sends what decide says when its turn comes. Everything that depends on whether there is an account belongs
+	// in there: whoever waits for the answer, or for an email of their own, can't tell what it did.
+	Later(decide func(ctx context.Context) (platform.CodeEmail, error))
 	// Take takes the place of one email of the day, or gives the answer when none is left.
 	Take(ctx context.Context, purpose string) error
 	// Wake is called after a notice was left in the list, so that it goes out now.
@@ -38,16 +39,15 @@ type Codes interface {
 
 // Service answers the 20 requests of this part.
 type Service struct {
-	cfg     platform.Config
-	db      *pgxpool.Pool
-	log     *slog.Logger
-	limits  *platform.Limiter
-	codes   Codes
-	vault   Vault
-	gate    *gate
-	tokens  tokens
-	spare   string         // the hash that unknown emails are checked against
-	pending sync.WaitGroup // emails being sent after the answer went out
+	cfg    platform.Config
+	db     *pgxpool.Pool
+	log    *slog.Logger
+	limits *platform.Limiter
+	codes  Codes
+	vault  Vault
+	gate   *gate
+	tokens tokens
+	spare  string // the hash that unknown emails are checked against
 }
 
 func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platform.Limiter, codes Codes, vault Vault) *Service {
@@ -58,9 +58,6 @@ func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platfo
 		spare:  HashPassword(newNumber()), // of a password that nobody knows
 	}
 }
-
-// Wait lets emails finish that are still being sent when the server stops.
-func (s *Service) Wait() { s.pending.Wait() }
 
 // The strict limits, all for 15 minutes. Those for one address are only a loose backstop.
 var (

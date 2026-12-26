@@ -1,8 +1,9 @@
-// Package mail sends emails. Two kinds: codes go out during the request and are never stored, and
+// Package mail sends emails. Two kinds: codes wait in a line in memory and are never stored, and
 // notices wait in a list in the database until they are really handed over. Other parts add a notice
 // in the same step as the change it is about, so one can't happen without the other.
 //
-// It decides nothing about who gets what, and it has no requests of its own.
+// No request waits for an email, or hears how the sending went (line.go). It decides nothing about who
+// gets what, and it has no requests of its own.
 package mail
 
 import (
@@ -25,6 +26,7 @@ type Letter struct {
 	To, Subject, Text string
 	Code              string // empty for a notice
 	Purpose           string
+	Minutes           int // that the code still works
 }
 
 // Sender hands an email to an email service. To change the service, write another one of these.
@@ -38,11 +40,13 @@ type Service struct {
 	log    *slog.Logger
 	sender Sender
 	month  int // emails that the plan allows, 0 for no limit
+	line   *line
 	wake   chan struct{}
 }
 
-func New(db *pgxpool.Pool, log *slog.Logger, sender Sender, month int) *Service {
-	return &Service{db: db, log: log, sender: sender, month: month, wake: make(chan struct{}, 1)}
+// New makes the service. every is the time between two emails.
+func New(db *pgxpool.Pool, log *slog.Logger, sender Sender, month int, every time.Duration) *Service {
+	return &Service{db: db, log: log, sender: sender, month: month, line: newLine(every), wake: make(chan struct{}, 1)}
 }
 
 // The words of the emails with a code, by purpose.
@@ -62,14 +66,55 @@ var codeWords = map[string]struct{ subject, text string }{
 		"You requested to change your email address. Use the following code to verify your new email:"},
 }
 
-// SendCode sends a code now, and says so when that fails. Take has made room for it.
-func (s *Service) SendCode(ctx context.Context, to, code, purpose string) error {
-	words, ok := codeWords[purpose]
-	if !ok {
-		return fmt.Errorf("no words for an email about %s", purpose)
+// Later gives an email with a code the next place in the line. Take has made room for it. When its moment comes, decide
+// says what to send: nothing, if there is nobody to send it to. It is asked again before every further try, because
+// the code may have been used by then, or a newer one asked for.
+func (s *Service) Later(decide func(ctx context.Context) (platform.CodeEmail, error)) {
+	place, moment := s.line.join(), int64(first)
+	s.line.busy.Go(func() {
+		for try := 0; ; try++ {
+			if !s.line.wait(context.Background(), place, moment) {
+				s.log.Warn("an email with a code was still waiting when the server stopped")
+				return
+			}
+			err := s.sendCode(decide)
+			if err == nil {
+				return
+			}
+			s.log.Error("an email with a code could not be sent", "tries", try+1, "of", 1+len(again), "why", platform.SafeError(err))
+			if try == len(again) {
+				return
+			}
+			place, moment = s.line.joinSecond(place+again[try]), second
+		}
+	})
+}
+
+func (s *Service) sendCode(decide func(ctx context.Context) (platform.CodeEmail, error)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	e, err := decide(ctx)
+	if err != nil || e.To == "" {
+		return err
 	}
-	return s.sender.Send(ctx, Letter{To: to, Subject: words.subject, Text: words.text, Code: code,
-		Purpose: strings.Replace(strings.ToLower(purpose), "_", " ", 1)})
+	words, ok := codeWords[e.Purpose]
+	if !ok {
+		return fmt.Errorf("no words for an email about %s", e.Purpose)
+	}
+	return s.sender.Send(ctx, Letter{To: e.To, Subject: words.subject, Text: words.text, Code: e.Code,
+		Purpose: strings.Replace(strings.ToLower(e.Purpose), "_", " ", 1), Minutes: int(time.Until(e.Until).Round(time.Minute).Minutes())})
+}
+
+// Settle waits until the line is empty. For tests.
+func (s *Service) Settle() { s.line.busy.Wait() }
+
+// Finish lets the line go on for a moment before the server stops: long enough for an email that didn't have to wait
+// for others. Then what is left is given up.
+func (s *Service) Finish() {
+	timer := time.AfterFunc(5*s.line.every, s.line.stop)
+	defer timer.Stop()
+	s.line.busy.Wait()
+	s.line.stop()
 }
 
 // notice is one waiting row.
@@ -142,7 +187,6 @@ func (s *Service) Wake() {
 }
 
 const (
-	batch     = 20
 	keepTrys  = 3 * 24 * time.Hour
 	waitAfter = 14 * 24 * time.Hour // as in internal/vault/removal.go
 )
@@ -175,12 +219,21 @@ func (s *Service) Loop(ctx context.Context, wait *sync.WaitGroup) {
 // SendWaiting sends everything that is due. It gives the time until the next try, or 0 for none.
 func (s *Service) SendWaiting(ctx context.Context) (time.Duration, error) {
 	for {
-		sent, err := s.sendSome(ctx)
+		n, err := s.claim(ctx)
 		if err != nil {
 			return 0, err
 		}
-		if sent < batch {
+		if n == nil {
 			break
+		}
+		if n.to == nil {
+			continue
+		}
+		if !s.line.wait(ctx, s.line.joinSecond(0), second) {
+			return 0, nil // the server stops. It stays in the list
+		}
+		if err := s.sendOne(ctx, *n); err != nil {
+			return 0, err
 		}
 	}
 	var next *time.Time
@@ -190,47 +243,29 @@ func (s *Service) SendWaiting(ctx context.Context) (time.Duration, error) {
 	return max(time.Until(*next), time.Second), nil
 }
 
-// sendSome holds a lock on the rows it sends, so two copies of the server never send one twice.
-func (s *Service) sendSome(ctx context.Context) (int, error) {
-	n := 0
+// claim takes the next notice that is due, or gives nil. Nothing is locked while it is on its way: requests that ask for
+// an email would wait for it, because they count in the same row. Instead nobody looks at it again for some minutes, so
+// two copies of the server don't both send it. One without an address has nobody to go to any more.
+func (s *Service) claim(ctx context.Context) (*notice, error) {
+	var n *notice
 	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL idle_in_transaction_session_timeout = '10min'`); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `
-			SELECT o.id, o.user_id, o.to_address, o.kind, o.params, o.attempts, u.email
+		var x notice
+		err := tx.QueryRow(ctx, `
+			SELECT o.id, o.user_id, coalesce(o.to_address, u.email), o.kind, o.params, o.attempts, u.email
 			FROM mail.outbox o LEFT JOIN accounts.account u ON u.id = o.user_id
-			WHERE o.next_try_at <= now() ORDER BY o.kind LIKE '%_waiting' DESC, o.next_try_at LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, batch)
+			WHERE o.next_try_at <= now() ORDER BY o.kind LIKE '%_waiting' DESC, o.next_try_at LIMIT 1 FOR UPDATE OF o SKIP LOCKED`).
+			Scan(&x.id, &x.userID, &x.to, &x.kind, &x.params, &x.attempts, &x.present)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (notice, error) {
-			var x notice
-			return x, row.Scan(&x.id, &x.userID, &x.to, &x.kind, &x.params, &x.attempts, &x.present)
-		})
-		if err != nil {
+		n = &x
+		if x.to == nil { // the account is gone and there is nobody to write to
+			_, err := tx.Exec(ctx, `DELETE FROM mail.outbox WHERE id = $1`, x.id)
 			return err
 		}
-		n = len(list)
-		for _, x := range list {
-			if err := s.sendOne(ctx, tx, x); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	return n, err
-}
-
-func (s *Service) sendOne(ctx context.Context, tx pgx.Tx, n notice) error {
-	to := n.to
-	if to == nil {
-		to = n.present
-	}
-	table, waits := waiting[n.kind]
-	var problem error
-	asked := n.params["due"]
-	if to != nil { // otherwise the account is gone and there is nobody to write to
 		// The service drops what is above its plan and doesn't say so. So this one stays in the list until
 		// there is room, and what waits for it goes on waiting.
 		room, err := s.roomForWarning(ctx, tx)
@@ -238,42 +273,52 @@ func (s *Service) sendOne(ctx context.Context, tx pgx.Tx, n notice) error {
 			return err
 		}
 		if !room {
-			s.log.Error("a warning waits, because the month's emails are used up", "kind", n.kind)
-			_, err := tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = $2 WHERE id = $1`, n.id, tomorrow().Add(time.Minute))
+			s.log.Error("a warning waits, because the month's emails are used up", "kind", x.kind)
+			x.to = nil
+			_, err := tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = $2 WHERE id = $1`, x.id, tomorrow().Add(time.Minute))
 			return err
 		}
 		if err := count(ctx, tx, "warnings"); s.month > 0 && err != nil {
 			return err
 		}
-		if day, _ := time.Parse(time.RFC3339, asked); waits && time.Until(day) < waitAfter-time.Hour {
-			// It leaves late, and the 14 days count from here. So it names another day, and that day holds.
-			n.params["due"] = time.Now().UTC().Add(waitAfter).Truncate(time.Second).Format(time.RFC3339)
-		}
-		subject, text, err := n.words()
-		if err == nil {
-			err = s.sender.Send(ctx, Letter{To: *to, Subject: subject, Text: text})
-		}
-		problem = err
+		_, err = tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = now() + interval '5 minutes' WHERE id = $1`, x.id)
+		return err
+	})
+	return n, err
+}
+
+func (s *Service) sendOne(ctx context.Context, n notice) error {
+	table, waits := waiting[n.kind]
+	asked := n.params["due"]
+	if day, _ := time.Parse(time.RFC3339, asked); waits && time.Until(day) < waitAfter-time.Hour {
+		// It leaves late, and the 14 days count from here. So it names another day, and that day holds.
+		n.params["due"] = time.Now().UTC().Add(waitAfter).Truncate(time.Second).Format(time.RFC3339)
 	}
-	if problem != nil {
+	subject, text, err := n.words()
+	if err == nil {
+		err = s.sender.Send(ctx, Letter{To: *n.to, Subject: subject, Text: text})
+	}
+	if err != nil {
 		wait := time.Minute << min(n.attempts, 6) // 1, 2, 4 … 64 minutes
-		s.log.Error("a notice could not be sent", "kind", n.kind, "tries", n.attempts+1, "why", platform.SafeError(problem))
+		s.log.Error("a notice could not be sent", "kind", n.kind, "tries", n.attempts+1, "why", platform.SafeError(err))
 		// A waiting removal needs its notice, however long that takes. Others are given up after three days.
-		_, err := tx.Exec(ctx, `
+		_, err := s.db.Exec(ctx, `
 			WITH given_up AS (DELETE FROM mail.outbox WHERE id = $1 AND created_at < now() - $3::interval
 				AND NOT $4 RETURNING id)
 			UPDATE mail.outbox SET attempts = attempts + 1, next_try_at = now() + $2::interval
 			WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM given_up)`, n.id, wait, keepTrys, waits)
 		return err
 	}
-	// The wait counts from here. Only for the date that this notice names: another may have taken its place.
-	if waits && n.userID != nil {
-		if _, err := tx.Exec(ctx, `UPDATE `+table+` SET notified_at = now(), due_at = $3::timestamptz WHERE user_id = $1 AND due_at = $2::timestamptz`, *n.userID, asked, n.params["due"]); err != nil {
-			return err
+	return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		// The wait counts from here. Only for the date that this notice names: another may have taken its place.
+		if waits && n.userID != nil {
+			if _, err := tx.Exec(ctx, `UPDATE `+table+` SET notified_at = now(), due_at = $3::timestamptz WHERE user_id = $1 AND due_at = $2::timestamptz`, *n.userID, asked, n.params["due"]); err != nil {
+				return err
+			}
 		}
-	}
-	_, err := tx.Exec(ctx, `DELETE FROM mail.outbox WHERE id = $1`, n.id)
-	return err
+		_, err := tx.Exec(ctx, `DELETE FROM mail.outbox WHERE id = $1`, n.id)
+		return err
+	})
 }
 
 // waiting says where it is noted that a notice about something waiting was handed over.

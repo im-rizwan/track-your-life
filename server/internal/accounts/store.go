@@ -125,6 +125,11 @@ func recodeNewcomer(ctx context.Context, db database, id, codeHash string) error
 	return err
 }
 
+func newcomerCodeStands(ctx context.Context, db database, id, codeHash string) (stands bool, err error) {
+	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts.newcomer WHERE id = $1 AND code_hash = $2 AND code_until > $3)`, id, codeHash, now()).Scan(&stands)
+	return stands, err
+}
+
 // useNewcomer ends a sign-up with its code. Of several requests with the same code, only one gets true. Other
 // sign-ups with this address stay until they run out: whoever began them would see that somebody has confirmed it.
 func useNewcomer(ctx context.Context, db database, id, codeHash string) (bool, error) {
@@ -275,6 +280,9 @@ type storedCode struct{ id, newEmail string }
 // it stores nothing.
 func replaceCode(ctx context.Context, db database, userID, purpose, hash, newEmail string) error {
 	at := now()
+	if err := holdAccount(ctx, db, userID); err != nil {
+		return err
+	}
 	if _, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $3 WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`, userID, purpose, at); err != nil {
 		return err
 	}
@@ -284,8 +292,18 @@ func replaceCode(ctx context.Context, db database, userID, purpose, hash, newEma
 	return err
 }
 
+// holdAccount keeps an account from being deleted until the transaction ends. Deleting it takes the account first and
+// then its codes. In the other order the two could wait for each other, and the owner would get an error.
+func holdAccount(ctx context.Context, db database, userID string) error {
+	_, err := db.Exec(ctx, `SELECT FROM accounts.account WHERE id = $1 FOR KEY SHARE`, userID)
+	return err
+}
+
 // storeNothing writes as much as replaceCode, for an address without an account: a row that nobody reads, gone in a day.
 func storeNothing(ctx context.Context, db database) error {
+	if err := holdAccount(ctx, db, ""); err != nil {
+		return err
+	}
 	if _, err := db.Exec(ctx, `UPDATE accounts.code SET used_at = $1 WHERE user_id = '' AND used_at IS NULL`, now()); err != nil {
 		return err
 	}

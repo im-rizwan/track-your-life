@@ -11,7 +11,7 @@ It is written in Go, as one program in separate parts. You don't need to know Go
 | **Accounts** | `internal/accounts` | Email, password, signed-in devices, emailed codes, deleting an account |
 | **Vault** | `internal/vault` | Locked boxes, their older copies, wrapped keys, transfer codes, waiting removals |
 | **Catalogue** | `internal/catalogue` | What is the same for everyone: surahs, countries, starter lists, the oldest app that still works |
-| **Mail** | `internal/mail` | Emails with codes, and notices that wait in a list until they are sent |
+| **Mail** | `internal/mail` | Emails with codes, which leave one after another, and notices that wait in a list until they are sent |
 | **Platform** | `internal/platform` | Settings, logs, limits, the database connection. No rules of the product |
 | | `internal/app` | Puts the parts together. Most tests are here, because they talk to the whole server |
 | | `internal/backup` | Locked copies of the database, and bringing one back |
@@ -65,7 +65,7 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
 | `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
-| `CODE_WAIT_MS` | A code for a new password goes out up to this long after the answer, at random, so that the next request can't show whether there was an account. 3000, in test mode 0 |
+| `EMAIL_EVERY_MS` | The time between two emails, because EmailJS takes one a second. 1250 if left out, in test mode 10. An email leaves up to 3 seconds after the request, later if others wait (`internal/mail/line.go`) |
 | `VAULT_MAX_MB` | Space for one account. 20 fits the free database |
 | `VAULT_NEW_MB` | The same in an account's first week. 5 if left out, so that made-up accounts can't fill the database in an evening |
 | `DATABASE_MAX_MB` | Size of the database plan. At 70% the log says so. At 90% nobody new can set up a vault |
@@ -167,12 +167,13 @@ Logs are one line of JSON for each event. Every answer carries `X-Request-ID`, a
 | `this database is a copy that isn't ready` | `backup restore` stopped before its end | Read what it said, and run it to the end |
 | `the server can't start` with `database error 28P01` | A wrong database password | Run `migrate` with the password that the settings have |
 | `the database is filling up` | 70% of the plan is used | A larger plan, or a lower `VAULT_MAX_MB`. At 90% new people get 503 `SERVER_FULL`, so that everyone else can go on |
-| `an email with a code could not be sent` | The email service refuses, often because its monthly number is used up | Look at its own page. Nobody can sign up until it works |
+| `an email with a code could not be sent`, with `"tries":4` | The email service refuses. After about 20 seconds, 1 minute and 4 minutes it is tried again, and after the fourth time given up. The person sees no error: they wait, and ask for another code | One now and then is nothing. If all say so, look at the service's own page. Nobody can sign up until it works |
+| `an email with a code was still waiting when the server stopped` | A new version or a restart in that moment. The code is lost, because codes are never stored | Nothing. The person asks for another code |
 | Answers with 503 `EMAIL_LIMIT` | The server has sent as many sign-ups or codes as fit in a day, so that the plan lasts the month. After busy days it is fewer, and never none | It goes on the next day. If it happens often, a larger plan and a higher `EMAILS_PER_MONTH` |
 | `a warning waits`, `removals wait because their notice can't be sent` | Same cause, or the warnings' part of the month is used up. Nothing is erased before its notice has gone out | The same. They go on by themselves |
 | `job failed` | A daily clean-up didn't work | It is tried again within half an hour. The line says why |
 | `crash` | A mistake in the code. The person got a 500, everyone else noticed nothing | `where` names the file and line |
-| Many answers with 503 `TRY_AGAIN` | More people sign in than one small server can check | It passes. If not, a larger server |
+| Many answers with 503 `TRY_AGAIN` | More people sign in than one small server can check, or more than 60 emails wait | It passes. If not, a larger server |
 | A new version doesn't work | | Go back to the version before in Render. The tables still fit it |
 
 To look at the database, use the owner's address and only read. You will find no entry there that you can open, and that is as it should be. To help someone who lost every key there is one way: "Start again" in their app.

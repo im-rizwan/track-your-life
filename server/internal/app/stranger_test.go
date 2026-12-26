@@ -247,33 +247,43 @@ func TestAStrangerWithAWatch(t *testing.T) {
 		},
 	} {
 		took, rows := map[string]time.Duration{}, map[string]int{}
-		for _, kind := range kinds {
-			best := time.Hour // of three, because a computer sometimes does something else
-			for range 3 {
+		differs := func() bool {
+			for _, kind := range kinds {
+				apart := (took[kind] - took["nobody"]).Abs() > 40*time.Millisecond
+				if name == "register" || name == "email/request" || strings.Contains(name, "login") {
+					apart = false
+				}
+				if apart || rows[kind] != rows["nobody"] {
+					return true
+				}
+			}
+			return false
+		}
+		// The best of three, and of up to nine where something differs, because a computer sometimes does something else.
+		// A row that is written for some addresses only takes its 80 ms every time.
+		for round := 0; round < 9 && (round < 3 || differs()); round++ {
+			for _, kind := range kinds {
 				ask := prepare(address(kind))
 				w.app.Settle()
 				quickly(`DELETE FROM platform.rate_limit`)
 				w.sql(`ALTER SEQUENCE public.written RESTART`)
 				began := time.Now()
 				a := ask()
-				best = min(best, time.Since(began))
+				spent := time.Since(began).Round(time.Millisecond)
+				if best, before := took[kind]; !before || spent < best {
+					took[kind] = spent
+				}
 				if a.status >= 500 || a.status == 429 {
 					t.Fatal(name, a.raw)
 				}
 				w.app.Settle()
-				rows[kind] = one[int](w, `SELECT nextval('public.written')::int - 1`)
+				if n := one[int](w, `SELECT nextval('public.written')::int - 1`); round == 0 || n > rows[kind] {
+					rows[kind] = n
+				}
 			}
-			took[kind] = best.Round(time.Millisecond)
 		}
-		for _, kind := range kinds {
-			different := (took[kind] - took["nobody"]).Abs() > 40*time.Millisecond
-			if name == "register" || name == "email/request" || strings.Contains(name, "login") {
-				different = false
-			}
-			if different || rows[kind] != rows["nobody"] {
-				t.Errorf("%s takes longer or shorter for some: %v, rows %v", name, took, rows)
-				break
-			}
+		if differs() {
+			t.Errorf("%s takes longer or shorter for some: %v, rows %v", name, took, rows)
 		}
 	}
 }

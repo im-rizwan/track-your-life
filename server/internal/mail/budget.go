@@ -42,6 +42,9 @@ func share(left, least, part int) int {
 // looked up, so everyone gets the same answer. It counts in the same step: many requests at one moment
 // can't all find the last place free.
 func (s *Service) Take(ctx context.Context, purpose string) error {
+	if s.line.isFull() { // its code would be old before it left
+		return platform.TryAgain("TRY_AGAIN", "Many emails are waiting to be sent right now. Please try again in a moment.", time.Minute)
+	}
 	if s.month == 0 {
 		return nil
 	}

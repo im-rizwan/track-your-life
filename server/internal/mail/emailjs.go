@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"muhasabah/server/internal/platform"
@@ -20,7 +21,9 @@ type EmailJS struct {
 
 // NewEmailJS sends through the real service.
 func NewEmailJS(account platform.EmailJS) *EmailJS {
-	return &EmailJS{account, "https://api.emailjs.com/api/v1.0/email/send", &http.Client{Timeout: 20 * time.Second}}
+	road := http.DefaultTransport.(*http.Transport).Clone()
+	road.DisableKeepAlives = true // or an email would arrive a little sooner when another one left just before
+	return &EmailJS{account, "https://api.emailjs.com/api/v1.0/email/send", &http.Client{Timeout: 20 * time.Second, Transport: road}}
 }
 
 func (e *EmailJS) Send(ctx context.Context, l Letter) error {
@@ -28,7 +31,7 @@ func (e *EmailJS) Send(ctx context.Context, l Letter) error {
 		"to_email": l.To, "to_name": "User", "subject": l.Subject, "message": l.Text, "app_name": "Muhasabah",
 	}
 	if l.Code != "" {
-		fields["otp_code"], fields["purpose"], fields["expiry_minutes"] = l.Code, l.Purpose, "10"
+		fields["otp_code"], fields["purpose"], fields["expiry_minutes"] = l.Code, l.Purpose, strconv.Itoa(l.Minutes)
 	}
 	body, err := json.Marshal(map[string]any{
 		"service_id": e.Account.ServiceID, "template_id": e.Account.TemplateID,

@@ -53,7 +53,7 @@ func main() {
 	case <-ctx.Done():
 	}
 	// Finish what is being answered, then what is being sent, then stop. Render waits 30 seconds.
-	enough, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	enough, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = server.Shutdown(enough)
 	a.Close()

@@ -47,6 +47,5 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 500 | `INTERNAL_SERVER_ERROR` | An unexpected error occurred. Please try again later. |
 | 503 | `APP_TOO_OLD` | says what is wrong |
 | 503 | `EMAIL_LIMIT` | We can't send any more emails today. Please try again tomorrow. |
-| 503 | `EMAIL_SERVICE_ERROR` | Unable to send verification email. Please try again later or contact support if the issue persists. |
 | 503 | `SERVER_FULL` | There is no room for new people right now. Please try again later |
 | 503 | `TRY_AGAIN` | Something changed meanwhile. Please try again |

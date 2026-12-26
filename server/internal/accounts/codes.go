@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"time"
@@ -50,27 +49,6 @@ func (s *Service) findCode(ctx context.Context, userID, code, purpose string) (*
 	return codeByHash(ctx, s.db, userID, purpose, s.storable(userID, purpose, code))
 }
 
-func (s *Service) send(ctx context.Context, to, code, purpose string) error {
-	if err := s.codes.SendCode(ctx, to, code, purpose); err != nil {
-		s.log.Error("an email with a code could not be sent", "purpose", purpose, "why", platform.SafeError(err))
-		return platform.NewProblem(503, "EMAIL_SERVICE_ERROR",
-			"Unable to send verification email. Please try again later or contact support if the issue persists.")
-	}
-	return nil
-}
-
-// afterwards does something once the answer has gone out. Whatever depends on whether there is an account belongs here:
-// whoever waits for the answer can't tell from the time it takes, or from a failure, that a code was stored or sent.
-func (s *Service) afterwards(ctx context.Context, do func(ctx context.Context) error) {
-	s.pending.Go(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if err := do(ctx); err != nil {
-			s.log.Error("a code that was asked for did not go out", "why", platform.SafeError(err))
-		}
-	})
-}
-
 func errCode() error { return platform.Invalid("", "Invalid or expired OTP") }
 
 // resendVerification sends another code for one sign-up. Its number shows that it's the one who began it.
@@ -96,7 +74,7 @@ func (s *Service) resendVerification(c *call) error {
 		if err := recodeNewcomer(ctx, s.db, n.id, s.storable(n.id, forVerifying, code)); err != nil {
 			return err
 		}
-		s.afterwards(ctx, func(ctx context.Context) error { return s.sendToNewcomer(ctx, email, code) })
+		s.sendToNewcomer(n.id, email, code)
 	}
 	return platform.OK(c.w, map[string]string{"message": "If the email exists and is not verified, a new verification code has been sent."}, "Verification code sent")
 }
@@ -115,23 +93,43 @@ func (s *Service) forgotPassword(message string) handler {
 		if err := s.codes.Take(c.ctx(), forReset); err != nil {
 			return err
 		}
-		s.afterwards(c.ctx(), func(ctx context.Context) error {
-			// Whoever sends the next request at once might feel in its time that this one is still at work. So it begins
-			// at a moment that nobody knows, and writes as much for an address without an account.
-			if s.cfg.CodeWait > 0 {
-				time.Sleep(rand.N(s.cfg.CodeWait))
-			}
-			user, err := userByEmail(ctx, s.db, email)
-			if err != nil {
-				return err
-			}
-			if user == nil {
-				return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error { return storeNothing(ctx, tx) })
-			}
-			return s.issue(ctx, user.ID, user.Email, forReset)
-		})
+		s.sendForReset(email)
 		return platform.OK(c.w, map[string]string{"message": message}, "Password reset code sent")
 	}
+}
+
+// sendForReset makes the code only when its turn comes, and writes as much for an address without an account. Whoever
+// sends the next request at once can't feel a difference.
+func (s *Service) sendForReset(email string) {
+	var user *User
+	var code string
+	var until time.Time
+	s.codes.Later(func(ctx context.Context) (e platform.CodeEmail, err error) {
+		if code != "" { // refused before
+			return s.ifItStands(ctx, user.ID, platform.CodeEmail{To: user.Email, Code: code, Purpose: forReset, Until: until})
+		}
+		if user, err = userByEmail(ctx, s.db, email); err != nil {
+			return e, err
+		}
+		if user == nil {
+			return e, platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error { return storeNothing(ctx, tx) })
+		}
+		made, err := s.newStoredCode(ctx, user.ID, forReset, "")
+		if err != nil {
+			return e, err
+		}
+		code, until = made, now().Add(codeTTL)
+		return platform.CodeEmail{To: user.Email, Code: code, Purpose: forReset, Until: until}, nil
+	})
+}
+
+// ifItStands gives the email, or an empty one when its code is used by now or a newer one was asked for. Otherwise the
+// last email in the mailbox could be one whose code doesn't work.
+func (s *Service) ifItStands(ctx context.Context, userID string, e platform.CodeEmail) (platform.CodeEmail, error) {
+	if found, err := s.findCode(ctx, userID, e.Code, e.Purpose); err != nil || found == nil {
+		return platform.CodeEmail{}, err
+	}
+	return e, nil
 }
 
 // emailAndCode reads the two fields that most of these requests have.
@@ -383,22 +381,23 @@ func (s *Service) askToChangeEmail(c *call) error {
 	}
 	// Anyone can make an account and ask here about other addresses. So this too does and answers the same for
 	// all: a code is stored, which ends the one before, and only the address itself is told that it's taken.
-	other, err := userByEmail(ctx, s.db, email)
-	if err != nil {
-		return err
-	}
 	code, err := s.newStoredCode(ctx, c.user.ID, forChange, email)
 	if err != nil {
 		return err
 	}
-	if other != nil {
-		err = s.send(ctx, email, "", alreadyTaken)
-	} else {
-		err = s.send(ctx, email, code, forChange)
-	}
-	if err != nil {
-		return err
-	}
+	mine := platform.CodeEmail{To: email, Code: code, Purpose: forChange, Until: now().Add(codeTTL)}
+	s.codes.Later(func(ctx context.Context) (platform.CodeEmail, error) {
+		e, err := s.ifItStands(ctx, c.user.ID, mine)
+		if err != nil || e.To == "" {
+			return e, err
+		}
+		if other, err := userByEmail(ctx, s.db, email); err != nil {
+			return platform.CodeEmail{}, err
+		} else if other != nil {
+			e.Code, e.Purpose = "", alreadyTaken
+		}
+		return e, nil
+	})
 	return platform.OK(c.w, map[string]string{"message": "Verification code sent to new email address."}, "Verification code sent")
 }
 
@@ -410,15 +409,6 @@ func (s *Service) newStoredCode(ctx context.Context, userID, purpose, newEmail s
 	return code, platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
 		return replaceCode(ctx, tx, userID, purpose, s.storable(userID, purpose, code), newEmail)
 	})
-}
-
-// issue makes, stores and sends a code to the address of the account.
-func (s *Service) issue(ctx context.Context, userID, to, purpose string) error {
-	code, err := s.newStoredCode(ctx, userID, purpose, "")
-	if err != nil {
-		return err
-	}
-	return s.send(ctx, to, code, purpose)
 }
 
 func (s *Service) readCode(c *call) (string, error) {
@@ -510,9 +500,12 @@ func (s *Service) askToDelete(c *call) error {
 	if err := s.codes.Take(ctx, forDeletion); err != nil {
 		return err
 	}
-	if err := s.issue(ctx, c.user.ID, c.user.Email, forDeletion); err != nil {
+	code, err := s.newStoredCode(ctx, c.user.ID, forDeletion, "")
+	if err != nil {
 		return err
 	}
+	mine := platform.CodeEmail{To: c.user.Email, Code: code, Purpose: forDeletion, Until: now().Add(codeTTL)}
+	s.codes.Later(func(ctx context.Context) (platform.CodeEmail, error) { return s.ifItStands(ctx, c.user.ID, mine) })
 	return platform.OK(c.w, map[string]string{
 		"message": "Account deletion OTP sent to your email. Please verify to complete deletion.",
 	}, "Account deletion initiated")

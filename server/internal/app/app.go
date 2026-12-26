@@ -74,7 +74,7 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		}
 	}
 	limits := platform.NewLimiter(platformDB, cfg.JWTSecret, cfg.StrictLimits)
-	a.Mail = mail.New(mailDB, log, sender, cfg.EmailsPerMonth)
+	a.Mail = mail.New(mailDB, log, sender, cfg.EmailsPerMonth, cfg.EmailEvery)
 	locked := vault.New(cfg, vaultDB, log, limits, a.Mail.Wake)
 	people := accounts.New(cfg, accountsDB, log, limits, a.Mail, locked)
 	a.accounts = people
@@ -124,8 +124,8 @@ func (a *App) Start() {
 
 // Close lets running work finish and gives the connections back.
 func (a *App) Close() {
-	if a.accounts != nil {
-		a.accounts.Wait()
+	if a.Mail != nil {
+		a.Mail.Finish()
 	}
 	if a.stop != nil {
 		a.stop()
@@ -137,7 +137,7 @@ func (a *App) Close() {
 }
 
 // Settle waits for emails that are sent after an answer went out. For tests.
-func (a *App) Settle() { a.accounts.Wait() }
+func (a *App) Settle() { a.Mail.Settle() }
 
 // Patterns lists the requests that this server knows, for a test that compares them with openapi.yaml.
 func (a *App) Patterns() []string { return a.web.Patterns }

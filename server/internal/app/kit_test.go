@@ -107,9 +107,16 @@ type mailbox struct {
 	mu      sync.Mutex
 	letters []mail.Letter
 	broken  bool
+	settle  func()                    // waits until nothing is on its way any more
+	service func(l mail.Letter) error // instead of taking everything
 }
 
 func (m *mailbox) Send(_ context.Context, l mail.Letter) error {
+	if m.service != nil {
+		if err := m.service(l); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.broken {
@@ -122,6 +129,7 @@ func (m *mailbox) Send(_ context.Context, l mail.Letter) error {
 func (m *mailbox) breakIt(broken bool) { m.mu.Lock(); m.broken = broken; m.mu.Unlock() }
 
 func (m *mailbox) to(address string) (list []mail.Letter) {
+	m.settle()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, l := range m.letters {
@@ -200,7 +208,7 @@ func (w *world) run(settings ...setting) {
 		Mode: "rehearsal", CORSOrigin: "*", JWTSecret: secret, RefreshSecret: refreshSecret,
 		AccessTTL: 15 * time.Minute, RefreshTTL: 7 * 24 * time.Hour,
 		LimitWindow: 15 * time.Minute, LimitSignedIn: 100000, LimitAddress: 100000, StrictLimits: true,
-		PasswordChecks: 2, VaultMaxBytes: 100 << 20, VaultNewBytes: 100 << 20, DatabaseMaxBytes: 1 << 30,
+		PasswordChecks: 2, EmailEvery: time.Millisecond, VaultMaxBytes: 100 << 20, VaultNewBytes: 100 << 20, DatabaseMaxBytes: 1 << 30,
 		Databases: partsOf(w.name),
 	}
 	for _, set := range settings {
@@ -209,6 +217,7 @@ func (w *world) run(settings ...setting) {
 	var err error
 	w.app, err = app.New(context.Background(), w.cfg, platform.NewLogger(w.logs), w.mail)
 	must(w.t, err)
+	w.mail.settle = w.app.Settle
 	server := httptest.NewServer(w.app.Handler)
 	w.url = server.URL
 	running := w.app

@@ -32,15 +32,15 @@ type Config struct {
 	LimitAddress  int // and for one address that isn't signed in
 	StrictLimits  bool
 
-	PasswordChecks int           // how many passwords are checked at the same time
-	CodeWait       time.Duration // a code for a new password goes out up to this long after the answer
-	VaultMaxBytes  int64         // space for one account's records, and as much again for older copies
+	PasswordChecks int   // how many passwords are checked at the same time
+	VaultMaxBytes  int64 // space for one account's records, and as much again for older copies
 
 	DatabaseMaxBytes int64 // the size at which the database stops taking entries (Neon's free plan: 1 GB)
 
-	VaultNewBytes  int64 // the same for an account in its first week
-	EmailsPerMonth int   // what the email service's plan allows, 0 for no limit
-	EmailOff       bool  // codes and notices are not sent. Never in live mode
+	VaultNewBytes  int64         // the same for an account in its first week
+	EmailsPerMonth int           // what the email service's plan allows, 0 for no limit
+	EmailEvery     time.Duration // between two emails: the service takes one a second (internal/mail/line.go)
+	EmailOff       bool          // codes and notices are not sent. Never in live mode
 	EmailJS        EmailJS
 }
 
@@ -119,13 +119,13 @@ func LoadConfig() (Config, error) {
 	if c.JWTSecret != "" && c.JWTSecret == c.RefreshSecret {
 		r.fail("JWT_SECRET and JWT_REFRESH_SECRET must differ")
 	}
-	usual := 3000
+	usual := 1250
 	if c.Test() {
-		usual = 0
+		usual = 10
 	}
-	c.CodeWait = time.Duration(r.number("CODE_WAIT_MS", usual)) * time.Millisecond
-	if c.Live() && c.CodeWait < time.Second {
-		r.fail("CODE_WAIT_MS must be at least 1000 in live mode")
+	c.EmailEvery = time.Duration(r.number("EMAIL_EVERY_MS", usual)) * time.Millisecond
+	if c.Live() && c.EmailEvery < time.Second {
+		r.fail("EMAIL_EVERY_MS must be at least 1000 in live mode")
 	}
 	if c.PasswordChecks < 1 {
 		r.fail("PASSWORD_CHECKS must be at least 1")
@@ -207,4 +207,10 @@ func (r *reader) duration(name, fallback string) time.Duration {
 		r.fail("%s must be a time such as 15m or 7d", name)
 	}
 	return d
+}
+
+// CodeEmail is an email with a code, or the one that somebody gets in its place. Without an address nothing is sent.
+type CodeEmail struct {
+	To, Code, Purpose string
+	Until             time.Time // the code works until then
 }

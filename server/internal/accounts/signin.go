@@ -58,24 +58,28 @@ func (s *Service) register(c *call) error {
 	if err := addNewcomer(ctx, s.db, newcomer{id, hash}, s.addressHash(email), hashToken(number), s.storable(id, forVerifying, code)); err != nil {
 		return err
 	}
-	if err := s.sendToNewcomer(ctx, email, code); err != nil {
-		return err
-	}
+	s.sendToNewcomer(id, email, code)
 	return platform.Answer(c.w, http.StatusCreated, map[string]string{
 		"email": email, "signUp": number, "message": "Registration successful. Please check your email for verification code.",
 	}, "User registered successfully")
 }
 
 // sendToNewcomer sends the code, or, to an address that has an account, that it has one. Only here does it matter.
-func (s *Service) sendToNewcomer(ctx context.Context, email, code string) error {
-	user, err := userByEmail(ctx, s.db, email)
-	if err != nil {
-		return err
-	}
-	if user != nil {
-		return s.send(ctx, email, "", alreadyThere)
-	}
-	return s.send(ctx, email, code, forVerifying)
+func (s *Service) sendToNewcomer(id, email, code string) {
+	until := now().Add(codeTTL)
+	s.codes.Later(func(ctx context.Context) (e platform.CodeEmail, err error) {
+		if stands, err := newcomerCodeStands(ctx, s.db, id, s.storable(id, forVerifying, code)); err != nil || !stands {
+			return e, err // used by now, or a newer one was asked for
+		}
+		user, err := userByEmail(ctx, s.db, email)
+		if err != nil {
+			return e, err
+		}
+		if user != nil {
+			return platform.CodeEmail{To: email, Purpose: alreadyThere, Until: until}, nil
+		}
+		return platform.CodeEmail{To: email, Code: code, Purpose: forVerifying, Until: until}, nil
+	})
 }
 
 // What is kept of a newcomer's address, and the salt of their password. All sign-ups with one address have the
