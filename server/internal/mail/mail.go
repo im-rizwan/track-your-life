@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -126,6 +127,7 @@ type notice struct {
 	params   map[string]string
 	attempts int
 	present  *string // the account's address now
+	place    place   // where it was counted
 }
 
 // words gives a notice its text.
@@ -154,17 +156,21 @@ func (n notice) words() (subject, text string, err error) {
 			"A device that has your key stopped what was waiting. Your account and your history stay as they are.", nil
 	case aboutTheKey: // one text for a first code, another one and a new key: see takeNext in internal/vault/next.go
 		return "A new recovery code for your history - Muhasabah",
-			fmt.Sprintf("A recovery code was made for your Muhasabah history%s. If that was you, there's nothing to do. Keep it somewhere safe. If you had a code before, it no longer works.\n\nIf it wasn't you, someone used a phone or browser that can open your history, and knows your password. Choose a new password now. Then open Muhasabah where you still can, and make a new code in Settings with \"Someone may have seen it\".", n.on()), nil
+			fmt.Sprintf("%s If that was you, there's nothing to do. Keep it somewhere safe. If you had a code before, it no longer works.\n\nIf it wasn't you, someone used a phone or browser that can open your history, and knows your password. Choose a new password now. Then open Muhasabah where you still can, and make a new code in Settings with \"Someone may have seen it\".", n.made()), nil
 	}
 	return "", "", fmt.Errorf("no words for a notice about %s", n.kind)
 }
 
-// on is the day on which something happened.
-func (n notice) on() string {
+// made says when a recovery code was made, or the last of several that this one notice tells about.
+func (n notice) made() string {
+	day := ""
 	if at, err := time.Parse(time.RFC3339, n.params["on"]); err == nil {
-		return at.UTC().Format(" on 2 January 2006")
+		day = at.UTC().Format(" on 2 January 2006")
 	}
-	return ""
+	if n.params["codes"] != "" {
+		return fmt.Sprintf("%s new recovery codes were made for your Muhasabah history, the last one%s.", n.params["codes"], day)
+	}
+	return fmt.Sprintf("A recovery code was made for your Muhasabah history%s.", day)
 }
 
 func (n notice) day() string {
@@ -279,7 +285,8 @@ func (s *Service) claim(ctx context.Context) (*notice, error) {
 		}
 		// The service drops what is above its plan and doesn't say so. So this one stays in the list until
 		// there is room, and what waits for it goes on waiting.
-		room, err := s.takeForNotice(ctx, tx, x.kind)
+		var room bool
+		x.place, room, err = s.takeForNotice(ctx, tx, x.kind)
 		if err != nil {
 			return err
 		}
@@ -289,10 +296,40 @@ func (s *Service) claim(ctx context.Context) (*notice, error) {
 			_, err := tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = $2 WHERE id = $1`, x.id, tomorrow().Add(time.Minute))
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = now() + interval '5 minutes' WHERE id = $1`, x.id)
+		if x.kind == aboutTheKey && x.userID != nil {
+			if err := oneForSeveral(ctx, tx, &x); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = now() + interval '5 minutes', params = $2 WHERE id = $1`, x.id, x.params)
 		return err
 	})
 	return n, err
+}
+
+// oneForSeveral lets one notice tell about all new codes of a person that nobody has told them about yet.
+func oneForSeveral(ctx context.Context, tx pgx.Tx, n *notice) error {
+	rows, err := tx.Query(ctx, `DELETE FROM mail.outbox WHERE user_id = $1 AND kind = $2 AND id <> $3 RETURNING params`, *n.userID, n.kind, n.id)
+	if err != nil {
+		return err
+	}
+	others, err := pgx.CollectRows(rows, pgx.RowTo[map[string]string])
+	if err != nil || len(others) == 0 {
+		return err
+	}
+	codes := func(params map[string]string) int {
+		if n, err := strconv.Atoi(params["codes"]); err == nil {
+			return n
+		}
+		return 1
+	}
+	all := codes(n.params)
+	for _, o := range others {
+		all += codes(o)
+		n.params["on"] = max(n.params["on"], o["on"]) // times written like this are in order as text too
+	}
+	n.params["codes"] = strconv.Itoa(all)
+	return nil
 }
 
 func (s *Service) sendOne(ctx context.Context, n notice) error {
@@ -307,7 +344,10 @@ func (s *Service) sendOne(ctx context.Context, n notice) error {
 		err = s.sender.Send(ctx, Letter{To: *n.to, Subject: subject, Text: text})
 	}
 	if err != nil {
-		wait := time.Minute << min(n.attempts, 6) // 1, 2, 4 … 64 minutes
+		if err := s.giveBack(ctx, n.place); err != nil {
+			return err
+		}
+		wait := min(time.Minute<<(2*min(n.attempts, 6)), 24*time.Hour) // 1, 4, 16 minutes, 1, 4, 17 hours, then once a day
 		s.log.Error("a notice could not be sent", "kind", n.kind, "tries", n.attempts+1, "why", platform.SafeError(err))
 		// A waiting removal needs its notice, however long that takes. Others are given up after three days, and one about
 		// the key after 14: nothing else tells the owner.

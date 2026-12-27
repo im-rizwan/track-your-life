@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -34,6 +35,10 @@ type Rule struct {
 // itself is refused, or one account could use up the emails that everyone's warnings need. Stopping something
 // is never refused.
 var Warnings = Rule{Name: "warnings-user", Max: 6, Day: true, Message: "Too many changes today, please try again tomorrow."}
+
+// KeyEmails is how many emails about a new code or key one person gets in a day. What comes after that is told the next
+// day, all in one: the first two have warned them, and one person must not use up everybody's emails.
+var KeyEmails = Rule{Name: "key-emails-user", Max: 2, Day: true, Message: "Not shown: the email waits until tomorrow."}
 
 // Limiter counts strict limits.
 type Limiter struct {
@@ -114,6 +119,12 @@ func tooMany(message string, reset time.Duration) *Problem {
 	p := NewProblem(429, "RATE_LIMITED", message)
 	p.RetryAfter = time.Duration(math.Ceil(reset.Seconds())) * time.Second
 	return p
+}
+
+// IsTooMany says whether a limit was the reason.
+func IsTooMany(err error) bool {
+	var p *Problem
+	return errors.As(err, &p) && p.Code == "RATE_LIMITED"
 }
 
 func setLimitHeaders(h http.Header, most, used int, window, reset time.Duration) {

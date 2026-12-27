@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"time"
@@ -334,7 +335,7 @@ func (s *Service) takeNext(c *call) error {
 		// Always, and in the same words for a first code, another one and a new key. Whoever is at somebody else's open
 		// browser or phone and knows the password can make a code for themselves, and only this email tells the owner.
 		// The app may know that it's the first code, but not who is making it. So nobody can ask for silence here.
-		if err := leaveNotice(ctx, tx, v.user, "key_changed", map[string]string{"on": time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		if err := s.tellAboutTheKey(ctx, tx, v.user); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM vault.next WHERE user_id = $1`, v.user); err != nil {
@@ -348,6 +349,20 @@ func (s *Service) takeNext(c *call) error {
 	}
 	s.notify()
 	return platform.OK(c.w, saved, "")
+}
+
+// tellAboutTheKey leaves the notice about a new code or key. The third of a day waits until the next one, and then it
+// tells about all that came after it too (oneForSeveral in internal/mail/mail.go).
+func (s *Service) tellAboutTheKey(ctx context.Context, tx pgx.Tx, user string) error {
+	from := time.Now().UTC()
+	on := map[string]string{"on": from.Format(time.RFC3339)}
+	if _, err := s.limits.Take(ctx, http.Header{}, platform.KeyEmails, user); platform.IsTooMany(err) {
+		from = from.Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute)
+	} else if err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO mail.outbox (user_id, kind, params, next_try_at) VALUES ($1, 'key_changed', $2, $3)`, user, on, from)
+	return err
 }
 
 // readyCheck is the SHA-256 over every id with the SHA-256 of its box, in the order of the ids' bytes

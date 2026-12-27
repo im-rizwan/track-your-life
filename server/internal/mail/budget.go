@@ -20,15 +20,17 @@ import (
 //
 // Two kinds may use both parts, first that of the codes and then that of the warnings. One is the email about a new
 // recovery code or key: everybody gets one in their first days, and they would use up what the warnings need. The other
-// is what somebody signed in asks for, to delete the account or change its address. Two warnings of the day stay free of
-// those, because warnings of something that waits come from the last fifth alone.
+// is what somebody signed in asks for, to delete the account or change its address. Two fifths of a day's warnings stay
+// free of those, because warnings of something that waits come from the last fifth alone.
 //
 // A few of them are kept back for every day to come. Of the rest, a part may go in one day: with 200 a month,
 // 23 sign-ups, 34 of the first two together and 5 warnings on a day after a quiet month. So a stranger who
 // uses up one day after the other makes it slow, and never closes it: there is always a tomorrow.
 //
 // Every request that is let through counts, also when no email goes out because the address has no account.
-// Otherwise the last email of a day would tell which addresses have one.
+// Otherwise the last email of a day would tell which addresses have one. For the same reason the place of a code that the
+// email service refused isn't given back. That of a notice is: one mailbox that takes no more emails would otherwise use
+// up everybody's warnings with its tries.
 
 const recently = 31 // days that count, today included: any month of the service lies within them
 
@@ -77,7 +79,7 @@ func (s *Service) Take(ctx context.Context, purpose string) error {
 	return errNoneLeft()
 }
 
-// TakeKept takes one of the warnings' for somebody who is signed in, when the codes' are used up. Two stay.
+// TakeKept takes one of the warnings' for somebody who is signed in, when the codes' are used up.
 func (s *Service) TakeKept(ctx context.Context) error {
 	free := false
 	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
@@ -85,7 +87,8 @@ func (s *Service) TakeKept(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if free = s.warningsLeft(n) > 2; !free {
+		today := s.warningsLeft(n) + n.warningsToday
+		if free = s.warningsLeft(n) > (2*today+4)/5; !free {
 			return nil
 		}
 		return count(ctx, tx, "warnings")
@@ -109,21 +112,39 @@ func isSignedIn(purpose string) bool {
 	return purpose == "EMAIL_CHANGE" || purpose == "ACCOUNT_DELETION"
 }
 
+// place is where an email was counted, so that it can be given back.
+type place struct {
+	column string // empty when nothing is counted
+	day    time.Time
+}
+
 // takeForNotice takes the place of a notice, or says that there is none today.
-func (s *Service) takeForNotice(ctx context.Context, tx pgx.Tx, kind string) (bool, error) {
+func (s *Service) takeForNotice(ctx context.Context, tx pgx.Tx, kind string) (p place, free bool, err error) {
 	if s.month == 0 {
-		return true, nil
+		return p, true, nil
 	}
 	n, err := s.counted(ctx, tx)
-	switch {
-	case err != nil:
-		return false, err
-	case kind == aboutTheKey && s.codesLeft(n) > 0:
-		return true, count(ctx, tx, "codes")
-	case s.warningsLeft(n) > 0:
-		return true, count(ctx, tx, "warnings")
+	if err != nil {
+		return p, false, err
 	}
-	return false, nil
+	switch {
+	case kind == aboutTheKey && s.codesLeft(n) > 0:
+		p.column = "codes"
+	case s.warningsLeft(n) > 0:
+		p.column = "warnings"
+	default:
+		return p, false, nil
+	}
+	return p, true, tx.QueryRow(ctx, `UPDATE mail.sent SET `+p.column+` = `+p.column+` + 1 WHERE day = (now() AT TIME ZONE 'UTC')::date RETURNING day`).Scan(&p.day)
+}
+
+// giveBack is for a notice that didn't leave.
+func (s *Service) giveBack(ctx context.Context, p place) error {
+	if p.column == "" {
+		return nil
+	}
+	_, err := s.db.Exec(ctx, `UPDATE mail.sent SET `+p.column+` = greatest(`+p.column+` - 1, 0) WHERE day = $1`, p.day)
+	return err
 }
 
 // codesLeft and warningsLeft are what may still leave today.

@@ -1,10 +1,12 @@
 package app_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"muhasabah/server/internal/mail"
 	"muhasabah/server/internal/platform"
 )
 
@@ -71,36 +73,44 @@ func TestOneTextForEveryNewCode(t *testing.T) {
 	}
 }
 
+// newCode makes another code with the same key, as a phone does.
+func (p *person) newCode(k key) {
+	p.w.t.Helper()
+	id := newID()
+	p.typesPassword()
+	p.send("POST", "/api/v2/next", nextBody(id, k, nil), k.header()).is(200)
+	p.send("POST", "/api/v2/next/take", object{"next": id}, k.header()).is(200)
+}
+
+// counts is what was counted today: the emails with codes, and the warnings.
+func (w *world) counts() [2]int {
+	return [2]int{one[int](w, `SELECT coalesce(sum(codes), 0)::int FROM mail.sent WHERE day = (now() AT TIME ZONE 'UTC')::date`),
+		one[int](w, `SELECT coalesce(sum(warnings), 0)::int FROM mail.sent WHERE day = (now() AT TIME ZONE 'UTC')::date`)}
+}
+
 // The email about a new code takes one of the codes' places first, so that many new people don't use up what the
 // warnings need. When neither has room, it waits.
 func TestWhereTheEmailAboutACodeComesFrom(t *testing.T) {
 	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 200 })
-	another := func() *person {
+	another := func(codes, warnings int) *person {
+		t.Helper()
 		p, _, k := w.withVault()
-		id := newID()
-		p.typesPassword()
-		p.send("POST", "/api/v2/next", nextBody(id, k, nil), k.header()).is(200)
-		p.send("POST", "/api/v2/next/take", object{"next": id}, k.header()).is(200)
+		p.newCode(k)
 		w.sendMail()
+		if got := w.counts(); got != [2]int{codes, warnings} {
+			t.Fatal(got, "were counted, not", codes, warnings)
+		}
 		return p
 	}
-	sent := func(codes, warnings int) {
-		t.Helper()
-		if a, b := one[int](w, `SELECT codes FROM mail.sent`), one[int](w, `SELECT warnings FROM mail.sent`); a != codes || b != warnings {
-			t.Fatal(a, "codes and", b, "warnings, not", codes, "and", warnings)
-		}
+	for n := range 7 {
+		another(n+1, 0)
 	}
-	for range 7 {
-		another()
-	}
-	sent(7, 0)
 	w.sql(`UPDATE mail.sent SET codes = 33`)
-	another()
-	another()
-	sent(34, 1)
+	another(34, 0)
+	another(34, 1)
 	w.sql(`UPDATE mail.sent SET warnings = 5`)
-	late := another()
-	if sent(34, 5); len(w.mail.to(late.email)) != 0 {
+	late := another(34, 5)
+	if len(w.mail.to(late.email)) != 0 {
 		t.Fatal("above the plan")
 	}
 	w.sql(`UPDATE mail.sent SET day = day - 1`)
@@ -110,15 +120,133 @@ func TestWhereTheEmailAboutACodeComesFrom(t *testing.T) {
 	}
 }
 
+// One mailbox that takes no more emails must not use up everybody's: its place is given back after each try. And after
+// the first tries there is one a day.
+func TestAClosedMailboxCostsNobodyAnEmail(t *testing.T) {
+	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 200 })
+	closed := map[string]bool{}
+	w.mail.service = func(l mail.Letter) error {
+		if closed[l.To] {
+			return errors.New("this mailbox is closed")
+		}
+		return nil
+	}
+	code, _, k := w.withVault()
+	wait, _, _ := w.withVault()
+	closed[code.email], closed[wait.email] = true, true
+	code.newCode(k)
+	wait.send("POST", "/api/v2/vault/removal", nil).is(202)
+	pauses := []time.Duration{}
+	for range 9 {
+		w.sendMail()
+		if got := w.counts(); got != [2]int{0, 0} {
+			t.Fatal(got, "were counted, and none has left")
+		}
+		if n := one[int](w, `SELECT count(*) FROM mail.outbox`); n != 2 {
+			t.Fatal(n, "are left")
+		}
+		seconds := one[int](w, `SELECT round(extract(epoch FROM max(next_try_at) - now()))::int FROM mail.outbox`)
+		pauses = append(pauses, (time.Duration(seconds) * time.Second).Round(time.Minute))
+		w.sql(`UPDATE mail.outbox SET next_try_at = now()`)
+	}
+	minutes := []int{1, 4, 16, 64, 256, 1024, 1440, 1440, 1440}
+	for i, m := range minutes {
+		if pauses[i] != time.Duration(m)*time.Minute {
+			t.Fatal(pauses)
+		}
+	}
+	// A place that was taken yesterday is given back to yesterday.
+	w.sql(`INSERT INTO mail.sent (day, codes) SELECT day - 1, 3 FROM mail.sent`)
+	w.sendMail()
+	if n := one[int](w, `SELECT codes FROM mail.sent WHERE codes > 0`); n != 3 {
+		t.Fatal(n)
+	}
+	other, _, k := w.withVault()
+	other.newCode(k)
+	other.send("POST", "/api/v2/vault/removal", nil).is(202)
+	if w.sendMail(); len(w.mail.to(other.email)) != 2 {
+		t.Fatal("somebody else's have to wait")
+	}
+	if got := w.counts(); got != [2]int{1, 1} {
+		t.Fatal(got)
+	}
+	// The mailbox opens again.
+	clear(closed)
+	w.sql(`UPDATE mail.outbox SET next_try_at = now()`)
+	if w.sendMail(); len(w.mail.to(code.email)) != 1 || len(w.mail.to(wait.email)) != 1 {
+		t.Fatal("they were given up")
+	}
+}
+
+// A place for a code isn't given back: a stranger could count the day's, and would see that an email really was tried.
+func TestARefusedCodeStaysCounted(t *testing.T) {
+	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 200 })
+	known := w.person()
+	w.mail.breakIt(true)
+	for _, e := range []string{known.email, "nobody@example.com"} {
+		before := w.counts()[0]
+		w.auth("forgot-password", object{"email": e}).is(200)
+		if w.app.Settle(); w.counts()[0] != before+1 {
+			t.Fatal(e)
+		}
+	}
+}
+
+// Two emails a day about somebody's codes are enough to warn them. What comes after that is told the next day, all in one.
+func TestOneEmailForSeveralCodes(t *testing.T) {
+	awayFromMidnight()
+	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 200 })
+	p, _, k := w.withVault()
+	for range 5 {
+		p.newCode(k)
+		w.sendMail()
+	}
+	if n := len(w.mail.to(p.email)); n != 2 || w.counts() != [2]int{2, 0} {
+		t.Fatal(n, "emails on the first day,", w.counts())
+	}
+	if n := one[int](w, `SELECT count(*) FROM mail.outbox WHERE next_try_at = date_trunc('day', now(), 'UTC') + interval '1 day 1 minute'`); n != 3 {
+		t.Fatal(n, "wait until tomorrow")
+	}
+	w.sql(`UPDATE mail.outbox SET next_try_at = next_try_at - interval '1 day'`)
+	w.sendMail()
+	list := w.mail.to(p.email)
+	if len(list) != 3 || !strings.HasPrefix(list[2].Text, "3 new recovery codes were made for your Muhasabah history, the last one on ") || !strings.HasPrefix(list[1].Text, "A recovery code was made") {
+		t.Fatal(len(list), list[len(list)-1].Text)
+	}
+	if one[int](w, `SELECT count(*) FROM mail.outbox`) != 0 {
+		t.Fatal("some are left")
+	}
+	// Several that couldn't leave become one too, and it stays one when it is tried again.
+	q, _, k := w.withVault()
+	w.mail.breakIt(true)
+	for range 2 {
+		q.newCode(k)
+		w.sendMail()
+	}
+	w.sql(`UPDATE mail.outbox SET next_try_at = now()`)
+	w.sendMail()
+	w.mail.breakIt(false)
+	w.sql(`UPDATE mail.outbox SET next_try_at = now()`)
+	w.sendMail()
+	if l := w.mail.to(q.email); len(l) != 1 || !strings.HasPrefix(l[0].Text, "2 new recovery codes") {
+		t.Fatal(len(l), l[0].Text)
+	}
+}
+
+// awayFromMidnight waits when a day is about to end, because some limits are for a day.
+func awayFromMidnight() {
+	now := time.Now()
+	if left := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now); left < 20*time.Second {
+		time.Sleep(left + time.Second)
+	}
+}
+
 // Nothing else tells the owner, so this one is tried for two weeks when the email service is down.
 func TestTheEmailAboutACodeIsTriedForTwoWeeks(t *testing.T) {
 	w := start(t)
 	p, _, k := w.withVault()
-	id := newID()
-	p.typesPassword()
 	w.mail.breakIt(true)
-	p.send("POST", "/api/v2/next", nextBody(id, k, nil), k.header()).is(200)
-	p.send("POST", "/api/v2/next/take", object{"next": id}, k.header()).is(200)
+	p.newCode(k)
 	for _, days := range []int{0, 5, 13, 15} {
 		w.sql(`UPDATE mail.outbox SET created_at = now() - make_interval(days => $1), next_try_at = now()`, days)
 		w.sendMail()
