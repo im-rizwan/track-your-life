@@ -144,6 +144,7 @@ func TestARefusedEmailIsTriedAgain(t *testing.T) {
 	w.confirm(never, number, w.mail.to(never)[0].Code).is(200)
 
 	// Somebody asked for a newer code while the first was still being tried: only the newer one comes.
+	w.run(func(c *platform.Config) { c.EmailEvery = 100 * time.Millisecond }) // so that the second is asked for in time, also on a busy computer
 	set(q.email, 1)
 	w.auth("forgot-password", object{"email": q.email}).is(200)
 	w.auth("forgot-password", object{"email": q.email}).is(200)
