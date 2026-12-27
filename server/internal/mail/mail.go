@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -235,6 +234,9 @@ func (s *Service) Loop(ctx context.Context, wait *sync.WaitGroup) {
 
 // SendWaiting sends everything that is due. It gives the time until the next try, or 0 for none.
 func (s *Service) SendWaiting(ctx context.Context) (time.Duration, error) {
+	if err := s.tidy(ctx); err != nil {
+		return 0, err
+	}
 	for {
 		n, err := s.claim(ctx)
 		if err != nil {
@@ -260,7 +262,7 @@ func (s *Service) SendWaiting(ctx context.Context) (time.Duration, error) {
 	return max(time.Until(*next), time.Second), nil
 }
 
-// claim takes the next notice that is due, or gives nil. Nothing is locked while it is on its way: requests that ask for
+// claim takes the notice that is due and has waited longest, or gives nil. Those that something waits for come first. Nothing is locked while it is on its way: requests that ask for
 // an email would wait for it, because they count in the same row. Instead nobody looks at it again for some minutes, so
 // two copies of the server don't both send it. One without an address has nobody to go to any more.
 func (s *Service) claim(ctx context.Context) (*notice, error) {
@@ -270,7 +272,7 @@ func (s *Service) claim(ctx context.Context) (*notice, error) {
 		err := tx.QueryRow(ctx, `
 			SELECT o.id, o.user_id, coalesce(o.to_address, u.email), o.kind, o.params, o.attempts, u.email
 			FROM mail.outbox o LEFT JOIN accounts.account u ON u.id = o.user_id
-			WHERE o.next_try_at <= now() ORDER BY o.kind LIKE '%_waiting' DESC, o.next_try_at LIMIT 1 FOR UPDATE OF o SKIP LOCKED`).
+			WHERE o.next_try_at <= now() ORDER BY o.kind LIKE '%_waiting' DESC, o.created_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED`).
 			Scan(&x.id, &x.userID, &x.to, &x.kind, &x.params, &x.attempts, &x.present)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -296,40 +298,30 @@ func (s *Service) claim(ctx context.Context) (*notice, error) {
 			_, err := tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = $2 WHERE id = $1`, x.id, tomorrow().Add(time.Minute))
 			return err
 		}
-		if x.kind == aboutTheKey && x.userID != nil {
-			if err := oneForSeveral(ctx, tx, &x); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = now() + interval '5 minutes', params = $2 WHERE id = $1`, x.id, x.params)
+		_, err = tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = now() + interval '5 minutes' WHERE id = $1`, x.id)
 		return err
 	})
 	return n, err
 }
 
-// oneForSeveral lets one notice tell about all new codes of a person that nobody has told them about yet.
-func oneForSeveral(ctx context.Context, tx pgx.Tx, n *notice) error {
-	rows, err := tx.Query(ctx, `DELETE FROM mail.outbox WHERE user_id = $1 AND kind = $2 AND id <> $3 RETURNING params`, *n.userID, n.kind, n.id)
-	if err != nil {
+// tidy leaves one notice for each person and address about all new codes that nobody has told them about yet, so that one
+// person's don't pile up. It goes as soon as any of them could, and stands in the list where the oldest stood.
+// Notices for accounts that are gone go too: they hold an address.
+func (s *Service) tidy(ctx context.Context) error {
+	if _, err := s.db.Exec(ctx, `DELETE FROM mail.outbox o WHERE kind = $1 AND NOT EXISTS (SELECT 1 FROM accounts.account a WHERE a.id = o.user_id)`, aboutTheKey); err != nil {
 		return err
 	}
-	others, err := pgx.CollectRows(rows, pgx.RowTo[map[string]string])
-	if err != nil || len(others) == 0 {
-		return err
-	}
-	codes := func(params map[string]string) int {
-		if n, err := strconv.Atoi(params["codes"]); err == nil {
-			return n
-		}
-		return 1
-	}
-	all := codes(n.params)
-	for _, o := range others {
-		all += codes(o)
-		n.params["on"] = max(n.params["on"], o["on"]) // times written like this are in order as text too
-	}
-	n.params["codes"] = strconv.Itoa(all)
-	return nil
+	_, err := s.db.Exec(ctx, `
+		WITH one AS (
+			SELECT user_id, to_address, min(id) AS id, sum(coalesce((params->>'codes')::int, 1)) AS codes, max(params->>'on') AS last,
+				min(next_try_at) AS next, min(created_at) AS since
+			FROM mail.outbox WHERE kind = $1 GROUP BY user_id, to_address HAVING count(*) > 1),
+		others AS (
+			DELETE FROM mail.outbox o USING one WHERE o.kind = $1 AND o.user_id = one.user_id AND o.to_address IS NOT DISTINCT FROM one.to_address AND o.id <> one.id)
+		UPDATE mail.outbox o SET next_try_at = one.next, created_at = one.since,
+			params = o.params || jsonb_strip_nulls(jsonb_build_object('codes', one.codes::text, 'on', one.last))
+		FROM one WHERE o.id = one.id`, aboutTheKey)
+	return err
 }
 
 func (s *Service) sendOne(ctx context.Context, n notice) error {
@@ -356,8 +348,8 @@ func (s *Service) sendOne(ctx context.Context, n notice) error {
 			keep = 14 * 24 * time.Hour
 		}
 		_, err := s.db.Exec(ctx, `
-			WITH given_up AS (DELETE FROM mail.outbox WHERE id = $1 AND created_at < now() - $3::interval
-				AND NOT $4 RETURNING id)
+			WITH given_up AS (DELETE FROM mail.outbox WHERE id = $1 AND NOT $4
+				AND coalesce((params->>'on')::timestamptz, created_at) < now() - $3::interval RETURNING id)
 			UPDATE mail.outbox SET attempts = attempts + 1, next_try_at = now() + $2::interval
 			WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM given_up)`, n.id, wait, keep, waits)
 		return err
@@ -369,7 +361,8 @@ func (s *Service) sendOne(ctx context.Context, n notice) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM mail.outbox WHERE id = $1`, n.id)
+		// Not when a newer code joined it meanwhile, from another copy of the server: that one isn't told yet.
+		_, err := tx.Exec(ctx, `DELETE FROM mail.outbox WHERE id = $1 AND (kind <> $2 OR params = $3)`, n.id, aboutTheKey, n.params)
 		return err
 	})
 }

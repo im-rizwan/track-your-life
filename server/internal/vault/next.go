@@ -125,7 +125,11 @@ func (s *Service) beginNext(c *call) error {
 			}
 			return used
 		}
-		if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user); err != nil {
+		rule := platform.NewCodes
+		if k.number > v.keyNumber {
+			rule = platform.NewKeys
+		}
+		if _, err := s.limits.Take(ctx, c.w.Header(), rule, c.user); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM vault.next WHERE user_id = $1`, v.user); err != nil {
@@ -335,7 +339,7 @@ func (s *Service) takeNext(c *call) error {
 		// Always, and in the same words for a first code, another one and a new key. Whoever is at somebody else's open
 		// browser or phone and knows the password can make a code for themselves, and only this email tells the owner.
 		// The app may know that it's the first code, but not who is making it. So nobody can ask for silence here.
-		if err := s.tellAboutTheKey(ctx, tx, v.user); err != nil {
+		if err := s.tellAboutTheKey(c, tx); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM vault.next WHERE user_id = $1`, v.user); err != nil {
@@ -352,16 +356,17 @@ func (s *Service) takeNext(c *call) error {
 }
 
 // tellAboutTheKey leaves the notice about a new code or key. The third of a day waits until the next one, and then it
-// tells about all that came after it too (oneForSeveral in internal/mail/mail.go).
-func (s *Service) tellAboutTheKey(ctx context.Context, tx pgx.Tx, user string) error {
-	from := time.Now().UTC()
+// tells about all that came after it too (tidy in internal/mail/mail.go). It goes to the address of this moment: whoever
+// made the code for themselves could change the address before the notice leaves.
+func (s *Service) tellAboutTheKey(c *call, tx pgx.Tx) error {
+	ctx, from := c.ctx(), time.Now().UTC()
 	on := map[string]string{"on": from.Format(time.RFC3339)}
-	if _, err := s.limits.Take(ctx, http.Header{}, platform.KeyEmails, user); platform.IsTooMany(err) {
+	if _, err := s.limits.Take(ctx, http.Header{}, platform.KeyEmails, c.user); platform.IsTooMany(err) {
 		from = from.Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute)
 	} else if err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO mail.outbox (user_id, kind, params, next_try_at) VALUES ($1, 'key_changed', $2, $3)`, user, on, from)
+	_, err := tx.Exec(ctx, `INSERT INTO mail.outbox (user_id, to_address, kind, params, next_try_at) VALUES ($1, $2, 'key_changed', $3, $4)`, c.user, c.email, on, from)
 	return err
 }
 

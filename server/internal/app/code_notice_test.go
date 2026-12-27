@@ -204,8 +204,8 @@ func TestOneEmailForSeveralCodes(t *testing.T) {
 	if n := len(w.mail.to(p.email)); n != 2 || w.counts() != [2]int{2, 0} {
 		t.Fatal(n, "emails on the first day,", w.counts())
 	}
-	if n := one[int](w, `SELECT count(*) FROM mail.outbox WHERE next_try_at = date_trunc('day', now(), 'UTC') + interval '1 day 1 minute'`); n != 3 {
-		t.Fatal(n, "wait until tomorrow")
+	if n := one[int](w, `SELECT count(*) FROM mail.outbox WHERE params->>'codes' = '3' AND next_try_at = date_trunc('day', now(), 'UTC') + interval '1 day 1 minute'`); n != 1 {
+		t.Fatal(n, "notices about three codes wait until tomorrow")
 	}
 	w.sql(`UPDATE mail.outbox SET next_try_at = next_try_at - interval '1 day'`)
 	w.sendMail()
@@ -233,6 +233,124 @@ func TestOneEmailForSeveralCodes(t *testing.T) {
 	}
 }
 
+// The notice goes to the address that the account had when the code was made. Whoever made the code for themselves could
+// change the address before the notice leaves.
+func TestAWaitingNoticeKeepsItsAddress(t *testing.T) {
+	awayFromMidnight()
+	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 200 })
+	p, _, k := w.withVault()
+	owner, thief := p.email, "thief_"+short()+"@example.com"
+	for range 3 {
+		p.newCode(k)
+		w.sendMail()
+	}
+	p.send("POST", "/api/v1/users/email/request", object{"newEmail": thief, "password": goodPassword}).is(200)
+	p.send("POST", "/api/v1/users/email/confirm", object{"otp": w.mail.to(thief)[0].Code}, k.header()).is(200)
+	p.newCode(k) // this one belongs to the new address
+	w.sendMail()
+	w.sql(`UPDATE mail.outbox SET next_try_at = now()`)
+	w.sendMail()
+	about := func(address string) (n int) {
+		for _, l := range w.mail.to(address) {
+			if strings.Contains(l.Subject, "recovery code") {
+				n++
+				if !strings.HasPrefix(l.Text, "A recovery code was made") {
+					t.Error("two addresses in one notice:", l.Text)
+				}
+			}
+		}
+		return n
+	}
+	if a, b := about(owner), about(thief); a != 3 || b != 1 {
+		t.Fatal(a, "to the owner's address and", b, "to the other")
+	}
+	// Nothing stays when the account is deleted, and nobody is told about a history that is gone.
+	p.newCode(k)
+	w.sendMail()
+	if one[int](w, `SELECT count(*) FROM mail.outbox`) != 1 {
+		t.Fatal("this test tests nothing")
+	}
+	w.sql(`SELECT accounts.delete_user($1)`, p.id)
+	w.sendMail()
+	if one[int](w, `SELECT count(*) FROM mail.outbox`) != 0 {
+		t.Fatal("an address is left")
+	}
+}
+
+// Somebody at the open phone, who knows the password, begins six and finishes none. The owner can still lock them out.
+func TestTheOwnerCanAlwaysMakeANewKey(t *testing.T) {
+	awayFromMidnight()
+	w := start(t)
+	begin := func(p *person, k, to key) *answer {
+		p.typesPassword()
+		return p.send("POST", "/api/v2/next", nextBody(newID(), to, nil), k.header())
+	}
+	for _, how := range []string{"changed", "forgotten"} {
+		p, _, k := w.withVault()
+		for range 6 {
+			begin(p, k, k).is(200)
+		}
+		begin(p, k, k).is(429)
+		for range 6 { // codes don't count against keys
+			begin(p, k, newKey(2)).is(200)
+		}
+		begin(p, k, newKey(2)).is(429)
+		// A new password starts both numbers again, because it signs everybody else out.
+		if how == "changed" {
+			p.send("PUT", "/api/v1/auth/password", object{"currentPassword": goodPassword, "newPassword": "Newer@12345"}).is(200)
+		} else {
+			w.auth("forgot-password", object{"email": p.email}).is(200)
+			w.auth("reset-password", object{"email": p.email, "otp": w.mail.to(p.email)[0].Code, "newPassword": "Newer@12345"}).is(200)
+		}
+		p.signIn()
+		begin(p, k, newKey(2)).is(200)
+		begin(p, k, k).is(200)
+	}
+}
+
+// Among those that wait, who has waited longest goes first, and one person takes one place however many codes they make.
+func TestTheListOfNoticesIsFair(t *testing.T) {
+	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 200 })
+	full := func() {
+		w.sql(`INSERT INTO mail.sent (day, warnings, codes) VALUES ((now() AT TIME ZONE 'UTC')::date, 5, 34) ON CONFLICT (day) DO UPDATE SET warnings = 5, codes = 34`)
+	}
+	full()
+	type member struct {
+		*person
+		k key
+	}
+	people := []member{}
+	for range 6 {
+		p, _, k := w.withVault()
+		people = append(people, member{p, k})
+	}
+	for range 3 {
+		for _, p := range people {
+			p.newCode(p.k)
+			w.sendMail()
+		}
+	}
+	if n := one[int](w, `SELECT count(*) FROM mail.outbox`); n != 6 {
+		t.Fatal(n, "wait for 6 people")
+	}
+	for i := range people {
+		// Room for one. The last one makes more codes meanwhile, and gets no other place by it.
+		w.sql(`UPDATE mail.sent SET codes = 33`)
+		w.sql(`UPDATE mail.outbox SET next_try_at = date_trunc('second', now())`)
+		w.sendMail()
+		for j, p := range people {
+			if got := len(w.mail.to(p.email)); got != 0 && j > i || got != 1 && j <= i {
+				t.Fatal("round", i, "person", j, got)
+			}
+		}
+		full()
+		if i < 3 {
+			people[5].newCode(people[5].k)
+			w.sendMail()
+		}
+	}
+}
+
 // awayFromMidnight waits when a day is about to end, because some limits are for a day.
 func awayFromMidnight() {
 	now := time.Now()
@@ -248,7 +366,8 @@ func TestTheEmailAboutACodeIsTriedForTwoWeeks(t *testing.T) {
 	w.mail.breakIt(true)
 	p.newCode(k)
 	for _, days := range []int{0, 5, 13, 15} {
-		w.sql(`UPDATE mail.outbox SET created_at = now() - make_interval(days => $1), next_try_at = now()`, days)
+		w.sql(`UPDATE mail.outbox SET created_at = now() - interval '30 days', next_try_at = now(),
+			params = jsonb_build_object('on', to_char(now() - make_interval(days => $1), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))`, days)
 		w.sendMail()
 		if left := one[int](w, `SELECT count(*) FROM mail.outbox`); (left == 1) != (days < 14) {
 			t.Fatal(left, "are left after", days, "days")

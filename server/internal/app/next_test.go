@@ -531,7 +531,7 @@ func TestTheFirstOneSetAsideStays(t *testing.T) {
 	}
 }
 
-// Six new keys or codes a day are enough for anybody, and each sends a warning.
+// Six new keys a day are enough for anybody, and six of what sends a warning and then waits.
 func TestSixWarningsADay(t *testing.T) {
 	w := start(t)
 	p, vault, k := w.withVault()
@@ -543,8 +543,11 @@ func TestSixWarningsADay(t *testing.T) {
 	}
 	p.typesPassword()
 	p.send("POST", "/api/v2/next", nextBody(newID(), newKey(8), wrap()), k.header()).is(429)
+	for range 6 {
+		p.send("POST", "/api/v2/vault/removal", nil).is(202)
+		w.sql(`DELETE FROM vault.removal`)
+	}
 	p.send("POST", "/api/v2/vault/removal", nil).is(429)
-	p.send("POST", "/api/v2/next", nextBody(newID(), k, nil), k.header()).is(429)
 	// Stopping something is never refused.
 	w.sql(`INSERT INTO vault.removal (user_id, kind, due_at) VALUES ($1, 'vault', now() + interval '14 days')`, p.id)
 	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(vault, k)).is(200)

@@ -200,12 +200,12 @@ func emailIn(body any) string {
 
 // Identify gives the account behind a request, for the other parts, and whether its password was typed on
 // this device in the last five minutes.
-func (s *Service) Identify(r *http.Request) (userID, session string, knowsPassword bool, err error) {
+func (s *Service) Identify(r *http.Request) (platform.Who, error) {
 	user, session, knowsPassword, err := s.authenticate(r)
 	if err != nil {
-		return "", "", false, err
+		return platform.Who{}, err
 	}
-	return user.ID, session, knowsPassword, nil
+	return platform.Who{UserID: user.ID, Email: user.Email, Session: session, KnowsPassword: knowsPassword}, nil
 }
 
 // AccountOf reads the account from a valid access token without asking the database. Only for counting.

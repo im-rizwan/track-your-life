@@ -278,6 +278,7 @@ func (s *Service) resetPassword(c *call) error {
 	if err != nil {
 		return err
 	}
+	s.afterNewPassword(ctx, answer.User.ID)
 	return platform.OK(c.w, answer, "Password reset successful")
 }
 
@@ -315,6 +316,14 @@ func (s *Service) userOfCode(ctx context.Context, email, code, purpose string) (
 		return nil, nil, errCode()
 	}
 	return user, found, nil
+}
+
+// afterNewPassword lets the owner lock everything with a new key at once, whatever somebody else began today. The password
+// is changed already, so a failure here is only written down.
+func (s *Service) afterNewPassword(ctx context.Context, userID string) {
+	if err := s.limits.Forget(ctx, userID, platform.NewKeys, platform.NewCodes); err != nil {
+		s.log.Error("the counts of new keys stay after a new password", "why", platform.SafeError(err))
+	}
 }
 
 // changePassword is for someone who is signed in. Every other device is signed out.
@@ -355,6 +364,7 @@ func (s *Service) changePassword(c *call) error {
 	if err != nil {
 		return err
 	}
+	s.afterNewPassword(ctx, answer.User.ID)
 	return platform.OK(c.w, answer, "Password changed successfully")
 }
 

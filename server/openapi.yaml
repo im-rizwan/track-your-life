@@ -1331,7 +1331,7 @@ paths:
 
         For 30 days after a device with the key has stopped a removal, a request without the token gets 409 `REMOVAL_HELD`. That holds for the account, also when it has a new vault by then. The request has no body.
 
-        At most six a day of everything that sends a warning (this, a new key or code, deleting the account or changing its address without the token), or 429.
+        At most six a day of everything that sends a warning (this, deleting the account or changing its address without the token), or 429.
       security:
       - BearerAuth: []
       - BearerAuth: []
@@ -1448,7 +1448,7 @@ paths:
         - The same `id` with the same keys again changes nothing. Another `id` takes the place of what was getting ready before, on whichever device that was.
         - `signOutOthers` signs out every other device in the same step.
         - What isn't finished after 7 days is gone.
-        - At most six new keys and codes a day.
+        - At most six new keys a day, and six new codes. Both begin again after a new password.
       security:
       - BearerAuth: []
         VaultWriteToken: []

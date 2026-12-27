@@ -31,10 +31,17 @@ type Rule struct {
 	Day        bool // for a whole day, and not for 15 minutes
 }
 
-// Warnings is for what sends somebody a warning: a new key or code, or anything that then waits. Above it the act
-// itself is refused, or one account could use up the emails that everyone's warnings need. Stopping something
-// is never refused.
+// Warnings is for what then waits, and sends somebody a warning. Above it the act itself is refused, or one account could
+// use up the emails that everyone's warnings need. Stopping something is never refused.
 var Warnings = Rule{Name: "warnings-user", Max: 6, Day: true, Message: "Too many changes today, please try again tomorrow."}
+
+// NewCodes and NewKeys are what one person may begin in a day. Each has a number of its own: somebody else at the open
+// phone could otherwise begin six codes, and the owner couldn't lock them out with a new key. Both begin again with a new
+// password, because that signs everybody else out.
+var (
+	NewCodes = Rule{Name: "new-codes-user", Max: 6, Day: true, Message: "Too many changes today, please try again tomorrow."}
+	NewKeys  = Rule{Name: "new-keys-user", Max: 6, Day: true, Message: "Too many changes today, please try again tomorrow."}
+)
 
 // KeyEmails is how many emails about a new code or key one person gets in a day. What comes after that is told the next
 // day, all in one: the first two have warned them, and one person must not use up everybody's emails.
@@ -107,6 +114,16 @@ func (c *Count) Settle(ctx context.Context, status int) {
 	// If this fails, one success is counted as a failure. That is the safe side.
 	_, _ = c.limiter.db.Exec(context.WithoutCancel(ctx),
 		`UPDATE platform.rate_limit SET used = greatest(used - 1, 0) WHERE key_hash = $1 AND window_start = $2`, c.key, c.window)
+}
+
+// Forget lets somebody's counts begin again.
+func (l *Limiter) Forget(ctx context.Context, who string, rules ...Rule) error {
+	for _, rule := range rules {
+		if _, err := l.db.Exec(ctx, `DELETE FROM platform.rate_limit WHERE key_hash = $1`, l.hash(rule, who)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Clean removes counts that no longer matter.

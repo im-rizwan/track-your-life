@@ -218,6 +218,12 @@ func limitAddress(address string) string {
 // AddressKey is the address a request is counted under.
 func AddressKey(r *http.Request) string { return limitAddress(Info(r).Address) }
 
+// Who is the person behind a request, as Accounts tells the other parts.
+type Who struct {
+	UserID, Email, Session string
+	KnowsPassword          bool // typed on that device in the last five minutes
+}
+
 // Meta describes the device that sent a request.
 func Meta(r *http.Request) ClientMeta {
 	var m ClientMeta

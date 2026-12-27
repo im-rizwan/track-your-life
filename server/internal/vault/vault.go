@@ -29,7 +29,7 @@ import (
 // People is what the vault asks Accounts: whose session is this, and was the password typed on that
 // device in the last five minutes?
 type People interface {
-	Identify(r *http.Request) (userID, session string, knowsPassword bool, err error)
+	Identify(r *http.Request) (platform.Who, error)
 }
 
 // Service answers the vault's 15 requests.
@@ -75,6 +75,7 @@ type call struct {
 	w             http.ResponseWriter
 	r             *http.Request
 	user, session string
+	email         string // the address now, for a notice that may leave later
 	knowsPassword bool
 }
 
@@ -82,11 +83,11 @@ func (c *call) ctx() context.Context { return c.r.Context() }
 
 func (s *Service) signedIn(h func(c *call) error) platform.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		user, session, knowsPassword, err := s.people.Identify(r)
+		who, err := s.people.Identify(r)
 		if err != nil {
 			return err
 		}
-		return h(&call{w, r, user, session, knowsPassword})
+		return h(&call{w, r, who.UserID, who.Session, who.Email, who.KnowsPassword})
 	}
 }
 
