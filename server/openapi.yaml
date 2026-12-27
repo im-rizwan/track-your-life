@@ -1331,7 +1331,7 @@ paths:
 
         For 30 days after a device with the key has stopped a removal, a request without the token gets 409 `REMOVAL_HELD`. That holds for the account, also when it has a new vault by then. The request has no body.
 
-        At most six a day of everything that sends a warning (this, a new key, deleting the account or changing its address without the token), or 429.
+        At most six a day of everything that sends a warning (this, a new key or code, deleting the account or changing its address without the token), or 429.
       security:
       - BearerAuth: []
       - BearerAuth: []
@@ -1448,7 +1448,7 @@ paths:
         - The same `id` with the same keys again changes nothing. Another `id` takes the place of what was getting ready before, on whichever device that was.
         - `signOutOthers` signs out every other device in the same step.
         - What isn't finished after 7 days is gone.
-        - At most six new keys a day.
+        - At most six new keys and codes a day.
       security:
       - BearerAuth: []
         VaultWriteToken: []
@@ -1612,9 +1612,11 @@ paths:
         - 409 `NEXT_CHANGED` with `details: { there }`: not exactly `records` boxes are ready, or `check` isn't theirs: a slow request came in after a newer one. Make everything ready again.
         - 409 `RECORDS_MISSING` with `details: { present, there }`: together with `leaving` they are fewer than the vault holds. After a restore records may be there under two keys, and then the larger number counts.
 
-        Then the vault with its records and Now is set aside for 7 days, given to nobody. Its older copies and waiting transfers go. What was ready takes its place, with revisions from the next multiple of 1,000 on: one for each MB, because a page holds no more. `now` becomes Now, with a new tag. An email tells the person.
+        Then the vault with its records and Now is set aside for 7 days, given to nobody. Its older copies and waiting transfers go. What was ready takes its place, with revisions from the next multiple of 1,000 on: one for each MB, because a page holds no more. `now` becomes Now, with a new tag.
 
         **For a new code** only `next` is sent. The code is replaced, and nothing else.
+
+        **Both send the person an email,** in the same words, also for a first code. An app can't ask for silence: somebody at another's open browser or phone, who knows the password, could then make a code for themselves without the owner hearing of it.
 
         Sent again after a lost answer, it gives the same answer, also with the old token. That holds until another change is taken.
       security:

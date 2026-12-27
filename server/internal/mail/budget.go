@@ -18,6 +18,11 @@ import (
 //	all codes together   may use four fifths               160
 //	warnings             have the last fifth                40
 //
+// Two kinds may use both parts, first that of the codes and then that of the warnings. One is the email about a new
+// recovery code or key: everybody gets one in their first days, and they would use up what the warnings need. The other
+// is what somebody signed in asks for, to delete the account or change its address. Two warnings of the day stay free of
+// those, because warnings of something that waits come from the last fifth alone.
+//
 // A few of them are kept back for every day to come. Of the rest, a part may go in one day: with 200 a month,
 // 23 sign-ups, 34 of the first two together and 5 warnings on a day after a quiet month. So a stranger who
 // uses up one day after the other makes it slow, and never closes it: there is always a tomorrow.
@@ -42,7 +47,7 @@ func share(left, least, part int) int {
 // looked up, so everyone gets the same answer. It counts in the same step: many requests at one moment
 // can't all find the last place free.
 func (s *Service) Take(ctx context.Context, purpose string) error {
-	if s.line.isFull() { // its code would be old before it left
+	if s.line.isFull(isSignedIn(purpose)) { // its code would be old before it left
 		return platform.TryAgain("TRY_AGAIN", "Many emails are waiting to be sent right now. Please try again in a moment.", time.Minute)
 	}
 	if s.month == 0 {
@@ -55,7 +60,7 @@ func (s *Service) Take(ctx context.Context, purpose string) error {
 			return err
 		}
 		column := "codes"
-		free = n.signUpsToday+n.codesToday < share(s.month*4/5-n.signUps-n.codes, 2, 3)
+		free = s.codesLeft(n) > 0
 		if IsSignUp(purpose) {
 			column = "sign_ups"
 			free = free && n.signUpsToday < share(s.month*3/5-n.signUps, 1, 4)
@@ -69,6 +74,29 @@ func (s *Service) Take(ctx context.Context, purpose string) error {
 	if err != nil || free {
 		return err
 	}
+	return errNoneLeft()
+}
+
+// TakeKept takes one of the warnings' for somebody who is signed in, when the codes' are used up. Two stay.
+func (s *Service) TakeKept(ctx context.Context) error {
+	free := false
+	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		n, err := s.counted(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if free = s.warningsLeft(n) > 2; !free {
+			return nil
+		}
+		return count(ctx, tx, "warnings")
+	})
+	if err != nil || free {
+		return err
+	}
+	return errNoneLeft()
+}
+
+func errNoneLeft() error {
 	p := platform.NewProblem(http.StatusServiceUnavailable, "EMAIL_LIMIT", "We can't send any more emails today. Please try again tomorrow.")
 	p.RetryAfter = time.Until(tomorrow())
 	return p
@@ -76,13 +104,34 @@ func (s *Service) Take(ctx context.Context, purpose string) error {
 
 func tomorrow() time.Time { return time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour) }
 
-// roomForWarning says whether a warning may leave now.
-func (s *Service) roomForWarning(ctx context.Context, tx pgx.Tx) (bool, error) {
+// isSignedIn says whether only somebody who is signed in can ask for an email like this.
+func isSignedIn(purpose string) bool {
+	return purpose == "EMAIL_CHANGE" || purpose == "ACCOUNT_DELETION"
+}
+
+// takeForNotice takes the place of a notice, or says that there is none today.
+func (s *Service) takeForNotice(ctx context.Context, tx pgx.Tx, kind string) (bool, error) {
 	if s.month == 0 {
 		return true, nil
 	}
 	n, err := s.counted(ctx, tx)
-	return err == nil && n.warningsToday < share(s.month/5-n.warnings, 1, 2), err
+	switch {
+	case err != nil:
+		return false, err
+	case kind == aboutTheKey && s.codesLeft(n) > 0:
+		return true, count(ctx, tx, "codes")
+	case s.warningsLeft(n) > 0:
+		return true, count(ctx, tx, "warnings")
+	}
+	return false, nil
+}
+
+// codesLeft and warningsLeft are what may still leave today.
+func (s *Service) codesLeft(n numbers) int {
+	return share(s.month*4/5-n.signUps-n.codes, 2, 3) - n.signUpsToday - n.codesToday
+}
+func (s *Service) warningsLeft(n numbers) int {
+	return share(s.month/5-n.warnings, 1, 2) - n.warningsToday
 }
 
 type numbers struct{ signUps, codes, warnings, signUpsToday, codesToday, warningsToday int }

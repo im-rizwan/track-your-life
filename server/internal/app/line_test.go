@@ -256,7 +256,7 @@ func TestAStopWhileEmailsWait(t *testing.T) {
 
 // The line has an end: a code that waits too long would be old when it comes. Everybody hears the same.
 func TestTheLineIsFull(t *testing.T) {
-	w := start(t, func(c *platform.Config) { c.EmailEvery, c.StrictLimits = 200*time.Millisecond, false })
+	w := start(t, func(c *platform.Config) { c.EmailEvery, c.StrictLimits = time.Second, false })
 	p := w.person()
 	full := 0
 	for i := range 80 {
@@ -274,6 +274,23 @@ func TestTheLineIsFull(t *testing.T) {
 	if full < 5 || full > 20 {
 		t.Fatal(full, "of 80 were told to come back")
 	}
+	// Whoever is signed in still gets a place: there are 15 more. Those have an end too.
+	leave := func(p *person) *answer {
+		return p.send("POST", "/api/v1/auth/delete-account/initiate", object{"password": goodPassword})
+	}
+	leave(p).is(200)
+	got := 1
+	for range 25 {
+		if a := leave(p); a.status == 200 {
+			got++
+		} else {
+			a.is(503, "TRY_AGAIN")
+		}
+	}
+	if got < 14 || got > 22 {
+		t.Fatal(got, "places for people who are signed in")
+	}
+	w.auth("forgot-password", object{"email": "nobody@example.com"}).is(503, "TRY_AGAIN")
 }
 
 // Each email makes its own connection, and names the minutes that are left.

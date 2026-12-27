@@ -206,6 +206,9 @@ func (s *Service) ChangeWaitingEmails(ctx context.Context) error {
 	}
 	for _, id := range users {
 		err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+			if err := takeAccount(ctx, tx, id); err != nil {
+				return err
+			}
 			var email string
 			err := tx.QueryRow(ctx, `DELETE FROM accounts.email_change WHERE user_id = $1 AND `+ready+` RETURNING new_email`, id).Scan(&email)
 			if errors.Is(err, pgx.ErrNoRows) { // stopped a moment ago
@@ -296,6 +299,13 @@ func replaceCode(ctx context.Context, db database, userID, purpose, hash, newEma
 // then its codes. In the other order the two could wait for each other, and the owner would get an error.
 func holdAccount(ctx context.Context, db database, userID string) error {
 	_, err := db.Exec(ctx, `SELECT FROM accounts.account WHERE id = $1 FOR KEY SHARE`, userID)
+	return err
+}
+
+// takeAccount is for whoever goes on to change the account after using a code. It comes first, for the same reason. The
+// strongest lock at once: the address is a unique column, and changing one needs it.
+func takeAccount(ctx context.Context, db database, userID string) error {
+	_, err := db.Exec(ctx, `SELECT FROM accounts.account WHERE id = $1 FOR UPDATE`, userID)
 	return err
 }
 

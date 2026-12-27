@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"time"
 
 	"muhasabah/server/internal/platform"
 
@@ -123,10 +124,8 @@ func (s *Service) beginNext(c *call) error {
 			}
 			return used
 		}
-		if k.number > v.keyNumber {
-			if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user); err != nil {
-				return err
-			}
+		if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM vault.next WHERE user_id = $1`, v.user); err != nil {
 			return err
@@ -332,6 +331,12 @@ func (s *Service) takeNext(c *call) error {
 		if err != nil {
 			return err
 		}
+		// Always, and in the same words for a first code, another one and a new key. Whoever is at somebody else's open
+		// browser or phone and knows the password can make a code for themselves, and only this email tells the owner.
+		// The app may know that it's the first code, but not who is making it. So nobody can ask for silence here.
+		if err := leaveNotice(ctx, tx, v.user, "key_changed", map[string]string{"on": time.Now().UTC().Format(time.RFC3339)}); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM vault.next WHERE user_id = $1`, v.user); err != nil {
 			return err
 		}
@@ -341,9 +346,7 @@ func (s *Service) takeNext(c *call) error {
 	if err != nil {
 		return s.explain(ctx, c.user, err)
 	}
-	if newKey {
-		s.notify()
-	}
+	s.notify()
 	return platform.OK(c.w, saved, "")
 }
 
@@ -414,10 +417,8 @@ func replaceVault(ctx context.Context, tx pgx.Tx, v *vaultRow, n *nextRow, want 
 		}
 	}
 	// Until the next nightly copy, a restore would bring back records under the old key. So one is wanted soon.
-	if _, err := tx.Exec(ctx, `UPDATE platform.meta SET copy_wanted_at = now()`); err != nil {
-		return err
-	}
-	return leaveNotice(ctx, tx, v.user, "key_changed", nil)
+	_, err = tx.Exec(ctx, `UPDATE platform.meta SET copy_wanted_at = now()`)
+	return err
 }
 
 // pageOf numbers records from 0 so that those with the same number fit in one answer: one request of the

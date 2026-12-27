@@ -33,7 +33,8 @@ type line struct {
 const (
 	first, second, moments = 0, 1, 2
 
-	longest = 60 // more don't wait. With 1.25 seconds between two emails, the last one leaves after 2 and a half minutes
+	longest  = 60 // more don't wait. With 1.25 seconds between two emails, the last one leaves after 2 and a half minutes
+	signedIn = 15 // so many more can wait if somebody signed in asks. So strangers can't close the line for them
 )
 
 // again is how many places later an email is tried again: after about 20 seconds, 1 minute and 4 minutes. A code is
@@ -49,10 +50,15 @@ func newLine(every time.Duration) *line {
 // next is the first place whose moments are both still to come.
 func (l *line) next() int64 { return int64(time.Since(l.began)/(l.every*moments)) + 1 }
 
-func (l *line) isFull() bool {
+// isFull says whether the line has no place left for a stranger, or for somebody who is signed in.
+func (l *line) isFull(forSignedIn bool) bool {
+	most := int64(longest)
+	if forSignedIn {
+		most += signedIn
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.last-l.next() >= longest
+	return l.last-l.next() >= most
 }
 
 func (l *line) join() (place int64) {

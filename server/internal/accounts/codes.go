@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -254,6 +255,9 @@ func (s *Service) resetPassword(c *call) error {
 	}
 	var answer signedInAnswer
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if err := takeAccount(ctx, tx, user.ID); err != nil {
+			return err
+		}
 		if found != nil {
 			if won, err := useCode(ctx, tx, found.id); err != nil {
 				return err
@@ -376,7 +380,7 @@ func (s *Service) askToChangeEmail(c *call) error {
 	if email == c.user.Email {
 		return errEmailTaken() // their own, so it's no news to them
 	}
-	if err := s.codes.Take(ctx, forChange); err != nil {
+	if err := s.takeSignedIn(c, forChange); err != nil {
 		return err
 	}
 	// Anyone can make an account and ask here about other addresses. So this too does and answers the same for
@@ -446,6 +450,9 @@ func (s *Service) confirmChangeEmail(c *call) error {
 	}
 	var due time.Time
 	err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if err := takeAccount(ctx, tx, c.user.ID); err != nil {
+			return err
+		}
 		if won, err := useCode(ctx, tx, found.id); err != nil {
 			return err
 		} else if !won {
@@ -477,6 +484,19 @@ func (s *Service) confirmChangeEmail(c *call) error {
 
 // --- Deleting the account ---
 
+// takeSignedIn takes the place of an email that only somebody signed in can ask for. When strangers have used up the day's,
+// each person still gets one from those that are kept. Otherwise strangers could stop anybody from deleting an account.
+func (s *Service) takeSignedIn(c *call, purpose string) error {
+	full := s.codes.Take(c.ctx(), purpose)
+	if p := (*platform.Problem)(nil); !errors.As(full, &p) || p.Code != "EMAIL_LIMIT" {
+		return full
+	}
+	if _, err := s.limits.Take(c.ctx(), http.Header{}, fromTheKept, c.user.ID); err != nil {
+		return full
+	}
+	return s.codes.TakeKept(c.ctx())
+}
+
 func (s *Service) askToDelete(c *call) error {
 	f, err := platform.ReadFields(c.body)
 	if err != nil {
@@ -497,7 +517,7 @@ func (s *Service) askToDelete(c *call) error {
 	} else if !right {
 		return platform.Forbidden("INVALID_PASSWORD", "Invalid password") // 403: 401 would mean "signed out"
 	}
-	if err := s.codes.Take(ctx, forDeletion); err != nil {
+	if err := s.takeSignedIn(c, forDeletion); err != nil {
 		return err
 	}
 	code, err := s.newStoredCode(ctx, c.user.ID, forDeletion, "")

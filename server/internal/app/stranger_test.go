@@ -564,7 +564,26 @@ func TestEmailsLastTheMonth(t *testing.T) {
 	if forgot(known.email) != 503 || len(w.mail.to(known.email)) != 0 {
 		t.Fatal("the answer differs")
 	}
-	known.send("POST", "/api/v1/auth/delete-account/initiate", object{"password": goodPassword}).is(503, "EMAIL_LIMIT")
+	// Whoever is signed in still gets one that is kept, so that strangers can't stop anybody from leaving. Two of the
+	// day's five warnings stay, and what an address has asked for is no secret: strangers hear the same as before.
+	askToLeave := func(p *person) *answer {
+		return p.send("POST", "/api/v1/auth/delete-account/initiate", object{"password": goodPassword})
+	}
+	askToLeave(known).is(200)
+	askToLeave(known).is(503, "EMAIL_LIMIT") // one for each
+	if l := w.mail.to(known.email); len(l) != 1 || l[0].Code == "" {
+		t.Fatal(len(l), "emails to the one who wants to leave")
+	}
+	mover := w.person()
+	mover.send("POST", "/api/v1/users/email/request", object{"newEmail": "m_" + short() + "@example.com", "password": goodPassword}).is(200)
+	askToLeave(w.person()).is(200)
+	askToLeave(w.person()).is(503, "EMAIL_LIMIT")
+	if n := one[int](w, `SELECT warnings FROM mail.sent`); n != 3 {
+		t.Fatal(n, "of the day's 5 warnings are used up")
+	}
+	if forgot("nobody@example.com") != 503 || forgot(known.email) != 503 || register() != 503 {
+		t.Fatal("strangers get some of those that are kept")
+	}
 
 	// Somebody uses up every day. It gets less each day, but there is always a tomorrow, as the answer says.
 	signUps := 23
@@ -655,7 +674,7 @@ func TestWrongPasswordsSendNothing(t *testing.T) {
 func TestNoWarningNoRemoval(t *testing.T) {
 	w := start(t, func(c *platform.Config) { c.EmailsPerMonth = 200 })
 	p, _, _ := w.withVault()
-	w.sql(`INSERT INTO mail.sent (day, warnings) VALUES ((now() AT TIME ZONE 'UTC')::date, 4)`)
+	w.sql(`INSERT INTO mail.sent (day, warnings, codes) VALUES ((now() AT TIME ZONE 'UTC')::date, 4, 34)`)
 	other, _, k := w.withVault()
 	_, a := other.changeKey(k, newKey(2), wrap(), nil)
 	a.is(200)

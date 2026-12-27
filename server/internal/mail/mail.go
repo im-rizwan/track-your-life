@@ -152,11 +152,19 @@ func (n notice) words() (subject, text string, err error) {
 	case "removal_stopped":
 		return "Stopped, nothing changes - Muhasabah",
 			"A device that has your key stopped what was waiting. Your account and your history stay as they are.", nil
-	case "key_changed":
-		return "Your history has a new key - Muhasabah",
-			"Your history was locked with a new key, from a device that had the old one. Your earlier recovery code no longer works. If this wasn't you, someone else is holding a device that can open your history.", nil
+	case aboutTheKey: // one text for a first code, another one and a new key: see takeNext in internal/vault/next.go
+		return "A new recovery code for your history - Muhasabah",
+			fmt.Sprintf("A recovery code was made for your Muhasabah history%s. If that was you, there's nothing to do. Keep it somewhere safe. If you had a code before, it no longer works.\n\nIf it wasn't you, someone used a phone or browser that can open your history, and knows your password. Choose a new password now. Then open Muhasabah where you still can, and make a new code in Settings with \"Someone may have seen it\".", n.on()), nil
 	}
 	return "", "", fmt.Errorf("no words for a notice about %s", n.kind)
+}
+
+// on is the day on which something happened.
+func (n notice) on() string {
+	if at, err := time.Parse(time.RFC3339, n.params["on"]); err == nil {
+		return at.UTC().Format(" on 2 January 2006")
+	}
+	return ""
 }
 
 func (n notice) day() string {
@@ -185,6 +193,9 @@ func (s *Service) Wake() {
 	default:
 	}
 }
+
+// aboutTheKey is the kind of a notice about a new recovery code or a new key.
+const aboutTheKey = "key_changed"
 
 const (
 	keepTrys  = 3 * 24 * time.Hour
@@ -268,7 +279,7 @@ func (s *Service) claim(ctx context.Context) (*notice, error) {
 		}
 		// The service drops what is above its plan and doesn't say so. So this one stays in the list until
 		// there is room, and what waits for it goes on waiting.
-		room, err := s.roomForWarning(ctx, tx)
+		room, err := s.takeForNotice(ctx, tx, x.kind)
 		if err != nil {
 			return err
 		}
@@ -276,9 +287,6 @@ func (s *Service) claim(ctx context.Context) (*notice, error) {
 			s.log.Error("a warning waits, because the month's emails are used up", "kind", x.kind)
 			x.to = nil
 			_, err := tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = $2 WHERE id = $1`, x.id, tomorrow().Add(time.Minute))
-			return err
-		}
-		if err := count(ctx, tx, "warnings"); s.month > 0 && err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE mail.outbox SET next_try_at = now() + interval '5 minutes' WHERE id = $1`, x.id)
@@ -301,12 +309,17 @@ func (s *Service) sendOne(ctx context.Context, n notice) error {
 	if err != nil {
 		wait := time.Minute << min(n.attempts, 6) // 1, 2, 4 … 64 minutes
 		s.log.Error("a notice could not be sent", "kind", n.kind, "tries", n.attempts+1, "why", platform.SafeError(err))
-		// A waiting removal needs its notice, however long that takes. Others are given up after three days.
+		// A waiting removal needs its notice, however long that takes. Others are given up after three days, and one about
+		// the key after 14: nothing else tells the owner.
+		keep := keepTrys
+		if n.kind == aboutTheKey {
+			keep = 14 * 24 * time.Hour
+		}
 		_, err := s.db.Exec(ctx, `
 			WITH given_up AS (DELETE FROM mail.outbox WHERE id = $1 AND created_at < now() - $3::interval
 				AND NOT $4 RETURNING id)
 			UPDATE mail.outbox SET attempts = attempts + 1, next_try_at = now() + $2::interval
-			WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM given_up)`, n.id, wait, keepTrys, waits)
+			WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM given_up)`, n.id, wait, keep, waits)
 		return err
 	}
 	return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {

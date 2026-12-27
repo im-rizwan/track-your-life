@@ -63,7 +63,7 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `JWT_SECRET`, `JWT_REFRESH_SECRET` | Two different long random texts. Changing one signs everyone out |
 | `CORS_ORIGIN` | The web app's address |
 | `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
-| `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings (`internal/mail/budget.go`) |
+| `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings and for people who are signed in (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
 | `EMAIL_EVERY_MS` | The time between two emails, because EmailJS takes one a second. 1250 if left out, in test mode 10. An email leaves up to 3 seconds after the request, later if others wait (`internal/mail/line.go`) |
 | `VAULT_MAX_MB` | Space for one account. 20 fits the free database |

@@ -33,6 +33,8 @@ type Codes interface {
 	Later(decide func(ctx context.Context) (platform.CodeEmail, error))
 	// Take takes the place of one email of the day, or gives the answer when none is left.
 	Take(ctx context.Context, purpose string) error
+	// TakeKept takes one of the few that are kept for people who are signed in, when the day's are used up.
+	TakeKept(ctx context.Context) error
 	// Wake is called after a notice was left in the list, so that it goes out now.
 	Wake()
 }
@@ -70,6 +72,8 @@ var (
 	// Anyone can ask for these emails, and a free plan has few. One network can't use up everyone's.
 	emailsByNetwork = platform.Rule{Name: "send-address-day", Max: 15, Day: true, Message: "Too many email requests from this network today, please try again tomorrow."}
 	emailsByUser    = platform.Rule{Name: "send-user-day", Max: 6, Day: true, Message: "Too many email requests today, please try again tomorrow."}
+	// How many one person gets from those that are kept, on a day when strangers have used up all others.
+	fromTheKept = platform.Rule{Name: "kept-user-day", Max: 1, Day: true, Message: "Not shown: the answer is that there are none left."}
 	// One budget for every request that checks the password of someone signed in, so that guesses
 	// can't be spread over them.
 	passwordGuesses = platform.Rule{Name: "password-user", Max: 5, FailedOnly: true, Message: "Too many incorrect password attempts, please try again later."}
