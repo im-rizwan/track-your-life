@@ -116,6 +116,12 @@ func (c *Count) Settle(ctx context.Context, status int) {
 		`UPDATE platform.rate_limit SET used = greatest(used - 1, 0) WHERE key_hash = $1 AND window_start = $2`, c.key, c.window)
 }
 
+// GiveBack is for a count that turned out not to be needed.
+func (c *Count) GiveBack(ctx context.Context) error {
+	_, err := c.limiter.db.Exec(ctx, `UPDATE platform.rate_limit SET used = greatest(used - 1, 0) WHERE key_hash = $1 AND window_start = $2`, c.key, c.window)
+	return err
+}
+
 // Forget lets somebody's counts begin again.
 func (l *Limiter) Forget(ctx context.Context, who string, rules ...Rule) error {
 	for _, rule := range rules {

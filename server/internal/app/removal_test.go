@@ -180,7 +180,7 @@ func TestDeletingAnAccountWithAVault(t *testing.T) {
 	}
 	w.sendMail()
 	l := w.mail.to(p.email)
-	if l[len(l)-1].Subject != "Account Deleted - Muhasabah" {
+	if l[len(l)-1].Subject != "Your account is deleted - Muhasabah" {
 		t.Fatal("no goodbye")
 	}
 	p.send("GET", "/api/v2/vault", nil).is(401)

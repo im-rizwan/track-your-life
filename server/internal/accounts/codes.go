@@ -63,11 +63,21 @@ func (s *Service) resendVerification(c *call) error {
 		return err
 	}
 	ctx := c.ctx()
-	if err := s.codes.Take(ctx, forVerifying); err != nil {
-		return err
-	}
 	n, err := newcomerByNumber(ctx, s.db, s.addressHash(email), hashToken(number))
 	if err != nil {
+		return err
+	}
+	if n != nil || s.gave(email, number) { // a number of their own, so nobody asks here about any address they like
+		if taken, err := s.sayTaken(c, f, email); err != nil {
+			return err
+		} else if taken {
+			return errHasAccount()
+		}
+	}
+	if n == nil && wantsToKnow(f) {
+		return platform.NotFound("SIGN_UP_NOT_FOUND", "This sign-up has run out. Please sign up again")
+	}
+	if err := s.codes.Take(ctx, forVerifying); err != nil {
 		return err
 	}
 	if n != nil {
@@ -161,6 +171,14 @@ func (s *Service) verifyEmail(c *call) error {
 		return err
 	}
 	if n == nil {
+		// The answer to the right code can be lost on the way. Then the account is made, and the app tries the same again.
+		if s.gave(email, number) {
+			if taken, err := s.sayTaken(c, f, email); err != nil {
+				return err
+			} else if taken {
+				return errHasAccount()
+			}
+		}
 		return errCode()
 	}
 	var answer signedInAnswer
@@ -173,7 +191,10 @@ func (s *Service) verifyEmail(c *call) error {
 		if answer.User, err = addUser(ctx, tx, email, *n); err != nil {
 			return err
 		}
-		if answer.User == nil { // there is an account with this address
+		if answer.User == nil { // there is an account with this address, and whoever has the code has the mailbox too
+			if wantsToKnow(f) {
+				return errHasAccount()
+			}
 			return errCode()
 		}
 		answer.Tokens, err = s.startSession(ctx, tx, answer.User, platform.Meta(c.r))
@@ -390,11 +411,16 @@ func (s *Service) askToChangeEmail(c *call) error {
 	if email == c.user.Email {
 		return errEmailTaken() // their own, so it's no news to them
 	}
+	if taken, err := s.tellTaken(c, email); err != nil { // apps from before know this answer too
+		return err
+	} else if taken {
+		return errEmailTaken()
+	}
 	if err := s.takeSignedIn(c, forChange); err != nil {
 		return err
 	}
-	// Anyone can make an account and ask here about other addresses. So this too does and answers the same for
-	// all: a code is stored, which ends the one before, and only the address itself is told that it's taken.
+	// Anyone can make an account and ask here about other addresses. So when nothing is said any more, this too does and
+	// answers the same for all: a code is stored, which ends the one before, and only the address itself is told.
 	code, err := s.newStoredCode(ctx, c.user.ID, forChange, email)
 	if err != nil {
 		return err
@@ -415,7 +441,9 @@ func (s *Service) askToChangeEmail(c *call) error {
 	return platform.OK(c.w, map[string]string{"message": "Verification code sent to new email address."}, "Verification code sent")
 }
 
-func errEmailTaken() error { return platform.Conflict("", "Email already in use") }
+func errEmailTaken() error {
+	return platform.Conflict("EMAIL_TAKEN", "This email address already has an account")
+}
 
 // newStoredCode makes and stores a code. It takes the place of an earlier one for the same purpose.
 func (s *Service) newStoredCode(ctx context.Context, userID, purpose, newEmail string) (code string, err error) {

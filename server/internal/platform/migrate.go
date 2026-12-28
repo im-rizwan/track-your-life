@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Migrate brings the database up to date. It runs as its own step before a release, never while the
@@ -54,6 +55,22 @@ func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error)
 		ran = append(ran, name)
 	}
 	return ran, nil
+}
+
+// NotRun is the first of the files that hasn't run in this database, or nothing.
+func NotRun(ctx context.Context, db *pgxpool.Pool, files fs.FS) (string, error) {
+	names, err := fs.Glob(files, "*.sql")
+	if err != nil {
+		return "", err
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		var done bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform.migration WHERE name = $1)`, name).Scan(&done); err != nil || !done {
+			return name, err
+		}
+	}
+	return "", nil
 }
 
 // PartUsers are the database users that the parts sign in with, and the one that makes copies.

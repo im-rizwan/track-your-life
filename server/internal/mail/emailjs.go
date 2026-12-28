@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"muhasabah/server/internal/platform"
 )
 
-// EmailJS is the email service the app uses today. Its template there has these fields.
+// EmailJS is the email service the app uses today. How an email looks is kept there, in one template for all of them.
+// template.html is a copy of it: change both. It draws the code, and what is said about it, only if there is one.
 type EmailJS struct {
 	Account platform.EmailJS
 	Address string // of the service; tests put their own here
@@ -27,8 +29,10 @@ func NewEmailJS(account platform.EmailJS) *EmailJS {
 }
 
 func (e *EmailJS) Send(ctx context.Context, l Letter) error {
-	fields := map[string]string{
-		"to_email": l.To, "to_name": "User", "subject": l.Subject, "message": l.Text, "app_name": "Muhasabah",
+	fields := map[string]any{
+		"to_email": l.To, "subject": l.Subject,
+		"title": strings.TrimSuffix(l.Subject, " - Muhasabah"), "paragraphs": strings.Split(l.Text, "\n\n"),
+		"to_name": "User", "message": l.Text, "app_name": "Muhasabah", // only for the template from before
 	}
 	if l.Code != "" {
 		fields["otp_code"], fields["purpose"], fields["expiry_minutes"] = l.Code, l.Purpose, strconv.Itoa(l.Minutes)

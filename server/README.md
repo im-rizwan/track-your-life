@@ -25,8 +25,9 @@ A part never imports another part, and signs in to the database with a user of i
 1. **No key, no recovery code and nothing readable from an entry may ever reach this server.** Not in a request, a table, a log, an email or a copy. `internal/app/private_test.go` looks for them everywhere. If you add a column, a log line or a field, that test and its lists come first.
 2. **Nothing private in an address.** The hosting company logs addresses. Ids go in the body, the cursor and Now's tag in headers.
 3. **Nothing in the database may show how often or when somebody saves.** It would show who prays when, and who doesn't. So there is no time and no date beside a box, no count of saves, and one request is one revision. `TestNothingShowsHowOftenSomebodySaves` compares a quiet day with a busy one in every table. What the server has to count for a day, it counts in memory.
-4. **New devices that show a QR code are only in memory** (`internal/vault/arrivals.go`). While one copy of the server runs, that is enough. Before there are two side by side, they need a table.
-5. **Never keep the server awake on purpose** while it is on a free plan: no "is it up?" service that calls every few minutes.
+4. **Whether an address has an account is said in one way only:** `internal/accounts/taken.go`, and so often a day. An account here says something about a person's religion. Every other request gives the same answer for every address, after the same work. `internal/app/stranger_test.go` tries it.
+5. **New devices that show a QR code are only in memory** (`internal/vault/arrivals.go`). While one copy of the server runs, that is enough. Before there are two side by side, they need a table.
+6. **Never keep the server awake on purpose** while it is on a free plan: no "is it up?" service that calls every few minutes.
 
 ## Run it on your computer
 
@@ -65,7 +66,8 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `CORS_ORIGIN` | The web app's address |
 | `WEB_SIGN_UP` | `off` when only the phone app may make accounts. `on` if left out, for the website from before that. Turn it off once the new website is live |
 | `TERMS_VERSIONS` | The day on the Terms and the Privacy Policy that a new person has to agree to, such as `2027-01-15`. Several with commas, while phones with the version before are still about. Left out, nobody is asked. Set it only when both pages are public and the apps that ask are out: older apps can't make an account from then on |
-| `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
+| `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service. How an email looks is in its one template there. `internal/mail/template.html` is a copy of it: after a change here, paste it there |
+| `SAY_TAKEN_PER_DAY` | How often a day, to everybody together, an app is told at once that an address has an account. 50 if left out. 0 is never: then only the address itself is told, by email (`internal/accounts/taken.go`) |
 | `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings and for people who are signed in (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
 | `EMAIL_EVERY_MS` | The time between two emails, because EmailJS takes one a second. 1250 if left out, in test mode 10. An email leaves up to 3 seconds after the request, later if others wait (`internal/mail/line.go`) |
@@ -168,6 +170,7 @@ Logs are one line of JSON for each event. Every answer carries `X-Request-ID`, a
 | --- | --- | --- |
 | `the settings are not right` | A setting is missing or wrong | The same line names each one |
 | `this database is a copy that isn't ready` | `backup restore` stopped before its end | Read what it said, and run it to the end |
+| `the server can't start` with `… hasn't run in this database` | The tables are from before this version | Run `migrate`, then start it again. At Render the version before goes on running meanwhile |
 | `the server can't start` with `database error 28P01` | A wrong database password | Run `migrate` with the password that the settings have |
 | `the database is filling up` | 70% of the plan is used | A larger plan, or a lower `VAULT_MAX_MB`. At 90% new people get 503 `SERVER_FULL`, so that everyone else can go on |
 | `an email with a code could not be sent`, with `"tries":4` | The email service refuses. After about 20 seconds, 1 minute and 4 minutes it is tried again, and after the fourth time given up. The person sees no error: they wait, and ask for another code | One now and then is nothing. If all say so, look at the service's own page. Nobody can sign up until it works |

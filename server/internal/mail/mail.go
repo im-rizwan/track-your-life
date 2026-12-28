@@ -23,8 +23,8 @@ import (
 
 // Letter is one email, before the email service puts it into its template.
 type Letter struct {
-	To, Subject, Text string
-	Code              string // empty for a notice
+	To, Subject, Text string // an empty line in Text begins a new paragraph
+	Code              string // empty for a notice, and for the two in codeWords that have none
 	Purpose           string
 	Minutes           int // that the code still works
 }
@@ -51,19 +51,24 @@ func New(db *pgxpool.Pool, log *slog.Logger, sender Sender, month int, every tim
 
 // The words of the emails with a code, by purpose.
 var codeWords = map[string]struct{ subject, text string }{
-	"EMAIL_VERIFICATION": {"Verify Your Email - Muhasabah",
-		"Welcome to Muhasabah! Please use the following code to verify your email address:"},
-	"PASSWORD_RESET": {"Password Reset Request - Muhasabah",
-		"You requested to reset your password. Use the following code to continue:"},
-	"ACCOUNT_DELETION": {"Account Deletion Confirmation - Muhasabah",
-		"You requested to delete your account. Use the following code to confirm deletion:"},
-	// These two hold no code. Nobody else learns that the address has an account.
-	"SIGN_UP_AGAIN": {"You already have an account - Muhasabah",
-		"Someone tried to sign up for Muhasabah with this email address. It already has an account. If this was you, sign in, or choose \"Forgot password\" there. If it wasn't, you don't have to do anything. Nothing was changed."},
+	"EMAIL_VERIFICATION": {"Verify your email - Muhasabah",
+		"Welcome to Muhasabah! Type this code in Muhasabah to confirm your email address."},
+	"PASSWORD_RESET": {"Choose a new password - Muhasabah",
+		"You asked to choose a new password. Type this code in Muhasabah to go on."},
+	"ACCOUNT_DELETION": {"Confirm the deletion of your account - Muhasabah",
+		"You asked to delete your Muhasabah account. Type this code to confirm it."},
+	"EMAIL_CHANGE": {"Confirm your new email address - Muhasabah",
+		"You asked to use this email address for your Muhasabah account. Type this code to confirm it."},
+	// These two hold no code. Nobody else learns that the address has an account. No link either: anybody can have the
+	// first one sent to anybody, and people who press "Sign in" in an email will press it in a false one too.
+	"SIGN_UP_AGAIN": {"You already have a Muhasabah account",
+		"So you don't need a new one, and there's no code in this email.\n\n" +
+			"To get in, open the Muhasabah app and press \"Sign in\". If the app is asking you for a code, go back first. Use this email address and your password.\n\n" +
+			"Don't know your password any more? Press \"Forgot password?\" there, and we'll email you a code to choose a new one.\n\n" +
+			"If it wasn't you who tried to sign up, you don't have to do anything. Nothing was changed."},
 	"EMAIL_CHANGE_TAKEN": {"This address already has an account - Muhasabah",
-		"Someone wanted to use this email address for another Muhasabah account. It already has one, so nothing was changed. If this was you, sign in with this address, or delete that account first."},
-	"EMAIL_CHANGE": {"Email Change Verification - Muhasabah",
-		"You requested to change your email address. Use the following code to verify your new email:"},
+		"Someone wanted to use this email address for another Muhasabah account. It already has one, so nothing was changed.\n\n" +
+			"If this was you, sign in with this address, or delete that account first. If it wasn't, you don't have to do anything."},
 }
 
 // Later gives an email with a code the next place in the line. Take has made room for it. When its moment comes, decide
@@ -134,22 +139,22 @@ func (n notice) words() (subject, text string, err error) {
 	switch n.kind {
 	case "email_changed":
 		return "Your email address was changed - Muhasabah",
-			fmt.Sprintf("The email address on your Muhasabah account was changed%s. If this was you, no action is needed. If it wasn't, your account may have been accessed by someone else.", maskedTo(n.present)), nil
+			fmt.Sprintf("The email address on your Muhasabah account was changed%s.\n\nIf this was you, no action is needed. If it wasn't, your account may have been accessed by someone else.", maskedTo(n.present)), nil
 	case "account_deleted":
-		return "Account Deleted - Muhasabah",
+		return "Your account is deleted - Muhasabah",
 			"Your account and entries have been removed. The locked backups go within 8 days.", nil
 	case "account_deletion_waiting":
 		return "Your account will be deleted - Muhasabah",
-			fmt.Sprintf("Someone signed in to your Muhasabah account asked to delete it, on a device that doesn't have your key. It will be deleted on %s, with everything in it. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
+			fmt.Sprintf("Someone signed in to your Muhasabah account asked to delete it, on a device that doesn't have your key. It will be deleted on %s, with everything in it.\n\nIf this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
 	case "vault_removal_waiting":
 		return "Your history will be erased - Muhasabah",
-			fmt.Sprintf("Someone signed in to your Muhasabah account asked to start again, on a device that doesn't have your key. Your locked history will be erased on %s. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
+			fmt.Sprintf("Someone signed in to your Muhasabah account asked to start again, on a device that doesn't have your key. Your locked history will be erased on %s.\n\nIf this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
 	case "vault_put_back_waiting":
 		return "An earlier history will come back - Muhasabah",
-			fmt.Sprintf("Someone wrote to us from this address and asked for your Muhasabah history as it was before your last new key. On %s it takes the place of the present one, and your earlier recovery code works again. If this wasn't you, open Muhasabah on a phone or browser that you use now and stop it there. Then choose a new password for this mailbox.", n.day()), nil
+			fmt.Sprintf("Someone wrote to us from this address and asked for your Muhasabah history as it was before your last new key. On %s it takes the place of the present one, and your earlier recovery code works again.\n\nIf this wasn't you, open Muhasabah on a phone or browser that you use now and stop it there. Then choose a new password for this mailbox.", n.day()), nil
 	case "email_change_waiting":
 		return "Your account will get another email address - Muhasabah",
-			fmt.Sprintf("Someone signed in to your Muhasabah account asked to give it another email address, on a device that doesn't have your key. It will change on %s. If this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
+			fmt.Sprintf("Someone signed in to your Muhasabah account asked to give it another email address, on a device that doesn't have your key. It will change on %s.\n\nIf this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
 	case "removal_stopped":
 		return "Stopped, nothing changes - Muhasabah",
 			"A device that has your key stopped what was waiting. Your account and your history stay as they are.", nil

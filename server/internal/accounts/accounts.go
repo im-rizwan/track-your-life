@@ -57,7 +57,7 @@ func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platfo
 		cfg: cfg, db: db, log: log, limits: limits, codes: codes, vault: vault,
 		gate:   newGate(cfg.PasswordChecks),
 		tokens: tokens{access: []byte(cfg.JWTSecret), refresh: []byte(cfg.RefreshSecret), accessTTL: cfg.AccessTTL, refreshTTL: cfg.RefreshTTL},
-		spare:  HashPassword(newNumber()), // of a password that nobody knows
+		spare:  HashPassword(platform.NewUUID()), // of a password that nobody knows
 	}
 }
 
@@ -74,6 +74,11 @@ var (
 	emailsByUser    = platform.Rule{Name: "send-user-day", Max: 6, Day: true, Message: "Too many email requests today, please try again tomorrow."}
 	// How many one person gets from those that are kept, on a day when strangers have used up all others.
 	fromTheKept = platform.Rule{Name: "kept-user-day", Max: 1, Day: true, Message: "Not shown: the answer is that there are none left."}
+	// An app may say at once that an address has an account (taken.go). These keep anybody from checking a long list. They
+	// refuse nothing: when one is used up, the answer is as for a new address, and the address itself is told by email.
+	askedByNetwork = platform.Rule{Name: "taken-asked-day", Max: 20, Day: true}
+	takenByNetwork = platform.Rule{Name: "taken-told-day", Max: 10, Day: true}
+	takenByAll     = platform.Rule{Name: "taken-told-all-day", Day: true} // SAY_TAKEN_PER_DAY
 	// One budget for every request that checks the password of someone signed in, so that guesses
 	// can't be spread over them.
 	passwordGuesses = platform.Rule{Name: "password-user", Max: 5, FailedOnly: true, Message: "Too many incorrect password attempts, please try again later."}

@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -14,7 +15,9 @@ import (
 	"muhasabah/server/internal/mail"
 	"muhasabah/server/internal/platform"
 	"muhasabah/server/internal/vault"
+	"muhasabah/server/migrations"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -63,6 +66,20 @@ func New(ctx context.Context, cfg platform.Config, log *slog.Logger, sender mail
 		a.Close()
 		if err == nil {
 			err = errors.New("this database is a copy that isn't ready. Run `backup play-back` first, see README.md")
+		}
+		return nil, err
+	}
+
+	// With a table or a column missing, a part of the requests would fail while the rest looks fine.
+	missing, err := platform.NotRun(ctx, platformDB, migrations.Files)
+	var refused *pgconn.PgError
+	if errors.As(err, &refused) && refused.Code == "42501" { // not even the file that lets this user look has run
+		missing, err = "010_newest.sql", nil
+	}
+	if err != nil || missing != "" {
+		a.Close()
+		if err == nil {
+			err = fmt.Errorf("%s hasn't run in this database. Run `migrate` first, see README.md", missing)
 		}
 		return nil, err
 	}

@@ -16,9 +16,9 @@ import (
 )
 
 // An account here says something about a person's religion. So a stranger must not be able to find out
-// who has one, by any request.
+// who has one, by any request. taken_test.go has the one exception, and that it ends in this same silence.
 func TestAStrangerLearnsNothing(t *testing.T) {
-	w := start(t)
+	w := start(t, neverSays)
 	open := func(path string, body object) *answer {
 		w.sql(`DELETE FROM platform.rate_limit`)
 		return w.send("POST", "/api/v1/auth"+path, body, nil)
@@ -63,7 +63,7 @@ func TestAStrangerLearnsNothing(t *testing.T) {
 // stranger tries everything that needs no mailbox, in any order, with every number they were ever given. The same is
 // done with one address of each kind, and all have to hear the same, word for word.
 func TestAStrangerWithPatience(t *testing.T) {
-	w := start(t)
+	w := start(t, neverSays)
 	stranger := w.person()
 	reset := func(email string) {
 		w.auth("forgot-password", object{"email": email}).is(200)
@@ -180,7 +180,7 @@ func TestAStrangerWithPatience(t *testing.T) {
 // so long that 80 ms could get lost in it, so for those only the rows count. They are counted for all, also those that are
 // written after the answer: the stranger's next request could feel them.
 func TestAStrangerWithAWatch(t *testing.T) {
-	w := start(t)
+	w := start(t, neverSays)
 	stranger := w.person()
 	w.sql(`CREATE SEQUENCE public.written; GRANT USAGE ON SEQUENCE public.written TO PUBLIC`)
 	w.sql(`CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('public.written'), pg_sleep(0.08); RETURN NULL; END $$`)
@@ -330,7 +330,7 @@ func TestEveryGuessCounts(t *testing.T) {
 // Asking for one address ends the code for the one before, also when the second has an account. Otherwise the first code,
 // which still works or doesn't, tells about the second address.
 func TestAskingForTwoAddresses(t *testing.T) {
-	w := start(t)
+	w := start(t, neverSays)
 	ask := func(p *person, email string) {
 		w.sql(`DELETE FROM platform.rate_limit`)
 		p.send("POST", "/api/v1/users/email/request", object{"newEmail": email, "password": goodPassword}).is(200)
@@ -379,14 +379,14 @@ func TestSigningUpWithAnAddressThatHasAnAccount(t *testing.T) {
 	w := start(t)
 	p, _, _ := w.withVault()
 	number, _ := w.signUp(p.email, strangers)
-	if l := w.mail.to(p.email); len(l) != 1 || !strings.Contains(l[0].Subject, "already have an account") || l[0].Code != "" {
+	if l := w.mail.to(p.email); len(l) != 1 || !strings.Contains(l[0].Subject, "already have a Muhasabah account") || l[0].Code != "" {
 		t.Fatal(l)
 	}
 	w.login(p.email, goodPassword).is(200)
 	number = w.login(p.email, strangers).is(401, "EMAIL_NOT_VERIFIED").facts()["signUp"].(string) // as for any address
 	w.auth("resend-verification", object{"email": p.email, "signUp": number}).is(200)
 	w.app.Settle()
-	if l := w.mail.to(p.email); len(l) != 2 || !strings.Contains(l[1].Subject, "already have an account") || l[1].Code != "" {
+	if l := w.mail.to(p.email); len(l) != 2 || !strings.Contains(l[1].Subject, "already have a Muhasabah account") || l[1].Code != "" {
 		t.Fatal("a code for an account that is confirmed")
 	}
 	p.send("GET", "/api/v2/vault", nil).is(200)

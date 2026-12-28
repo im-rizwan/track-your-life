@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"mime"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -30,7 +31,9 @@ const (
 	arrivalTTL      = 2 * time.Minute // until somebody scans it
 	scannedTTL      = 5 * time.Minute // from then on: to read who is asking, and to type the password
 	mostArrivals    = 5000
-	mostFromAddress = 40
+	mostFromAddress = 40            // one home, one café
+	mostFrom48      = 200           // and the larger ranges of IPv6 around it, because one customer can have 256 "homes", and a
+	mostFrom32      = 1000          // hosting company 16 million. Otherwise one of them could fill the list, and nobody else gets in
 	arrivalShortest = 32 + wrapSize // a public key, and the smallest box
 	arrivalLargest  = 400
 )
@@ -63,15 +66,23 @@ func errNoArrival() error {
 func (l *arrivals) add(id string, a *arrival) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now, same := time.Now(), 0
+	now, same, in48, in32 := time.Now(), 0, 0, 0
 	for key, other := range l.waiting {
 		if now.After(other.expires) {
 			delete(l.waiting, key)
-		} else if other.address == a.address {
+			continue
+		}
+		if other.address == a.address {
 			same++
 		}
+		if sameRange(other.address, a.address, 48) {
+			in48++
+		}
+		if sameRange(other.address, a.address, 32) {
+			in32++
+		}
 	}
-	if same >= mostFromAddress {
+	if same >= mostFromAddress || in48 >= mostFrom48 || in32 >= mostFrom32 {
 		p := platform.NewProblem(429, "RATE_LIMITED", "Too many devices are waiting in this network, please try again in a few minutes.")
 		p.RetryAfter = arrivalTTL
 		return p
@@ -87,6 +98,17 @@ func (l *arrivals) add(id string, a *arrival) error {
 	}
 	l.waiting[id] = a
 	return nil
+}
+
+// sameRange says whether two of platform.AddressKey's lie in one larger range of IPv6.
+func sameRange(one, other string, bits int) bool {
+	a, err := netip.ParsePrefix(one) // an IPv4 address isn't written as a range there
+	b, err2 := netip.ParsePrefix(other)
+	if err != nil || err2 != nil {
+		return false
+	}
+	wide, err := a.Addr().Prefix(bits)
+	return err == nil && wide.Contains(b.Addr())
 }
 
 // with runs fn on an arrival that still waits, while nobody else touches it.

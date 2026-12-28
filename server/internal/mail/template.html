@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{subject}}</title>
+<style>
+@media (prefers-color-scheme: dark) {
+  .page { background-color: #141413 !important; }
+  .card { background-color: #1f1f1d !important; border-color: #3a3a37 !important; }
+  .name, .code { color: #93c4bb !important; }
+  .title, .text { color: #f1eee7 !important; }
+  .small { color: #b9b5ab !important; }
+  .box { background-color: #24302e !important; border-color: #47847c !important; }
+}
+</style>
+</head>
+<body class="page" style="margin: 0; padding: 0; background-color: #f8f6f1;">
+<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f8f6f1;">
+<tr><td align="center" style="padding: 32px 16px;">
+  <table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" style="max-width: 520px; background-color: #ffffff; border: 1px solid #e2ded4; border-radius: 12px;">
+  <tr><td align="left" style="padding: 32px 28px; font-family: Arial, Helvetica, sans-serif;">
+    <p class="name" style="margin: 0 0 24px 0; color: #2c5d5b; font-family: Georgia, 'Times New Roman', serif; font-size: 20px; line-height: 1.3;">Muhasabah</p>
+    {{#title}}<h1 class="title" style="margin: 0 0 16px 0; color: #1a1917; font-family: Georgia, 'Times New Roman', serif; font-size: 24px; font-weight: normal; line-height: 1.3;">{{.}}</h1>{{/title}}
+    {{#paragraphs}}<p class="text" style="margin: 0 0 16px 0; color: #1a1917; font-size: 16px; line-height: 1.6;">{{.}}</p>{{/paragraphs}}
+    {{^paragraphs}}<p class="text" style="margin: 0 0 16px 0; color: #1a1917; font-size: 16px; line-height: 1.6;">{{message}}</p>{{/paragraphs}}
+    {{#otp_code}}<table role="presentation" cellpadding="0" cellspacing="0" style="margin: 24px 0;"><tr>
+      <td class="box" style="padding: 16px 28px; background-color: #eaf3f1; border: 1px solid #47847c; border-radius: 8px;"><span class="code" style="color: #2c5d5b; font-family: 'Courier New', Courier, monospace; font-size: 32px; font-weight: bold; letter-spacing: 6px;">{{.}}</span></td>
+    </tr></table>{{/otp_code}}
+    {{#expiry_minutes}}<p class="text" style="margin: 0 0 16px 0; color: #1a1917; font-size: 16px; line-height: 1.6;">This code works for {{.}} minutes.</p>
+    <p class="small" style="margin: 0; color: #5d5a52; font-size: 14px; line-height: 1.6;">Didn't ask for this code? Nothing happens without it, so don't give it to anyone.</p>{{/expiry_minutes}}
+  </td></tr>
+  </table>
+  <p class="small" style="margin: 16px 0 0 0; color: #5d5a52; font-family: Arial, Helvetica, sans-serif; font-size: 13px; line-height: 1.5;">Sent by Muhasabah to {{to_email}}</p>
+</td></tr>
+</table>
+</body>
+</html>

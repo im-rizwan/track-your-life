@@ -33,7 +33,7 @@ paths:
       tags:
       - Accounts
       summary: Register a new user
-      description: 'Answers 201 whether or not the address has an account, so that a stranger can''t find out who has one. A new address gets an account and a code by email. One that was never confirmed gets another sign-up beside the ones before, with a password, a number and a code of its own. Someone who already has an account gets an email that says so, and nothing changes. The app says: look in your mailbox.'
+      description: 'A new address gets a code by email, and an account once the code comes back. One that was never confirmed has no account yet: it gets another sign-up beside the ones before, with a password, a number and a code of its own. If the address has an account, an app that sends `sayIfTaken` gets 409 `EMAIL_TAKEN`, and no email goes out. **Not always:** one network gets this answer 10 times a day, for its first 20 sign-ups, and all together 50 times a day, so that nobody can check a long list of addresses. After that, and without `sayIfTaken`, the answer is 201 as for a new address, and the address gets an email that says it has an account. So the page that asks for the code still needs a way to sign in.'
       requestBody:
         required: true
         content:
@@ -55,7 +55,16 @@ paths:
                   format: date
                   description: The day on the Terms and the Privacy Policy that the person ticked. Their box also says that they are 18 or over. With `TERMS_VERSIONS` set it has to be one of those.
                   example: '2027-01-15'
+                sayIfTaken:
+                  type: boolean
+                  description: Send `true` from an app that understands the 409 `EMAIL_TAKEN`. Apps from before that show it as a fault of the server, so without it everything is as it was. An older server ignores it
       responses:
+        '409':
+          description: '`EMAIL_TAKEN`: the address has an account, so sign in instead. Only with `sayIfTaken`. No email went out, and nothing changed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
           description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`). `TERMS_NOT_AGREED`: `agreed` is missing or is a version that no longer counts (`TERMS_VERSIONS`). The same for every address'
           content:
@@ -112,7 +121,7 @@ paths:
       tags:
       - Accounts
       summary: Verify email with OTP
-      description: 'Confirms the address with the emailed code and the number of the sign-up, and gives the account the password of that sign-up. A stranger may have signed up with the same address: without the number, the owner''s code would confirm the stranger''s password. An unknown address, one that is confirmed already, a wrong code and a wrong number all get the same 422.'
+      description: 'Confirms the address with the emailed code and the number of the sign-up, and gives the account the password of that sign-up. A stranger may have signed up with the same address: without the number, the owner''s code would confirm the stranger''s password. An unknown address, a wrong code and a wrong number all get the same 422. So does an address that is confirmed by now, unless the app sends `sayIfTaken`: then the number of a sign-up that ended in an account gets 409 `EMAIL_TAKEN`. That helps when the answer to the right code was lost on the way.'
       requestBody:
         required: true
         content:
@@ -134,7 +143,16 @@ paths:
                   type: string
                   pattern: ^\d{6}$
                   example: '123456'
+                sayIfTaken:
+                  type: boolean
+                  description: Send `true` from an app that understands the 409 `EMAIL_TAKEN`. Apps from before that show it as a fault of the server, so without it everything is as it was. An older server ignores it
       responses:
+        '409':
+          description: '`EMAIL_TAKEN`: the address is confirmed and has an account, so sign in. Only with `sayIfTaken`, and only for a number that this server gave for this address. Limited as at sign-up. After that it is 422'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
           description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`)'
           content:
@@ -175,8 +193,8 @@ paths:
       tags:
       - Accounts
       summary: Resend email verification OTP
-      description: Send a new verification OTP to the user's email address, for the sign-up with this number. Always responds 200 with the same message,
-        whether or not the email exists or is already verified, so account existence is not revealed. Codes expire
+      description: Send a new verification OTP to the user's email address, for the sign-up with this number. Without `sayIfTaken` it responds 200 with the same message,
+        whether or not there is such a sign-up. With it, 404 `SIGN_UP_NOT_FOUND` says that there is none, and 409 `EMAIL_TAKEN` that the address has an account by now. Codes expire
         after 10 minutes; at most 5 code emails per email address per 15 minutes. The email leaves after
         the answer. If it is refused it is tried again, and at last only logged.
       requestBody:
@@ -195,7 +213,22 @@ paths:
                   example: user@example.com
                 signUp:
                   $ref: '#/components/schemas/SignUp'
+                sayIfTaken:
+                  type: boolean
+                  description: Send `true` from an app that understands the 409 `EMAIL_TAKEN` and the 404 `SIGN_UP_NOT_FOUND`. Apps from before that show it as a fault of the server, so without it everything is as it was. An older server ignores it
       responses:
+        '404':
+          description: '`SIGN_UP_NOT_FOUND`: no sign-up with this number is waiting any more (they last 7 days, and a restored copy may not have it). Sign up again. The same for every address. Only with `sayIfTaken`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`EMAIL_TAKEN`: the address has an account, so sign in instead. Only with `sayIfTaken`. Limited as at sign-up. After that it is 200, and the address gets an email that says it has an account, or it is 404'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
           description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`)'
           content:
@@ -1060,7 +1093,7 @@ paths:
       tags:
       - Accounts
       summary: Request email change
-      description: 'Sends a code to the new address. Needs the account''s password. Wrong passwords count against the same 5 in 15 minutes as changing the password and deleting the account. If the new address belongs to somebody, the answer is the same and that person gets an email. Only someone''s own present address gets 409.'
+      description: 'Sends a code to the new address. Needs the account''s password. Wrong passwords count against the same 5 in 15 minutes as changing the password and deleting the account. An address that has an account gets 409 `EMAIL_TAKEN`, as often as at sign-up. After that the answer is 200 for it too, and that person gets an email that says so.'
       security:
       - BearerAuth: []
       requestBody:
@@ -1114,7 +1147,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: It is this account's own address already
+          description: '`EMAIL_TAKEN`: the new address has an account, also when it is this one'
           content:
             application/json:
               schema:
@@ -1201,7 +1234,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Email already in use, or `REMOVAL_HELD`
+          description: '`EMAIL_TAKEN`: the new address got an account meanwhile. Or `REMOVAL_HELD`'
           content:
             application/json:
               schema:

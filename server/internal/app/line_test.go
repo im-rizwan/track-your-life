@@ -299,10 +299,10 @@ func TestTheRoadToTheEmailServiceIsNeverWarm(t *testing.T) {
 	from, minutes := map[string]bool{}, ""
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Fields map[string]string `json:"template_params"`
+			Fields map[string]any `json:"template_params"`
 		}
 		must(t, json.NewDecoder(r.Body).Decode(&body))
-		from[r.RemoteAddr], minutes = true, body.Fields["expiry_minutes"]
+		from[r.RemoteAddr], minutes = true, body.Fields["expiry_minutes"].(string)
 	}))
 	defer server.Close()
 	service := mail.NewEmailJS(platform.EmailJS{})

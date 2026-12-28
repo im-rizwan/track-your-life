@@ -47,6 +47,10 @@ type Config struct {
 	// pages. Without one the server doesn't ask, because nobody can agree to pages that aren't there.
 	TermsVersions []string
 
+	// How often a day, to everybody together, the server says at once that an address has an account (accounts/taken.go).
+	// 0 is never: the address itself is told by email, and nobody else learns it.
+	SayTakenPerDay int
+
 	WebSignUp bool // whether a browser may make an account. Off once the website sends people to the phone app
 }
 
@@ -82,6 +86,7 @@ func LoadConfig() (Config, error) {
 		VaultNewBytes:    int64(r.number("VAULT_NEW_MB", 5)) << 20,
 		DatabaseMaxBytes: int64(r.number("DATABASE_MAX_MB", 1024)) << 20,
 		EmailsPerMonth:   r.number("EMAILS_PER_MONTH", 200), // EmailJS's free plan
+		SayTakenPerDay:   r.number("SAY_TAKEN_PER_DAY", 50),
 		EmailOff:         r.text("DISABLE_EMAIL", "false") == "true",
 		EmailJS: EmailJS{
 			ServiceID:  r.text("EMAILJS_SERVICE_ID", ""),

@@ -26,13 +26,14 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 404 | `OPERATIONAL_ERROR` | no code of its own, only the message |
 | 404 | `RECORD_NOT_FOUND` | There is no such record |
 | 404 | `SESSION_NOT_FOUND` | Session not found |
+| 404 | `SIGN_UP_NOT_FOUND` | This sign-up has run out. Please sign up again |
 | 404 | `TRANSFER_NOT_FOUND` | This code is wrong or has run out |
 | 404 | `VAULT_NOT_FOUND` | There is no vault yet |
 | 409 | `ARRIVAL_EXISTS` | This QR code is already waiting |
 | 409 | `CURSOR_AHEAD` | The server was restored from a backup. Read everything from the beginning |
+| 409 | `EMAIL_TAKEN` | You already have an account with this email address. Please sign in |
 | 409 | `KEY_CHANGED` | The vault has another key now |
 | 409 | `NEXT_CHANGED` | Something else is ready than this device believes. Make it ready again |
-| 409 | `OPERATIONAL_ERROR` | no code of its own, only the message |
 | 409 | `RECORDS_CHANGED` | Another device saved something meanwhile. Read it first |
 | 409 | `RECORDS_MISSING` | Fewer records are ready than there are now |
 | 409 | `REMOVAL_HELD` | A device that holds your key stopped this a short while ago. Use that device, or write to support |

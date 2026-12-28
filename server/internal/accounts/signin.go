@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
@@ -26,18 +27,32 @@ func errProveByEmail() error {
 		"Too many incorrect passwords. Ask for a code by email to choose a new password, or try again in 15 minutes.")
 }
 
-// newNumber is the number of a sign-up: 16 random bytes. Only its hash is stored.
-func newNumber() string {
+const randomPart = 22 // letters of a number that are random: 16 bytes
+
+// newNumber is the number of a sign-up: 16 random bytes, and a sign that this server gave it for this address, which holds
+// also when the sign-up is over. Only its hash is stored.
+func (s *Service) newNumber(email string) string {
 	b := make([]byte, 16)
 	rand.Read(b)
-	return base64.RawURLEncoding.EncodeToString(b)
+	number := base64.RawURLEncoding.EncodeToString(b)
+	return number + s.signOf(email, number)
 }
 
-// register answers the same whether or not the address has an account. An account here says something about
-// a person's religion, so a stranger must not be able to find out. The address itself is told by email.
+func (s *Service) signOf(email, random string) string {
+	return base64.RawURLEncoding.EncodeToString(s.keyed("sign-up number", email+"\n"+random)[:16])
+}
+
+// gave says whether this server gave the number to a sign-up with this address.
+func (s *Service) gave(email, number string) bool {
+	return len(number) > randomPart && hmac.Equal([]byte(number[randomPart:]), []byte(s.signOf(email, number[:randomPart])))
+}
+
+// register begins a sign-up. An account here says something about a person's religion. Still an app that asks for it is told
+// at once that the address has one: people waited for a code that never came. taken.go keeps that from being a way to
+// check long lists of addresses. When it says nothing, the address itself is told by email.
 //
-// It also does the same: a sign-up is written down for every address, and nothing of an account is touched. So
-// whatever the stranger tries next with this sign-up, there is nothing that could answer differently.
+// Then this answers the same for every address and also does the same: a sign-up is written down, and nothing of an account
+// is touched. So whatever a stranger tries next with this sign-up, there is nothing that could answer differently.
 func (s *Service) register(c *call) error {
 	f, err := platform.ReadFields(c.body)
 	if err != nil {
@@ -52,6 +67,11 @@ func (s *Service) register(c *call) error {
 		return platform.Forbidden("TERMS_NOT_AGREED", "Please update Muhasabah. Making an account needs your yes to its Terms and Privacy Policy")
 	}
 	ctx := c.ctx()
+	if taken, err := s.sayTaken(c, f, email); err != nil {
+		return err
+	} else if taken {
+		return errHasAccount()
+	}
 	if err := s.codes.Take(ctx, forVerifying); err != nil {
 		return err
 	}
@@ -59,7 +79,7 @@ func (s *Service) register(c *call) error {
 	if err != nil {
 		return err
 	}
-	id, number, code := platform.NewUUID(), newNumber(), newCode()
+	id, number, code := platform.NewUUID(), s.newNumber(email), newCode()
 	if err := addNewcomer(ctx, s.db, newcomer{id, hash, agreed}, s.addressHash(email), hashToken(number), s.storable(id, forVerifying, code)); err != nil {
 		return err
 	}
@@ -172,7 +192,7 @@ func (s *Service) notSignedIn(ctx context.Context, who, email, signUp string, ri
 	}
 	// Someone who closed the app while signing up gets a number again. It belongs to that password, so a stranger's
 	// sign-up gets nothing from it. Whether there is an account isn't looked at: that would answer a stranger's question.
-	number := newNumber()
+	number := s.newNumber(email)
 	if found, err := renumberNewcomer(ctx, s.db, s.addressHash(email), signUp, hashToken(number)); err != nil {
 		return err
 	} else if found {

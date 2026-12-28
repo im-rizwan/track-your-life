@@ -48,7 +48,7 @@ func TestEachPartOpensOnlyItsTables(t *testing.T) {
 		"vault_app":     {"platform.job_run", "platform.meta", "vault.aside", "vault.aside_record", "vault.gone", "vault.hold", "vault.next", "vault.next_record", "vault.now", "vault.now_older", "vault.older", "vault.record", "vault.removal", "vault.transfer", "vault.vault"},
 		"catalogue_app": {"catalogue.app_info", "catalogue.notice"},
 		"mail_app":      {"mail.outbox", "mail.sent", "platform.job_run"},
-		"platform_app":  {"platform.job_run", "platform.meta", "platform.rate_limit"},
+		"platform_app":  {"platform.job_run", "platform.meta", "platform.migration", "platform.rate_limit"},
 	}
 	// Whoever makes the copies reads everything, and changes nothing.
 	rows, err := w.db.Query(ctx, `SELECT schemaname || '.' || tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')`)
