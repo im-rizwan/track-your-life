@@ -19,12 +19,14 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 403 | `KEY_REPLACED` | Your key was replaced on another device. Use a transfer code or your recovery code |
 | 403 | `WRITE_TOKEN_REQUIRED` | This needs a device that holds your key |
 | 403 | `WRITE_TOKEN_WRONG` | This device's key doesn't belong to this account |
+| 404 | `ARRIVAL_NOT_FOUND` | This QR code was used, or it has run out |
 | 404 | `NEXT_NOT_FOUND` | This change isn't getting ready any more: another one was begun, or it took more than a week |
 | 404 | `OPERATIONAL_ERROR` | no code of its own, only the message |
 | 404 | `RECORD_NOT_FOUND` | There is no such record |
 | 404 | `SESSION_NOT_FOUND` | Session not found |
 | 404 | `TRANSFER_NOT_FOUND` | This code is wrong or has run out |
 | 404 | `VAULT_NOT_FOUND` | There is no vault yet |
+| 409 | `ARRIVAL_EXISTS` | This QR code is already waiting |
 | 409 | `CURSOR_AHEAD` | The server was restored from a backup. Read everything from the beginning |
 | 409 | `KEY_CHANGED` | The vault has another key now |
 | 409 | `NEXT_CHANGED` | Something else is ready than this device believes. Make it ready again |
@@ -39,6 +41,7 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 409 | `VAULT_REMOVED` | This vault was removed and can't be set up again |
 | 410 | `APP_TOO_OLD` | says what is wrong |
 | 413 | `PAYLOAD_TOO_LARGE` | At most 1 MB of records can be saved at once |
+| 415 | `NOT_JSON` | This has to be sent as JSON |
 | 422 | `INVALID_RESET_TOKEN` | Invalid or expired reset token |
 | 422 | `OPERATIONAL_ERROR` | no code of its own, only the message |
 | 422 | `PASSWORD_UNCHANGED` | New password must be different from the current password |

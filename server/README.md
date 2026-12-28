@@ -9,7 +9,7 @@ It is written in Go, as one program in separate parts. You don't need to know Go
 | Part | Folder | Job |
 | --- | --- | --- |
 | **Accounts** | `internal/accounts` | Email, password, signed-in devices, emailed codes, deleting an account |
-| **Vault** | `internal/vault` | Locked boxes, their older copies, wrapped keys, transfer codes, waiting removals |
+| **Vault** | `internal/vault` | Locked boxes, their older copies, wrapped keys, transfer codes, new devices that show a QR code, waiting removals |
 | **Catalogue** | `internal/catalogue` | What is the same for everyone: surahs, countries, starter lists, the oldest app that still works |
 | **Mail** | `internal/mail` | Emails with codes, which leave one after another, and notices that wait in a list until they are sent |
 | **Platform** | `internal/platform` | Settings, logs, limits, the database connection. No rules of the product |
@@ -25,7 +25,8 @@ A part never imports another part, and signs in to the database with a user of i
 1. **No key, no recovery code and nothing readable from an entry may ever reach this server.** Not in a request, a table, a log, an email or a copy. `internal/app/private_test.go` looks for them everywhere. If you add a column, a log line or a field, that test and its lists come first.
 2. **Nothing private in an address.** The hosting company logs addresses. Ids go in the body, the cursor and Now's tag in headers.
 3. **Nothing in the database may show how often or when somebody saves.** It would show who prays when, and who doesn't. So there is no time and no date beside a box, no count of saves, and one request is one revision. `TestNothingShowsHowOftenSomebodySaves` compares a quiet day with a busy one in every table. What the server has to count for a day, it counts in memory.
-4. **Never keep the server awake on purpose** while it is on a free plan: no "is it up?" service that calls every few minutes.
+4. **New devices that show a QR code are only in memory** (`internal/vault/arrivals.go`). While one copy of the server runs, that is enough. Before there are two side by side, they need a table.
+5. **Never keep the server awake on purpose** while it is on a free plan: no "is it up?" service that calls every few minutes.
 
 ## Run it on your computer
 

@@ -33,9 +33,11 @@ const (
 
 // readWrap reads a wrapped key. Nothing shorter than a wrapped key is taken: a bare key has 32 bytes,
 // and 44 or 64 characters when it is written out, so none can end up here by mistake. Neither can text.
-func readWrap(s string) ([]byte, bool) {
+func readWrap(s string) ([]byte, bool) { return readLocked(s, wrapSize, wrapLargest) }
+
+func readLocked(s string, least, most int) ([]byte, bool) {
 	raw, err := base64.StdEncoding.Strict().DecodeString(s)
-	if err != nil || len(raw) < wrapSize || len(raw) > wrapLargest {
+	if err != nil || len(raw) < least || len(raw) > most {
 		return nil, false
 	}
 	for _, b := range raw {

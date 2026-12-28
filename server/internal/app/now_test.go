@@ -245,6 +245,9 @@ func TestABorrowedPhone(t *testing.T) {
 		p.send("POST", "/api/v2/next", newKeyBody, k.header()).is(403, code)
 		p.send("POST", "/api/v2/next", newCode, k.header()).is(403, code)
 		p.send("POST", "/api/v2/transfers", object{"id": newID(), "box": wrap()}, k.header()).is(403, code)
+		at := w.arrives()
+		p.send("POST", "/api/v2/arrivals/look", object{"id": at.id}).is(200)
+		p.send("POST", "/api/v2/arrivals/let-in", object{"id": at.id, "box": scanBox()}, k.header()).is(403, code)
 		p.send("POST", "/api/v2/vault/removal", nil, k.header()).is(403, code)
 	}
 	all("CONFIRM_PASSWORD")

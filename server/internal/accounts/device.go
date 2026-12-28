@@ -60,3 +60,22 @@ func describeDevice(userAgent *string) (name string, appVersion *string) {
 	}
 	return "Unknown device", nil
 }
+
+// DeviceKind says what kind of device it is for somebody who decides whether to let it in. A device can write anything in
+// its User-Agent, also "your own phone". So this only gives words from the lists above.
+func (s *Service) DeviceKind(userAgent string) string {
+	system := first(systems, userAgent)
+	if ownApp.MatchString(userAgent) {
+		switch system {
+		case "iOS":
+			return "iPhone or iPad"
+		case "Android":
+			return "Android phone or tablet"
+		}
+		return "Unknown device"
+	}
+	if browser := first(browsers, userAgent); browser != "" && system != "" {
+		return browser + " on " + system
+	}
+	return "Unknown device"
+}

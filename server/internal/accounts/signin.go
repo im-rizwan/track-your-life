@@ -196,6 +196,42 @@ func (s *Service) openSession(ctx context.Context, db database, user *User, meta
 	return pair, id, addSession(ctx, db, id, user.ID, pair.RefreshToken, expires, meta)
 }
 
+// LetIn signs a new device in without a password, because phone, which is signed in to this account, said yes to it
+// (internal/vault/arrivals.go). It gives nil when it may not: the account or that phone is gone by now.
+//
+// The account is locked first. So "Sign out everywhere" comes either before, and then the phone is gone, or after, and
+// then it finds this session too. still is asked once the session is there, for the same reason.
+func (s *Service) LetIn(ctx context.Context, userID, phone string, meta platform.ClientMeta, still func() bool) (any, error) {
+	var answer *signedInAnswer
+	var session string
+	err := platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts.account WHERE id = $1 FOR UPDATE`, userID); err != nil {
+			return err
+		}
+		user, err := userByID(ctx, tx, userID)
+		if err != nil || user == nil || !user.IsActive {
+			return err
+		}
+		if there, _, err := sessionState(ctx, tx, phone, userID); err != nil || !there {
+			return err
+		}
+		if err := noteSignIn(ctx, tx, userID); err != nil {
+			return err
+		}
+		tokens, id, err := s.openSession(ctx, tx, user, meta)
+		answer, session = &signedInAnswer{user, tokens}, id
+		return err
+	})
+	if err != nil || answer == nil {
+		return nil, err
+	}
+	if !still() {
+		_, err := deleteSession(ctx, s.db, session, userID)
+		return nil, err
+	}
+	return answer, nil
+}
+
 // authenticate finds the person behind an access token. Beyond the signature it checks, in the
 // database, that the account is active and that neither the account nor this one device was signed out.
 func (s *Service) authenticate(r *http.Request) (user *User, session string, knowsPassword bool, err error) {

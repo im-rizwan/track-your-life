@@ -140,6 +140,7 @@ func (s *Service) beginNext(c *call) error {
 			return err
 		}
 		if *body.SignOutOthers {
+			s.arrivals.forget(v.user)
 			_, err = tx.Exec(ctx, `SELECT accounts.sign_out_others($1, $2)`, v.user, c.session)
 		}
 		return err
@@ -352,6 +353,7 @@ func (s *Service) takeNext(c *call) error {
 		return s.explain(ctx, c.user, err)
 	}
 	s.notify()
+	s.arrivals.forget(c.user) // what waits for a new device was locked with the key before
 	return platform.OK(c.w, saved, "")
 }
 

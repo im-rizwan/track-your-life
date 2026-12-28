@@ -2161,6 +2161,274 @@ paths:
           $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /v2/arrivals:
+    post:
+      operationId: beginArrival
+      tags:
+      - Vault
+      summary: A new device shows a QR code and waits for a phone that has the key
+      description: |-
+        For a device that is not signed in. The QR holds a public key made for this one time. The server gets an id worked out from it, and a claim that is not in the QR.
+        Runs out after two minutes, or five after a phone has scanned it. Only in memory. Refused with 415 when it is not sent as JSON.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, claim]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                claim:
+                  $ref: '#/components/schemas/Claim'
+      responses:
+        '201':
+          description: Waiting
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '409':
+          description: '`ARRIVAL_EXISTS`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/arrivals/look:
+    post:
+      operationId: lookAtArrival
+      tags:
+      - Vault
+      summary: The phone has scanned a QR code. What is behind it?
+      description: |-
+        From here on the arrival belongs to this account.
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+      responses:
+        '200':
+          description: Who is asking
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [device, near]
+                    properties:
+                      device:
+                        type: string
+                        description: From a fixed list, such as `Chrome on Windows` or `Android phone or tablet`. The device can't choose the words
+                      near:
+                        type: boolean
+                        description: Both come from the same network
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: '`ARRIVAL_NOT_FOUND`: unknown, used, run out, or somebody else scanned it. All look the same'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/arrivals/let-in:
+    post:
+      operationId: letIn
+      tags:
+      - Vault
+      summary: Leave the account key for the new device
+      description: |-
+        Needs the write token and the password, as a ten-minute code does. Once for each arrival.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, box]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                box:
+                  $ref: '#/components/schemas/ScanBox'
+      responses:
+        '200':
+          description: The new device can collect it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          description: '`ARRIVAL_NOT_FOUND`: unknown, used, run out, or somebody else scanned it. All look the same'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/arrivals/collect:
+    post:
+      operationId: collectArrival
+      tags:
+      - Vault
+      summary: The new device asks how far it is
+      description: |-
+        With its claim, about every two seconds while the QR shows.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, claim]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                claim:
+                  $ref: '#/components/schemas/Claim'
+      responses:
+        '200':
+          description: How far it is
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [state]
+                    properties:
+                      state:
+                        type: string
+                        enum: [waiting, scanned, ready]
+                      box:
+                        $ref: '#/components/schemas/ScanBox'
+                      vaultId:
+                        type: string
+                        format: uuid
+                      keyNumber:
+                        type: integer
+        '404':
+          description: '`ARRIVAL_NOT_FOUND`: unknown, used, run out, or somebody else scanned it. All look the same'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/arrivals/enter:
+    post:
+      operationId: enterArrival
+      tags:
+      - Vault
+      summary: The new device is signed in
+      description: |-
+        After the person there said that the account is theirs. The answer is that of signing in, and the same again if it is asked again. 404 when the phone that let it in was signed out meanwhile.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, claim]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                claim:
+                  $ref: '#/components/schemas/Claim'
+      responses:
+        '200':
+          description: As after `/v1/auth/login`, with `user` and `tokens`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '404':
+          description: '`ARRIVAL_NOT_FOUND`: unknown, used, run out, or somebody else scanned it. All look the same'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/arrivals/over:
+    post:
+      operationId: arrivalOver
+      tags:
+      - Vault
+      summary: The new device has everything, or it was not their account
+      description: |-
+        Saying it of one that is already gone is fine.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, claim]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+                claim:
+                  $ref: '#/components/schemas/Claim'
+      responses:
+        '200':
+          description: Gone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /v2/catalogue:
     get:
       operationId: getCatalogue
@@ -2540,6 +2808,17 @@ components:
       format: byte
       description: A wrapped key, base64. At most 256 bytes
       maxLength: 344
+    Claim:
+      type: string
+      format: byte
+      description: 32 random bytes, base64. Shows that this is the device which shows the QR code
+      minLength: 44
+      maxLength: 44
+    ScanBox:
+      type: string
+      format: byte
+      description: The phone's public key, 32 bytes, and then the account key locked for the new device, base64. 93 to 400 bytes
+      maxLength: 536
     Record:
       type: object
       required:

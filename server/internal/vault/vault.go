@@ -30,9 +30,10 @@ import (
 // device in the last five minutes?
 type People interface {
 	Identify(r *http.Request) (platform.Who, error)
+	newcomers
 }
 
-// Service answers the vault's 15 requests.
+// Service answers the vault's 21 requests.
 type Service struct {
 	cfg    platform.Config
 	db     *pgxpool.Pool
@@ -42,6 +43,8 @@ type Service struct {
 	people People
 	today  daily // these two are only in memory, see memory.go
 	copied recent
+
+	arrivals arrivals // so are these, see arrivals.go
 }
 
 func New(cfg platform.Config, db *pgxpool.Pool, log *slog.Logger, limits *platform.Limiter, notify func()) *Service {
@@ -65,6 +68,12 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("POST /api/v2/transfers", s.signedIn(s.leaveTransfer))
 	web.Handle("POST /api/v2/transfers/collect", s.signedIn(s.collectTransfer))
 	web.Handle("POST /api/v2/transfers/done", s.signedIn(s.transferDone))
+	web.Handle("POST /api/v2/arrivals", s.beginArrival) // a new device isn't signed in: it shows its claim
+	web.Handle("POST /api/v2/arrivals/collect", s.collectArrival)
+	web.Handle("POST /api/v2/arrivals/enter", s.enterArrival)
+	web.Handle("POST /api/v2/arrivals/over", s.arrivalOver)
+	web.Handle("POST /api/v2/arrivals/look", s.signedIn(s.lookAtArrival))
+	web.Handle("POST /api/v2/arrivals/let-in", s.signedIn(s.letIn))
 	web.Handle("POST /api/v2/vault/removal", s.signedIn(s.startAgain))
 	web.Handle("GET /api/v2/vault/removal", s.readRemoval) // these two need the key, not a session
 	web.Handle("DELETE /api/v2/vault/removal", s.stopRemoval)

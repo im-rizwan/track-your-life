@@ -277,6 +277,12 @@ func TestReadableThingsAreRefused(t *testing.T) {
 			"POST /api/v2/records/older":     {"id": newID()},
 			"POST /api/v2/transfers/collect": {"id": newID()},
 			"POST /api/v2/transfers/done":    {"id": newID()},
+			"POST /api/v2/arrivals":          {"id": newID(), "claim": claim()},
+			"POST /api/v2/arrivals/look":     {"id": newID()},
+			"POST /api/v2/arrivals/let-in":   {"id": newID(), "box": scanBox()},
+			"POST /api/v2/arrivals/collect":  {"id": newID(), "claim": claim()},
+			"POST /api/v2/arrivals/enter":    {"id": newID(), "claim": claim()},
+			"POST /api/v2/arrivals/over":     {"id": newID(), "claim": claim()},
 		} {
 			body[extra] = "felt ashamed 47110815"
 			method, path, _ := strings.Cut(path, " ")
