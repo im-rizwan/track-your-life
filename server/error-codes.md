@@ -17,6 +17,7 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 403 | `CONFIRM_PASSWORD` | Please type your password for this |
 | 403 | `INVALID_PASSWORD` | Invalid password |
 | 403 | `KEY_REPLACED` | Your key was replaced on another device. Use a transfer code or your recovery code |
+| 403 | `SIGN_UP_ON_PHONE` | Please make your account in the Muhasabah phone app first |
 | 403 | `WRITE_TOKEN_REQUIRED` | This needs a device that holds your key |
 | 403 | `WRITE_TOKEN_WRONG` | This device's key doesn't belong to this account |
 | 404 | `ARRIVAL_NOT_FOUND` | This QR code was used, or it has run out |

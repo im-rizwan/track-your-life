@@ -51,6 +51,12 @@ paths:
                 password:
                   $ref: '#/components/schemas/Password'
       responses:
+        '403':
+          description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '201':
           description: User registered successfully, verification email sent
           content:
@@ -124,6 +130,12 @@ paths:
                   pattern: ^\d{6}$
                   example: '123456'
       responses:
+        '403':
+          description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '200':
           description: Email verified successfully
           content:
@@ -179,6 +191,12 @@ paths:
                 signUp:
                   $ref: '#/components/schemas/SignUp'
       responses:
+        '403':
+          description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '200':
           description: Verification code sent
           content:

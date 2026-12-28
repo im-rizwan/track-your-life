@@ -42,6 +42,8 @@ type Config struct {
 	EmailEvery     time.Duration // between two emails: the service takes one a second (internal/mail/line.go)
 	EmailOff       bool          // codes and notices are not sent. Never in live mode
 	EmailJS        EmailJS
+
+	WebSignUp bool // whether a browser may make an account. Off once the website sends people to the phone app
 }
 
 // Databases has one address for each part. Each signs in with its own user.
@@ -83,6 +85,13 @@ func LoadConfig() (Config, error) {
 			PublicKey:  r.text("EMAILJS_PUBLIC_KEY", ""),
 			PrivateKey: r.text("EMAILJS_PRIVATE_KEY", ""),
 		},
+	}
+	switch r.text("WEB_SIGN_UP", "on") {
+	case "on":
+		c.WebSignUp = true
+	case "off":
+	default:
+		r.fail("WEB_SIGN_UP must be on or off")
 	}
 	c.StrictLimits = r.text("STRICT_LIMITS", strconv.FormatBool(c.Mode != "test")) == "true"
 

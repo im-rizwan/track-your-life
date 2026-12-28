@@ -85,12 +85,12 @@ var (
 // Routes adds this part's requests to the server.
 func (s *Service) Routes(web *platform.Web) {
 	const auth, users = "/api/v1/auth", "/api/v1/users"
-	web.Handle("POST "+auth+"/register", s.open(s.register, s.fewEmails(signUpsByAddress, emailsByEmail)...))
+	web.Handle("POST "+auth+"/register", s.inTheApp(s.register, s.fewEmails(signUpsByAddress, emailsByEmail)...))
 	web.Handle("POST "+auth+"/login", s.open(s.login, signInsByAddress))
-	web.Handle("POST "+auth+"/verify-email", s.open(s.verifyEmail, codesByAddress, codesByEmail))
+	web.Handle("POST "+auth+"/verify-email", s.inTheApp(s.verifyEmail, codesByAddress, codesByEmail))
 	web.Handle("POST "+auth+"/verify-reset-otp", s.open(s.verifyResetCode, codesByAddress, codesByEmail))
 	web.Handle("POST "+auth+"/reset-password", s.open(s.resetPassword, codesByAddress, codesByEmail))
-	web.Handle("POST "+auth+"/resend-verification", s.open(s.resendVerification, s.fewEmails(emailsByAddress, emailsByEmail)...))
+	web.Handle("POST "+auth+"/resend-verification", s.inTheApp(s.resendVerification, s.fewEmails(emailsByAddress, emailsByEmail)...))
 	web.Handle("POST "+auth+"/forgot-password", s.open(s.forgotPassword("If the email exists, a password reset code has been sent."), s.fewEmails(emailsByAddress, emailsByEmail)...))
 	web.Handle("POST "+auth+"/resend-reset-otp", s.open(s.forgotPassword("If the email exists, a new password reset code has been sent."), s.fewEmails(emailsByAddress, emailsByEmail)...))
 	web.Handle("POST "+auth+"/refresh", s.open(s.refresh))
@@ -145,6 +145,19 @@ func (s *Service) open(h handler, rules ...platform.Rule) platform.Handler {
 			}
 			return platform.AddressKey(r)
 		})
+	}
+}
+
+// inTheApp is for the three steps of signing up. With WEB_SIGN_UP=off a browser can't take them: an account begins on the
+// phone, which keeps the key. A browser always says from which website it asks, and a page can't leave that out. The app
+// never does. Somebody with a program of their own can leave it out too, so this keeps the rule, it doesn't guard a secret.
+func (s *Service) inTheApp(h handler, rules ...platform.Rule) platform.Handler {
+	open := s.open(h, rules...)
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if !s.cfg.WebSignUp && (r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Mode") != "") {
+			return platform.Forbidden("SIGN_UP_ON_PHONE", "Please make your account in the Muhasabah phone app first")
+		}
+		return open(w, r)
 	}
 }
 

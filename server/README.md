@@ -63,6 +63,7 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `DATABASE_URL_ACCOUNTS`, `…_VAULT`, `…_CATALOGUE`, `…_MAIL`, `…_PLATFORM` | One address for each part, with its own user: `accounts_app`, `vault_app`, `catalogue_app`, `mail_app`, `platform_app`. At Neon use the direct address, without `-pooler` |
 | `JWT_SECRET`, `JWT_REFRESH_SECRET` | Two different long random texts. Changing one signs everyone out |
 | `CORS_ORIGIN` | The web app's address |
+| `WEB_SIGN_UP` | `off` when only the phone app may make accounts. `on` if left out, for the website from before that. Turn it off once the new website is live |
 | `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
 | `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings and for people who are signed in (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |

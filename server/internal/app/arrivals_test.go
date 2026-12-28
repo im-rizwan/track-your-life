@@ -334,3 +334,36 @@ func TestTooManyArrivals(t *testing.T) {
 	}
 	p.letsIn(n, k, scanBox()).is(200)
 }
+
+// With WEB_SIGN_UP=off a browser makes no accounts. Whoever has one signs in there as before, the app signs up as before,
+// and the answer to a browser is the same for an address with an account and one without.
+func TestTheWebsiteMakesNoAccounts(t *testing.T) {
+	w := start(t, func(c *platform.Config) { c.WebSignUp = false; c.CORSOrigin = "https://web.example" })
+	browser := header{"Origin": "https://web.example", "User-Agent": chromeOnWindows}
+	known, unknown := w.person().email, "nobody_"+short()+"@example.com"
+	said := map[string]bool{}
+	for _, email := range []string{known, unknown} {
+		for path, body := range map[string]object{
+			"register":            {"email": email, "password": goodPassword},
+			"verify-email":        {"email": email, "otp": "123456", "signUp": "x"},
+			"resend-verification": {"email": email, "signUp": "x"},
+		} {
+			for _, h := range []header{browser, {"Origin": "null"}, {"Sec-Fetch-Mode": "cors"}} {
+				a := w.send("POST", "/api/v1/auth/"+path, body, h).is(403, "SIGN_UP_ON_PHONE")
+				said[a.raw] = true
+			}
+		}
+	}
+	if len(said) != 1 || len(w.mail.to(known))+len(w.mail.to(unknown)) != 0 {
+		t.Error("a browser hears more than that, or somebody got an email", said)
+	}
+	for _, path := range []string{"login", "forgot-password"} {
+		w.send("POST", "/api/v1/auth/"+path, object{"email": known, "password": goodPassword}, browser).is(200)
+	}
+	app := header{"User-Agent": "Muhasabah/1.2.0 (iPhone; iOS 18)"}
+	d := w.send("POST", "/api/v1/auth/register", object{"email": unknown, "password": goodPassword}, app).is(201).data()
+	code := w.mail.to(unknown)[0].Code
+	w.send("POST", "/api/v1/auth/verify-email", object{"email": unknown, "otp": code, "signUp": d["signUp"]}, browser).is(403, "SIGN_UP_ON_PHONE")
+	w.send("POST", "/api/v1/auth/verify-email", object{"email": unknown, "otp": code, "signUp": d["signUp"]}, app).is(200)
+	w.send("POST", "/api/v1/auth/login", object{"email": unknown, "password": goodPassword}, browser).is(200)
+}

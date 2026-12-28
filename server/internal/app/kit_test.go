@@ -205,7 +205,7 @@ func partsOf(name string) platform.Databases {
 func (w *world) run(settings ...setting) {
 	w.t.Helper()
 	w.cfg = platform.Config{
-		Mode: "rehearsal", CORSOrigin: "*", JWTSecret: secret, RefreshSecret: refreshSecret,
+		Mode: "rehearsal", CORSOrigin: "*", WebSignUp: true, JWTSecret: secret, RefreshSecret: refreshSecret,
 		AccessTTL: 15 * time.Minute, RefreshTTL: 7 * 24 * time.Hour,
 		LimitWindow: 15 * time.Minute, LimitSignedIn: 100000, LimitAddress: 100000, StrictLimits: true,
 		PasswordChecks: 2, EmailEvery: time.Millisecond, VaultMaxBytes: 100 << 20, VaultNewBytes: 100 << 20, DatabaseMaxBytes: 1 << 30,
