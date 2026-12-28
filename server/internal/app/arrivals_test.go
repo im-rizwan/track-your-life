@@ -139,6 +139,24 @@ func TestAPictureOfTheCodeGetsNothing(t *testing.T) {
 	if sessions(w, thief) != 1 {
 		t.Error("somebody else got a session")
 	}
+	// The phone's no ends it. Only that phone's account can say it, and only before a yes.
+	n = w.arrives()
+	turnsAway := func(who *person) { who.send("POST", "/api/v2/arrivals/turn-away", object{"id": n.id}).is(200) }
+	turnsAway(thief)
+	p.scans(n).is(200)
+	turnsAway(thief)
+	if n.state() != "scanned" {
+		t.Error("somebody else ended it")
+	}
+	turnsAway(p)
+	n.gone()
+	n = w.arrives()
+	p.scans(n).is(200)
+	p.letsIn(n, k, scanBox()).is(200)
+	turnsAway(p)
+	if n.state() != "ready" {
+		t.Error("a no after the yes")
+	}
 	// Nobody may let a device in that they haven't looked at.
 	unseen := w.arrives()
 	thief.letsIn(unseen, thiefKey, scanBox()).is(404)

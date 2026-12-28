@@ -33,7 +33,7 @@ type People interface {
 	newcomers
 }
 
-// Service answers the vault's 21 requests.
+// Service answers the vault's 22 requests.
 type Service struct {
 	cfg    platform.Config
 	db     *pgxpool.Pool
@@ -74,6 +74,7 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("POST /api/v2/arrivals/over", s.arrivalOver)
 	web.Handle("POST /api/v2/arrivals/look", s.signedIn(s.lookAtArrival))
 	web.Handle("POST /api/v2/arrivals/let-in", s.signedIn(s.letIn))
+	web.Handle("POST /api/v2/arrivals/turn-away", s.signedIn(s.turnAway))
 	web.Handle("POST /api/v2/vault/removal", s.signedIn(s.startAgain))
 	web.Handle("GET /api/v2/vault/removal", s.readRemoval) // these two need the key, not a session
 	web.Handle("DELETE /api/v2/vault/removal", s.stopRemoval)

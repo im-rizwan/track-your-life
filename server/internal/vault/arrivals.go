@@ -154,6 +154,21 @@ func (s *Service) lookAtArrival(c *call) error {
 	return platform.OK(c.w, map[string]any{"device": device, "near": near}, "")
 }
 
+// turnAway is the phone's no. The new device then hears at once that this code is over.
+func (s *Service) turnAway(c *call) error {
+	id, err := readIDBody(c)
+	if err != nil {
+		return err
+	}
+	_ = s.arrivals.with(string(id), func(a *arrival) error {
+		if a.user == c.user && a.box == nil {
+			delete(s.arrivals.waiting, string(id))
+		}
+		return nil
+	})
+	return platform.OK(c.w, nil, "") // the same, whether there was one or not
+}
+
 // letIn takes the account key, locked for the new device. It asks for what a ten-minute code asks for.
 func (s *Service) letIn(c *call) error {
 	var body struct {

@@ -2300,6 +2300,40 @@ paths:
           $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /v2/arrivals/turn-away:
+    post:
+      operationId: turnAway
+      tags:
+      - Vault
+      summary: The phone says no to it
+      description: |-
+        The answer is the same whether there was one or not.
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id:
+                  $ref: '#/components/schemas/RecordId'
+      responses:
+        '200':
+          description: Gone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Invalid'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /v2/arrivals/collect:
     post:
       operationId: collectArrival
