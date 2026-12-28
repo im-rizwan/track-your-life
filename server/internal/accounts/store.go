@@ -77,13 +77,14 @@ func userByID(ctx context.Context, db database, id string) (*User, error) {
 }
 
 // addUser makes an account for someone who has confirmed their address, or gives nil if the address has one.
-func addUser(ctx context.Context, tx pgx.Tx, email, passwordHash string) (*User, error) {
+// What this very newcomer agreed to goes on it, never what somebody else ticked for the same address.
+func addUser(ctx context.Context, tx pgx.Tx, email string, n newcomer) (*User, error) {
 	// The server's version before this one made the account first. One that nobody confirmed is in the way.
 	if _, err := tx.Exec(ctx, `DELETE FROM accounts.account WHERE email = $1 AND NOT email_verified`, email); err != nil {
 		return nil, err
 	}
-	user, err := scanUser(tx.QueryRow(ctx, `INSERT INTO accounts.account (id, email, email_verified, password, created_at, updated_at) VALUES ($1, $2, true, $3, $4, $4)
-		ON CONFLICT (email) DO NOTHING RETURNING `+userColumns, platform.NewUUID(), email, passwordHash, now()))
+	user, err := scanUser(tx.QueryRow(ctx, `INSERT INTO accounts.account (id, email, email_verified, password, created_at, updated_at, agreed) VALUES ($1, $2, true, $3, $4, $4, nullif($5, ''))
+		ON CONFLICT (email) DO NOTHING RETURNING `+userColumns, platform.NewUUID(), email, n.password, now(), n.agreed))
 	if err != nil || user == nil {
 		return nil, err
 	}
@@ -92,19 +93,19 @@ func addUser(ctx context.Context, tx pgx.Tx, email, passwordHash string) (*User,
 
 // --- Newcomers: sign-ups that nobody has confirmed yet. Nothing here looks whether the address has an account ---
 
-type newcomer struct{ id, password string }
+type newcomer struct{ id, password, agreed string }
 
 // addNewcomer never takes another's place. Whoever began that one would see that somebody else signed up. The limits on
 // emails keep them few.
 func addNewcomer(ctx context.Context, db database, n newcomer, address, number []byte, codeHash string) error {
-	_, err := db.Exec(ctx, `INSERT INTO accounts.newcomer (id, address_hash, number_hash, password, code_hash, code_until, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())`, n.id, address, number, n.password, codeHash, now().Add(codeTTL))
+	_, err := db.Exec(ctx, `INSERT INTO accounts.newcomer (id, address_hash, number_hash, password, code_hash, code_until, created_at, agreed)
+		VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), nullif($7, ''))`, n.id, address, number, n.password, codeHash, now().Add(codeTTL), n.agreed)
 	return err
 }
 
 func newcomerByNumber(ctx context.Context, db database, address, number []byte) (*newcomer, error) {
 	var n newcomer
-	err := db.QueryRow(ctx, `SELECT id, password FROM accounts.newcomer WHERE address_hash = $1 AND number_hash = $2`, address, number).Scan(&n.id, &n.password)
+	err := db.QueryRow(ctx, `SELECT id, password, coalesce(agreed, '') FROM accounts.newcomer WHERE address_hash = $1 AND number_hash = $2`, address, number).Scan(&n.id, &n.password, &n.agreed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

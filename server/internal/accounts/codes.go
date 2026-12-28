@@ -170,7 +170,7 @@ func (s *Service) verifyEmail(c *call) error {
 		} else if !won {
 			return errCode()
 		}
-		if answer.User, err = addUser(ctx, tx, email, n.password); err != nil {
+		if answer.User, err = addUser(ctx, tx, email, *n); err != nil {
 			return err
 		}
 		if answer.User == nil { // there is an account with this address

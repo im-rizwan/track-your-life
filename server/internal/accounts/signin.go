@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
+	"slices"
 	"time"
 
 	"muhasabah/server/internal/platform"
@@ -42,9 +43,13 @@ func (s *Service) register(c *call) error {
 	if err != nil {
 		return err
 	}
-	email, password := f.Email("email"), f.NewPassword("password")
+	email, password, agreed := f.Email("email"), f.NewPassword("password"), agreedTo(f)
 	if err := f.Problem(); err != nil {
 		return err
+	}
+	// Before anything looks at the address, so this too says nothing about it.
+	if len(s.cfg.TermsVersions) > 0 && !slices.Contains(s.cfg.TermsVersions, agreed) {
+		return platform.Forbidden("TERMS_NOT_AGREED", "Please update Muhasabah. Making an account needs your yes to its Terms and Privacy Policy")
 	}
 	ctx := c.ctx()
 	if err := s.codes.Take(ctx, forVerifying); err != nil {
@@ -55,13 +60,26 @@ func (s *Service) register(c *call) error {
 		return err
 	}
 	id, number, code := platform.NewUUID(), newNumber(), newCode()
-	if err := addNewcomer(ctx, s.db, newcomer{id, hash}, s.addressHash(email), hashToken(number), s.storable(id, forVerifying, code)); err != nil {
+	if err := addNewcomer(ctx, s.db, newcomer{id, hash, agreed}, s.addressHash(email), hashToken(number), s.storable(id, forVerifying, code)); err != nil {
 		return err
 	}
 	s.sendToNewcomer(id, email, code)
 	return platform.Answer(c.w, http.StatusCreated, map[string]string{
 		"email": email, "signUp": number, "message": "Registration successful. Please check your email for verification code.",
 	}, "User registered successfully")
+}
+
+// agreedTo reads which version of the Terms and the Privacy Policy this person agreed to: the day on both pages. Their box
+// also says that they are 18 or over, so an age is neither asked for nor kept here.
+func agreedTo(f *platform.Fields) string {
+	if !f.Has("agreed") {
+		return "" // an app from before the pages. TERMS_VERSIONS says whether that is still enough
+	}
+	version, _ := f.Value("agreed").(string)
+	if _, err := time.Parse(time.DateOnly, version); err != nil {
+		f.Add("agreed", "Must be the day of the Terms, such as 2027-01-15")
+	}
+	return version
 }
 
 // sendToNewcomer sends the code, or, to an address that has an account, that it has one. Only here does it matter.

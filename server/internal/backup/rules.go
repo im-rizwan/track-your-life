@@ -54,6 +54,7 @@ type person struct {
 	Confirmed, Active   bool
 	TokenVersion        int
 	CreatedAt           time.Time
+	Agreed              *string // the version of the Terms they agreed to. It is only ever set when the account is made
 	VaultID             *string
 	WriteTokenHash      []byte
 	Keys                json.RawMessage // the vault as a vault_put line has it

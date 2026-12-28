@@ -64,6 +64,7 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `JWT_SECRET`, `JWT_REFRESH_SECRET` | Two different long random texts. Changing one signs everyone out |
 | `CORS_ORIGIN` | The web app's address |
 | `WEB_SIGN_UP` | `off` when only the phone app may make accounts. `on` if left out, for the website from before that. Turn it off once the new website is live |
+| `TERMS_VERSIONS` | The day on the Terms and the Privacy Policy that a new person has to agree to, such as `2027-01-15`. Several with commas, while phones with the version before are still about. Left out, nobody is asked. Set it only when both pages are public and the apps that ask are out: older apps can't make an account from then on |
 | `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | The email service |
 | `EMAILS_PER_MONTH` | What the email service's plan allows. 200 if left out, 0 for no limit. The server stops sign-ups and codes before it is used up, and keeps the last fifth for warnings and for people who are signed in (`internal/mail/budget.go`) |
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |

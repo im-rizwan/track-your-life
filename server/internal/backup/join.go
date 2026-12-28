@@ -28,12 +28,12 @@ func look(ctx context.Context, db reader) (*side, error) {
 	}
 	var p person
 	var keys *string
-	if err := each(`SELECT a.id, a.email, a.password, a.email_verified, a.active, a.token_version, a.created_at, v.vault_id::text, v.write_token_hash,
+	if err := each(`SELECT a.id, a.email, a.password, a.email_verified, a.active, a.token_version, a.created_at, to_jsonb(a)->>'agreed', v.vault_id::text, v.write_token_hash,
 				CASE WHEN v.vault_id IS NOT NULL THEN jsonb_build_object('vault_id', v.vault_id, 'version', v.version, 'key_number', v.key_number,
 					'recovery_wrap', encode(v.recovery_wrap, 'base64'), 'previous_wrap', encode(v.previous_wrap, 'base64'), 'write_token_hash', encode(v.write_token_hash, 'base64'),
 					'previous_token_hash', encode(v.previous_token_hash, 'base64'), 'last_next', encode(v.last_next, 'base64'), 'wraps', v.earlier_wraps)::text END
 			FROM accounts.account a LEFT JOIN vault.vault v ON v.user_id = a.id`,
-		[]any{&p.ID, &p.Email, &p.Password, &p.Confirmed, &p.Active, &p.TokenVersion, &p.CreatedAt, &p.VaultID, &p.WriteTokenHash, &keys},
+		[]any{&p.ID, &p.Email, &p.Password, &p.Confirmed, &p.Active, &p.TokenVersion, &p.CreatedAt, &p.Agreed, &p.VaultID, &p.WriteTokenHash, &keys},
 		func() {
 			q := p
 			q.WriteTokenHash = slices.Clone(p.WriteTokenHash)
@@ -66,6 +66,11 @@ func look(ctx context.Context, db reader) (*side, error) {
 
 // apply writes the result into the copy.
 func (r *result) apply(ctx context.Context, tx pgx.Tx) error {
+	// A copy can be from before migration 009, which only comes after this. By itself, because all of a batch is prepared
+	// before any of it runs.
+	if _, err := tx.Exec(ctx, `ALTER TABLE accounts.account ADD COLUMN IF NOT EXISTS agreed text`); err != nil {
+		return err
+	}
 	all := &pgx.Batch{} // sent in one go, because the database may be far away
 	do := func(sql string, args ...any) { all.Queue(sql, args...) }
 	do(`DELETE FROM accounts.account WHERE id = ANY($1)`, r.delete)
@@ -76,8 +81,8 @@ func (r *result) apply(ctx context.Context, tx pgx.Tx) error {
 		do(`UPDATE accounts.account SET email = $2, password = $3, email_verified = $4, token_version = $5 WHERE id = $1`, id, p.Email, p.Password, p.Confirmed, p.TokenVersion)
 	}
 	for _, p := range r.come {
-		do(`INSERT INTO accounts.account (id, email, email_verified, password, active, token_version, created_at) VALUES ($1, $2, true, $3, $4, $5, $6)`,
-			p.ID, p.Email, p.Password, p.Active, p.TokenVersion, p.CreatedAt)
+		do(`INSERT INTO accounts.account (id, email, email_verified, password, active, token_version, created_at, agreed) VALUES ($1, $2, true, $3, $4, $5, $6, $7)`,
+			p.ID, p.Email, p.Password, p.Active, p.TokenVersion, p.CreatedAt, p.Agreed)
 	}
 
 	do(`DELETE FROM vault.vault WHERE user_id = ANY($1)`, r.noVault)

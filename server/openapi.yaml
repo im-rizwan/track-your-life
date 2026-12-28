@@ -50,9 +50,14 @@ paths:
                   example: user@example.com
                 password:
                   $ref: '#/components/schemas/Password'
+                agreed:
+                  type: string
+                  format: date
+                  description: The day on the Terms and the Privacy Policy that the person ticked. Their box also says that they are 18 or over. With `TERMS_VERSIONS` set it has to be one of those.
+                  example: '2027-01-15'
       responses:
         '403':
-          description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`)'
+          description: '`SIGN_UP_ON_PHONE`: this came from a browser, and accounts are made in the phone app (`WEB_SIGN_UP=off`). `TERMS_NOT_AGREED`: `agreed` is missing or is a version that no longer counts (`TERMS_VERSIONS`). The same for every address'
           content:
             application/json:
               schema:

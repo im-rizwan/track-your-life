@@ -43,6 +43,10 @@ type Config struct {
 	EmailOff       bool          // codes and notices are not sent. Never in live mode
 	EmailJS        EmailJS
 
+	// The versions of the Terms and the Privacy Policy that somebody may agree to when they sign up, each the day on the
+	// pages. Without one the server doesn't ask, because nobody can agree to pages that aren't there.
+	TermsVersions []string
+
 	WebSignUp bool // whether a browser may make an account. Off once the website sends people to the phone app
 }
 
@@ -92,6 +96,15 @@ func LoadConfig() (Config, error) {
 	case "off":
 	default:
 		r.fail("WEB_SIGN_UP must be on or off")
+	}
+	for version := range strings.SplitSeq(r.text("TERMS_VERSIONS", ""), ",") {
+		if version = strings.TrimSpace(version); version == "" {
+			continue
+		}
+		if _, err := time.Parse(time.DateOnly, version); err != nil {
+			r.fail("TERMS_VERSIONS must be days such as 2027-01-15, with commas between them")
+		}
+		c.TermsVersions = append(c.TermsVersions, version)
 	}
 	c.StrictLimits = r.text("STRICT_LIMITS", strconv.FormatBool(c.Mode != "test")) == "true"
 
