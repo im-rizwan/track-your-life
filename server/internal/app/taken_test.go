@@ -189,6 +189,28 @@ func TestNobodyChecksALongList(t *testing.T) {
 			t.Errorf("%s tells who has an account: %v", name, said)
 		}
 	}
+	// The numbers that a stranger was given in that silence are no way round it later: what they lead to counts too.
+	w.stop()
+	w.run(func(c *platform.Config) { c.SayTakenPerDay, c.TrustedProxies = 0, 1 })
+	var numbers []object
+	for range 4 {
+		w.sql(`DELETE FROM platform.rate_limit`)
+		email := w.person().email
+		numbers = append(numbers, object{"email": email, "sayIfTaken": true, "otp": "123456",
+			"signUp": w.from("198.51.100.7", "register", telling(email)).is(201).data()["signUp"]})
+	}
+	w.stop()
+	w.run(func(c *platform.Config) { c.SayTakenPerDay, c.TrustedProxies = 3, 1 })
+	w.sql(`DELETE FROM platform.rate_limit`)
+	w.from("198.51.100.7", "resend-verification", numbers[0]).is(409, "EMAIL_TAKEN")
+	w.sql(`UPDATE accounts.newcomer SET created_at = now() - interval '8 days'`) // run out, and then verify-email may say it
+	w.runJobs()
+	w.from("198.51.100.8", "verify-email", numbers[1]).is(409, "EMAIL_TAKEN")
+	w.from("198.51.100.9", "resend-verification", numbers[2]).is(409, "EMAIL_TAKEN")
+	w.from("198.51.100.10", "verify-email", numbers[3]).is(422)
+	w.from("198.51.100.10", "resend-verification", numbers[3]).is(404, "SIGN_UP_NOT_FOUND")
+	w.from("198.51.100.10", "register", telling(numbers[3]["email"].(string))).is(201)
+
 	// Many at one moment can't slip through together.
 	w.sql(`DELETE FROM platform.rate_limit`)
 	emails := make([]string, 9)
