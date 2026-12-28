@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"mime"
 	"net/http"
-	"net/netip"
 	"sync"
 	"time"
 
@@ -42,6 +41,8 @@ type arrival struct {
 	claim   [sha256.Size]byte
 	device  string // from a fixed list of words, see accounts.DeviceKind
 	address string
+	wide    string // the ranges around it
+	company string
 	expires time.Time
 
 	user, phone string // whoever scanned it first has it for themselves: the account, and the session of that phone
@@ -67,6 +68,8 @@ func (l *arrivals) add(id string, a *arrival) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now, same, in48, in32 := time.Now(), 0, 0, 0
+	a.wide, a.company = platform.RangesAround(a.address)
+	range6 := a.company != "" // IPv4 has only the count for one address
 	for key, other := range l.waiting {
 		if now.After(other.expires) {
 			delete(l.waiting, key)
@@ -75,10 +78,10 @@ func (l *arrivals) add(id string, a *arrival) error {
 		if other.address == a.address {
 			same++
 		}
-		if sameRange(other.address, a.address, 48) {
+		if range6 && other.wide == a.wide {
 			in48++
 		}
-		if sameRange(other.address, a.address, 32) {
+		if range6 && other.company == a.company {
 			in32++
 		}
 	}
@@ -98,17 +101,6 @@ func (l *arrivals) add(id string, a *arrival) error {
 	}
 	l.waiting[id] = a
 	return nil
-}
-
-// sameRange says whether two of platform.AddressKey's lie in one larger range of IPv6.
-func sameRange(one, other string, bits int) bool {
-	a, err := netip.ParsePrefix(one) // an IPv4 address isn't written as a range there
-	b, err2 := netip.ParsePrefix(other)
-	if err != nil || err2 != nil {
-		return false
-	}
-	wide, err := a.Addr().Prefix(bits)
-	return err == nil && wide.Contains(b.Addr())
 }
 
 // with runs fn on an arrival that still waits, while nobody else touches it.

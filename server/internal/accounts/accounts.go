@@ -76,9 +76,13 @@ var (
 	fromTheKept = platform.Rule{Name: "kept-user-day", Max: 1, Day: true, Message: "Not shown: the answer is that there are none left."}
 	// An app may say at once that an address has an account (taken.go). These keep anybody from checking a long list. They
 	// refuse nothing: when one is used up, the answer is as for a new address, and the address itself is told by email.
+	// Those without a Max here come from SAY_TAKEN_PER_DAY.
 	askedByNetwork = platform.Rule{Name: "taken-asked-day", Max: 20, Day: true}
+	askedByRange   = platform.Rule{Name: "taken-asked-range-day", Day: true}
+	askedByCompany = platform.Rule{Name: "taken-asked-company-day", Day: true}
+	askedByAll     = platform.Rule{Name: "taken-asked-all-day", Day: true}
 	takenByNetwork = platform.Rule{Name: "taken-told-day", Max: 10, Day: true}
-	takenByAll     = platform.Rule{Name: "taken-told-all-day", Day: true} // SAY_TAKEN_PER_DAY
+	takenByAll     = platform.Rule{Name: "taken-told-all-day", Day: true}
 	// One budget for every request that checks the password of someone signed in, so that guesses
 	// can't be spread over them.
 	passwordGuesses = platform.Rule{Name: "password-user", Max: 5, FailedOnly: true, Message: "Too many incorrect password attempts, please try again later."}

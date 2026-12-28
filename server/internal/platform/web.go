@@ -218,6 +218,21 @@ func limitAddress(address string) string {
 // AddressKey is the address a request is counted under.
 func AddressKey(r *http.Request) string { return limitAddress(Info(r).Address) }
 
+// RangesAround gives the larger ranges that an AddressKey lies in: what one customer of an internet or hosting company may
+// have, and what the whole company may have. An IPv4 address has only the first.
+func RangesAround(key string) (customer, company string) {
+	if p, err := netip.ParsePrefix(key); err == nil { // only IPv6 is written as a range there
+		wide, _ := p.Addr().Prefix(48)
+		wider, _ := p.Addr().Prefix(32)
+		return wide.String(), wider.String()
+	}
+	if a, err := netip.ParseAddr(key); err == nil && a.Is4() {
+		wide, _ := a.Prefix(24)
+		return wide.String(), ""
+	}
+	return "", ""
+}
+
 // Who is the person behind a request, as Accounts tells the other parts.
 type Who struct {
 	UserID, Email, Session string

@@ -47,8 +47,8 @@ type Config struct {
 	// pages. Without one the server doesn't ask, because nobody can agree to pages that aren't there.
 	TermsVersions []string
 
-	// How often a day, to everybody together, the server says at once that an address has an account (accounts/taken.go).
-	// 0 is never: the address itself is told by email, and nobody else learns it.
+	// How often a day, to everybody together, the server says at once that an address has an account. It answers four times
+	// as many questions (accounts/taken.go). 0 is never: the address itself is told by email, and nobody else learns it.
 	SayTakenPerDay int
 
 	WebSignUp bool // whether a browser may make an account. Off once the website sends people to the phone app

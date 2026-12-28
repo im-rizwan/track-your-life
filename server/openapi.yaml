@@ -33,7 +33,7 @@ paths:
       tags:
       - Accounts
       summary: Register a new user
-      description: 'A new address gets a code by email, and an account once the code comes back. One that was never confirmed has no account yet: it gets another sign-up beside the ones before, with a password, a number and a code of its own. If the address has an account, an app that sends `sayIfTaken` gets 409 `EMAIL_TAKEN`, and no email goes out. **Not always:** one network gets this answer 10 times a day, for its first 20 sign-ups, and all together 50 times a day, so that nobody can check a long list of addresses. After that, and without `sayIfTaken`, the answer is 201 as for a new address, and the address gets an email that says it has an account. So the page that asks for the code still needs a way to sign in.'
+      description: 'A new address gets a code by email, and an account once the code comes back. One that was never confirmed has no account yet: it gets another sign-up beside the ones before, with a password, a number and a code of its own. If the address has an account, an app that sends `sayIfTaken` gets 409 `EMAIL_TAKEN`, and no email goes out. **Not always:** the server looks at 20 sign-ups a day from one network and 200 from everybody, whether they find an account or not, and says it 10 and 50 times. So nobody can check a long list of addresses. After that, and without `sayIfTaken`, the answer is 201 as for a new address, and the address gets an email that says it has an account. So the page that asks for the code still needs a way to sign in.'
       requestBody:
         required: true
         content:

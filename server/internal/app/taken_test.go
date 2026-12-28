@@ -127,7 +127,8 @@ func TestANewAddressThatIsTaken(t *testing.T) {
 	ask(p.email).is(409, "EMAIL_TAKEN")
 }
 
-// One network hears it ten times a day, for the first twenty it asks about. After that nobody is refused, and nothing tells
+// One network hears it ten times a day, for the first twenty it asks about, and all of them together only so often. After
+// that nobody is refused, and nothing tells
 // an account from none: not the answer, not its headers, not what is written.
 func TestNobodyChecksALongList(t *testing.T) {
 	w := start(t, func(c *platform.Config) { c.SayTakenPerDay, c.TrustedProxies = 14, 1 })
@@ -145,32 +146,32 @@ func TestNobodyChecksALongList(t *testing.T) {
 		}
 		return n
 	}
-	if n := told("198.51.100.1", 14); n != 10 {
+	if n := told("198.51.1.1", 14); n != 10 {
 		t.Error("one network hears it", n, "times")
 	}
 	// A day of new people from one network uses up nothing but its own twenty.
 	for range 20 {
-		ask("198.51.100.2", "new_"+short()+"@example.com").is(201)
+		ask("198.51.2.1", "new_"+short()+"@example.com").is(201)
 	}
-	if n := told("198.51.100.2", 2); n != 0 {
+	if n := told("198.51.2.1", 2); n != 0 {
 		t.Error("a long list can be checked")
 	}
-	if n := told("198.51.100.3", 6); n != 4 {
+	if n := told("198.51.3.1", 6); n != 4 {
 		t.Error("everybody together hears it", 10+n, "times")
 	}
 	// Now nobody hears it any more.
 	stranger := w.person()
 	for name, request := range map[string]func(email string) *answer{
-		"register": func(e string) *answer { return ask("198.51.100.4", e) },
+		"register": func(e string) *answer { return ask("198.51.4.1", e) },
 		"resend-verification": func(e string) *answer {
-			number := ask("198.51.100.5", e).is(201).data()["signUp"].(string)
+			number := ask("198.51.5.1", e).is(201).data()["signUp"].(string)
 			clean()
-			return w.from("198.51.100.5", "resend-verification", object{"email": e, "signUp": number, "sayIfTaken": true})
+			return w.from("198.51.5.1", "resend-verification", object{"email": e, "signUp": number, "sayIfTaken": true})
 		},
 		"verify-email": func(e string) *answer {
-			number := ask("198.51.100.6", e).is(201).data()["signUp"].(string)
+			number := ask("198.51.6.1", e).is(201).data()["signUp"].(string)
 			clean()
-			return w.from("198.51.100.6", "verify-email", object{"email": e, "signUp": number, "otp": "123456", "sayIfTaken": true})
+			return w.from("198.51.6.1", "verify-email", object{"email": e, "signUp": number, "otp": "123456", "sayIfTaken": true})
 		},
 		"email/request": func(e string) *answer {
 			clean()
@@ -197,19 +198,19 @@ func TestNobodyChecksALongList(t *testing.T) {
 		w.sql(`DELETE FROM platform.rate_limit`)
 		email := w.person().email
 		numbers = append(numbers, object{"email": email, "sayIfTaken": true, "otp": "123456",
-			"signUp": w.from("198.51.100.7", "register", telling(email)).is(201).data()["signUp"]})
+			"signUp": w.from("198.51.7.1", "register", telling(email)).is(201).data()["signUp"]})
 	}
 	w.stop()
 	w.run(func(c *platform.Config) { c.SayTakenPerDay, c.TrustedProxies = 3, 1 })
 	w.sql(`DELETE FROM platform.rate_limit`)
-	w.from("198.51.100.7", "resend-verification", numbers[0]).is(409, "EMAIL_TAKEN")
+	w.from("198.51.7.1", "resend-verification", numbers[0]).is(409, "EMAIL_TAKEN")
 	w.sql(`UPDATE accounts.newcomer SET created_at = now() - interval '8 days'`) // run out, and then verify-email may say it
 	w.runJobs()
-	w.from("198.51.100.8", "verify-email", numbers[1]).is(409, "EMAIL_TAKEN")
-	w.from("198.51.100.9", "resend-verification", numbers[2]).is(409, "EMAIL_TAKEN")
-	w.from("198.51.100.10", "verify-email", numbers[3]).is(422)
-	w.from("198.51.100.10", "resend-verification", numbers[3]).is(404, "SIGN_UP_NOT_FOUND")
-	w.from("198.51.100.10", "register", telling(numbers[3]["email"].(string))).is(201)
+	w.from("198.51.8.1", "verify-email", numbers[1]).is(409, "EMAIL_TAKEN")
+	w.from("198.51.9.1", "resend-verification", numbers[2]).is(409, "EMAIL_TAKEN")
+	w.from("198.51.10.1", "verify-email", numbers[3]).is(422)
+	w.from("198.51.10.1", "resend-verification", numbers[3]).is(404, "SIGN_UP_NOT_FOUND")
+	w.from("198.51.10.1", "register", telling(numbers[3]["email"].(string))).is(201)
 
 	// Many at one moment can't slip through together.
 	w.sql(`DELETE FROM platform.rate_limit`)
@@ -222,12 +223,74 @@ func TestNobodyChecksALongList(t *testing.T) {
 	w.run(func(c *platform.Config) { c.SayTakenPerDay, c.TrustedProxies = 3, 1 })
 	var heard atomic.Int32
 	together(len(emails), func(i int) {
-		if w.from("198.51.100.9", "register", telling(emails[i])).status == 409 {
+		if w.from(fmt.Sprintf("198.51.%d.1", 20+i), "register", telling(emails[i])).status == 409 {
 			heard.Add(1)
 		}
 	})
 	if heard.Load() != 3 {
 		t.Error("at one moment it was said", heard.Load(), "times")
+	}
+}
+
+// The reviewer's list: one customer with a whole range of networks, and one stranger with networks all over the world. Most
+// addresses have no account, and that is an answer too. It is the same once no more emails can go out: then a new address
+// gets another answer than one with an account, for as long as anything is said.
+func TestNobodyChecksALongListFromManyNetworks(t *testing.T) {
+	for name, c := range map[string]struct {
+		network func(i int) string
+		most    int // answers that say something
+	}{
+		"one home":        {func(i int) string { return fmt.Sprintf("2001:db8:77:1%02x::1", i%256) }, 20},
+		"one customer":    {func(i int) string { return fmt.Sprintf("2001:db8:77:%x00::1", i%256) }, 40},
+		"a whole company": {func(i int) string { return fmt.Sprintf("2001:db8:%x::1", i) }, 100},
+		"a small company": {func(i int) string { return fmt.Sprintf("198.51.100.%d", i%250) }, 40},
+		"all the world":   {func(i int) string { return fmt.Sprintf("2001:%x::1", 0x1000+i) }, 200},
+	} {
+		for _, emails := range []string{"emails left", "no emails left"} {
+			t.Run(name+", "+emails, func(t *testing.T) {
+				w := start(t, func(c *platform.Config) {
+					c.TrustedProxies = 1
+					if emails == "no emails left" {
+						c.EmailsPerMonth = 200
+					}
+				})
+				known := make([]string, 60)
+				for i := range known {
+					w.sql(`DELETE FROM mail.sent`)
+					known[i] = w.person().email
+				}
+				if emails == "no emails left" {
+					w.sql(`DELETE FROM mail.sent; INSERT INTO mail.sent (day, sign_ups) VALUES ((now() AT TIME ZONE 'UTC')::date, 200)`)
+				}
+				w.sql(`DELETE FROM platform.rate_limit`)
+				// The first of every five has an account, so all fifty could be heard. What is looked for is how many questions are
+				// answered at all: a "no" shows only while a "yes" would still be said.
+				taken, last := 0, 0
+				for i := range 300 {
+					email := "nobody_" + short() + "@example.com"
+					if i%5 == 0 {
+						email = known[i/5]
+					}
+					a := w.from(c.network(i), "register", telling(email))
+					if a.status == 429 && name == "one home" { // ten sign-ups in fifteen minutes, as ever: later, then
+						w.sql(`DELETE FROM platform.rate_limit WHERE window_start <> date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`)
+						a = w.from(c.network(i), "register", telling(email))
+					}
+					switch {
+					case a.status == 409:
+						taken, last = taken+1, i+1
+					case a.status == 429 && name == "one home": // fifteen emails a day for one network, as ever
+					case emails == "no emails left":
+						a.is(503, "EMAIL_LIMIT")
+					default:
+						a.is(201)
+					}
+				}
+				if last > c.most || last < c.most/2 || taken > last/5+1 {
+					t.Errorf("heard %d times, the last at question %d", taken, last)
+				}
+			})
+		}
 	}
 }
 
