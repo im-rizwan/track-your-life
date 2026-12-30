@@ -343,6 +343,14 @@ func (a *answer) data() map[string]any    { d, _ := a.body["data"].(map[string]a
 type person struct {
 	w                       *world
 	id, email, access, mine string
+	vault                   string // the vault that its requests name, if it isn't the account's own
+}
+
+// at is the same device, asking about one of the account's vaults by its id.
+func (p *person) at(vault string) *person {
+	other := *p
+	other.vault = vault
+	return &other
 }
 
 // person makes an account without going through sign-up, which would take half a second each time.
@@ -368,6 +376,9 @@ func (p *person) signIn() {
 func (p *person) send(method, path string, body any, more ...header) *answer {
 	p.w.t.Helper()
 	h := header{"Authorization": "Bearer " + p.access}
+	if p.vault != "" {
+		h["Vault-Id"] = p.vault
+	}
 	for _, m := range more {
 		for k, v := range m {
 			h[k] = v

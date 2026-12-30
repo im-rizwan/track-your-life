@@ -76,11 +76,12 @@ func (s *Service) readRecords(c *call) error {
 	// Everything is read as it was at one moment. The app moves entries from Now to the records in two
 	// requests, and a reader in between must not miss them in both.
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var vaultID, g string
+		var vaultID, g, place string
 		var last int64
 		var keyNumber int
-		err := tx.QueryRow(ctx, `SELECT vault_id::text, key_number, last_revision, (SELECT generation::text FROM platform.meta) FROM vault.vault WHERE user_id = $1`, c.user).
-			Scan(&vaultID, &keyNumber, &last, &g)
+		err := tx.QueryRow(ctx, `SELECT user_id, vault_id::text, key_number, last_revision, (SELECT generation::text FROM platform.meta) FROM vault.vault
+			WHERE account = $1 AND CASE WHEN $2 = '' THEN user_id = $1 ELSE vault_id::text = $2 END`, c.user, c.vaultID).
+			Scan(&place, &vaultID, &keyNumber, &last, &g)
 		if err == pgx.ErrNoRows {
 			return errNoVault
 		}
@@ -90,7 +91,7 @@ func (s *Service) readRecords(c *call) error {
 		if after > last {
 			return errAhead()
 		}
-		list, more, err := page(ctx, tx, c.user, after)
+		list, more, err := page(ctx, tx, place, after)
 		if err != nil {
 			return err
 		}
@@ -101,7 +102,7 @@ func (s *Service) readRecords(c *call) error {
 		answer["vaultId"], answer["keyNumber"], answer["generation"] = vaultID, keyNumber, g
 		answer["records"], answer["cursor"], answer["more"] = list, strconv.FormatInt(cursor, 10), more
 		if !more {
-			answer["now"], err = readNow(ctx, tx, c.user, knownNow)
+			answer["now"], err = readNow(ctx, tx, place, knownNow)
 		}
 		return err
 	})
@@ -258,7 +259,7 @@ func (s *Service) saveRecords(c *call) error {
 	var revision *int64
 	var copied []string
 	var g string
-	err = s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) error {
+	err = s.inVault(c, func(tx pgx.Tx, v *vaultRow) error {
 		if v == nil {
 			return errNoVault
 		}

@@ -185,20 +185,20 @@ func (s *Service) olderCopies(c *call) error {
 		return platform.FieldProblem("id", "Is missing")
 	}
 	ctx := c.ctx()
-	sql, args := `SELECT key_number, box FROM vault.now_older WHERE user_id = $1 ORDER BY line DESC, kind`, []any{c.user}
+	sql, args := `SELECT key_number, box FROM vault.now_older WHERE user_id = $1 ORDER BY line DESC, kind`, []any{c.place}
 	if !body.Now {
 		id, ok := readID(*body.ID)
 		if !ok {
 			return platform.FieldProblem("id", "Must be 16 bytes in base64url")
 		}
 		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vault.record WHERE user_id = $1 AND id = $2)`, c.user, id).Scan(&exists); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vault.record WHERE user_id = $1 AND id = $2)`, c.place, id).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {
 			return platform.NotFound("RECORD_NOT_FOUND", "There is no such record")
 		}
-		sql, args = `SELECT key_number, box FROM vault.older WHERE user_id = $1 AND id = $2 ORDER BY line DESC, kind`, []any{c.user, id}
+		sql, args = `SELECT key_number, box FROM vault.older WHERE user_id = $1 AND id = $2 ORDER BY line DESC, kind`, []any{c.place, id}
 	}
 	rows, err := s.db.Query(ctx, sql, args...)
 	if err != nil {

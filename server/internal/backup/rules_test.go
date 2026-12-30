@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -139,10 +140,14 @@ func (g *game) name(kind string) string {
 }
 
 func (l *life) copy(at time.Time) *life {
-	c := &life{&side{people: map[string]*person{}, lines: slices.Clone(l.lines), holds: maps.Clone(l.holds), removal: maps.Clone(l.removal), address: maps.Clone(l.address)}, slices.Clone(l.did), l.lives, at}
+	c := &life{&side{people: map[string]*person{}, lines: slices.Clone(l.lines), holds: maps.Clone(l.holds), removal: maps.Clone(l.removal), address: maps.Clone(l.address), beside: map[string]*beside{}, kept: maps.Clone(l.kept)}, slices.Clone(l.did), l.lives, at}
 	for id, p := range l.people {
 		q := *p
 		c.people[id] = &q
+	}
+	for id, b := range l.beside {
+		q := *b
+		c.beside[id] = &q
 	}
 	return c
 }
@@ -150,10 +155,49 @@ func (l *life) copy(at time.Time) *life {
 // note does what platform.note and accounts.delete_user do.
 func (l *life) note(at time.Time, who, kind string, state map[string]any) {
 	l.lines = slices.DeleteFunc(l.lines, func(x line) bool {
+		if accountOf(x.User) == who && (kind == "account_deleted" || kind == "vault_put" && x.Kind == kind && x.text("vault_id") == state["vault_id"]) {
+			return true
+		}
 		return x.User == who && (kind == "account_deleted" || kind == x.Kind && kind != "vault_removed" || kind == "vault_removed" && x.Kind == "vault_put")
 	})
 	text, _ := json.Marshal(state)
 	l.lines = append(l.lines, line{User: who, Kind: kind, State: text, CreatedAt: at})
+}
+
+// besides gives the vaults beside an account's, the earliest first.
+func (l *life) besides(account string) (list []*beside) {
+	for _, b := range l.beside {
+		if b.Account == account {
+			list = append(list, b)
+		}
+	}
+	slices.SortFunc(list, func(a, b *beside) int { return cmp.Or(a.Turn-b.Turn, cmp.Compare(a.Place, b.Place)) })
+	return list
+}
+
+func besideState(vault, token string, number int) map[string]any {
+	return map[string]any{"vault_id": vault, "key_number": number, "write_token_hash": []byte(token)}
+}
+
+// takePlace does what takePlace in internal/vault/beside.go does.
+func (l *life) takePlace(at time.Time, id string) {
+	p, list := l.people[id], l.besides(id)
+	if p.VaultID != nil || len(list) == 0 {
+		return
+	}
+	b := list[0]
+	token := tokenIn(b.Keys)
+	p.VaultID, p.WriteTokenHash = &b.ID, []byte(token)
+	delete(l.beside, b.ID)
+	if w, ok := l.removal[b.Place]; ok {
+		delete(l.removal, b.Place)
+		if w.User = id; !l.holds[id].After(at) {
+			l.removal[id] = w
+		}
+	}
+	l.note(at, id, "vault_put", besideState(b.ID, token, 1))
+	p.Keys = l.lines[len(l.lines)-1].State
+	l.did = append(l.did, deed{at, id, "vault", b.ID + " " + token})
 }
 
 func (l *life) ids() []string { return slices.Sorted(maps.Keys(l.people)) }
@@ -211,8 +255,27 @@ func (g *game) act(l *life) {
 		did(id, "erases", *p.VaultID)
 		p.VaultID, p.WriteTokenHash = nil, nil
 		delete(l.removal, id)
+		l.takePlace(at, id)
+	}
+	list := l.besides(id)
+	putBeside := func(vault, token string, turn int) {
+		l.note(at, id+"+"+vault, "vault_put", besideState(vault, token, turn))
+		l.beside[vault] = &beside{ID: vault, Account: id, Place: id + "+" + vault, Turn: turn, Keys: l.lines[len(l.lines)-1].State}
+		did(id, "beside", vault+" "+token)
+	}
+	eraseBeside := func(b *beside) {
+		l.note(at, b.Place, "vault_removed", map[string]any{"vault_id": b.ID, "on_purpose": true})
+		did(id, "erases", b.ID)
+		delete(l.beside, b.ID)
+		delete(l.removal, b.Place)
+		delete(l.kept, b.Place)
 	}
 	leave := func() {
+		for _, b := range list {
+			delete(l.beside, b.ID)
+			delete(l.removal, b.Place)
+			delete(l.kept, b.Place)
+		}
 		delete(l.people, id)
 		delete(l.holds, id)
 		delete(l.removal, id)
@@ -233,7 +296,7 @@ func (g *game) act(l *life) {
 		did(id, "moves to", to)
 	}
 	held := l.holds[id].After(at)
-	switch r.IntN(10) {
+	switch r.IntN(13) {
 	case 0, 1:
 		p.Password = g.name("password")
 		l.note(at, id, "password_changed", map[string]any{"password": p.Password, "verified": true})
@@ -281,6 +344,47 @@ func (g *game) act(l *life) {
 		} else if w, ok := l.address[id]; ok {
 			move(w.What)
 		}
+	case 10: // starts again without a key
+		if p.VaultID != nil && len(list) < 2 && !held {
+			turn := 1
+			if len(list) > 0 {
+				turn = list[len(list)-1].Turn + 1
+			}
+			if l.removal[id].User == "" {
+				l.removal[id] = wish{id, "vault", at}
+				did(id, "wants to end", "vault")
+			}
+			putBeside(g.name("vault"), g.name("key"), turn)
+		}
+	case 11: // something about one beside
+		if len(list) == 0 {
+			return
+		}
+		b := list[r.IntN(len(list))]
+		switch r.IntN(3) {
+		case 0:
+			putBeside(b.ID, g.name("key"), b.Turn)
+		case 1:
+			if l.removal[b.Place].User == "" && !l.kept[b.Place].After(at) {
+				l.removal[b.Place] = wish{b.Place, "vault", at}
+				did(b.Place, "wants to end", "vault")
+			}
+		case 2:
+			if l.removal[b.Place].User != "" {
+				delete(l.removal, b.Place)
+				l.kept[b.Place] = at.Add(30 * 24 * time.Hour)
+				did(b.Place, "stops", "")
+			}
+		}
+	case 12: // joined with the account's own, or its 14 days are over
+		if len(list) > 0 {
+			eraseBeside(list[r.IntN(len(list))])
+			if l.removal[id].What == "vault" && l.address[id].User == "" {
+				delete(l.removal, id)
+				l.holds[id] = at.Add(30 * 24 * time.Hour)
+				did(id, "stops", "")
+			}
+		}
 	}
 }
 
@@ -291,6 +395,15 @@ func (g *game) restore(old, present *life) (*life, *result) {
 	for _, id := range r.delete {
 		delete(c.people, id)
 		delete(c.holds, id)
+		for _, b := range c.besides(id) {
+			delete(c.beside, b.ID)
+		}
+	}
+	for _, id := range r.besideGone {
+		if c.beside[id] == nil {
+			g.wrong("%s was no vault beside, and is to go", id)
+		}
+		delete(c.beside, id)
 	}
 	for id, p := range r.changed {
 		c.people[id].Email, c.people[id].Password, c.people[id].Confirmed = p.Email, p.Password, p.Confirmed
@@ -309,10 +422,36 @@ func (g *game) restore(old, present *life) (*life, *result) {
 		}
 		_ = json.Unmarshal(x.State, &state)
 		vault := x.text("vault_id")
+		if p := c.people[id]; p.VaultID != nil && *p.VaultID != vault {
+			g.wrong("%s has a vault in the place of %s", id, vault)
+		}
 		c.people[id].VaultID, c.people[id].WriteTokenHash, c.people[id].Keys = &vault, state.Token, x.State
+		delete(c.beside, vault)
+	}
+	for id, b := range r.besidePut {
+		for _, p := range c.people {
+			if p.VaultID != nil && *p.VaultID == id {
+				g.wrong("%s is the account's own, and is to stand beside", id)
+			}
+		}
+		c.beside[id] = &b
+	}
+	c.kept = map[string]time.Time{}
+	for place, until := range r.kept {
+		if account, id, _ := strings.Cut(place, "+"); c.beside[id] != nil || c.people[account] != nil && c.people[account].VaultID != nil && *c.people[account].VaultID == id {
+			c.kept[place] = until
+		}
+	}
+	for id, b := range c.beside {
+		if c.people[b.Account] == nil {
+			g.wrong("%s stands beside nobody", id)
+		}
 	}
 	c.removal, c.address = map[string]wish{}, map[string]wish{}
 	for _, w := range r.removal {
+		if _, id, isBeside := strings.Cut(w.User, "+"); isBeside && c.beside[id] == nil || !isBeside && c.people[w.User].VaultID == nil {
+			g.wrong("a wish about a vault that isn't there: %v", w)
+		}
 		c.removal[w.User] = w
 	}
 	for _, w := range r.address {
@@ -331,6 +470,9 @@ func (g *game) restore(old, present *life) (*life, *result) {
 		}
 	}
 	slices.SortStableFunc(c.did, func(a, b deed) int { return a.at.Compare(b.at) })
+	for _, id := range c.ids() { // takePlaces, when the server starts
+		c.takePlace(g.now(), id)
+	}
 	return c, r
 }
 
@@ -378,6 +520,9 @@ func (l *life) picture() map[string]string {
 			vault = *p.VaultID + " " + string(p.WriteTokenHash)
 		}
 		all[id] = fmt.Sprint(p.Email, " ", p.Password, " vault ", vault, " held ", l.holds[id].Unix(), " ends ", l.removal[id].What, " moves ", l.address[id].What)
+		for _, b := range l.besides(id) {
+			all[id] += fmt.Sprint(" beside ", b.ID, " ", b.Turn, " ", tokenIn(b.Keys), " kept ", l.kept[b.Place].Unix(), " ends ", l.removal[b.Place].What)
+		}
 	}
 	return all
 }
@@ -388,7 +533,7 @@ func (g *game) wrong(format string, args ...any) {
 
 func newGame(t *testing.T, seed uint64) (*game, *life) {
 	g := &game{t: t, seed: seed, r: rand.New(rand.NewPCG(seed, 1)), clock: time.Now().Add(-24 * time.Hour)}
-	return g, &life{side: &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}}, lives: lives{"the first", g.clock, map[string]lived{}}}
+	return g, &life{side: &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}, beside: map[string]*beside{}, kept: map[string]time.Time{}}, lives: lives{"the first", g.clock, map[string]lived{}}}
 }
 
 // GAMES=100000 for a long run.
@@ -584,15 +729,38 @@ func (g *game) check(right, late, wrong *life, notes string) {
 		if want := last(id, "comes with", "moves to").thing; p.Email != want && !(p.Email == late.people[id].Email && isNamed(p.Email)) {
 			g.wrong("%s has %s and not %s\n%s", id, p.Email, want, notes)
 		}
-		// The last vault that they set up, unless they erased it after that.
-		want := ""
+		// The last vault that they set up or gave new keys, unless they erased it after that. One beside is looked at
+		// further down, if it has never been their own.
+		want, own := "", map[string]bool{}
 		for _, d := range right.did {
-			if d.who == id && d.what == "vault" {
-				vault, _, _ := strings.Cut(d.thing, " ")
+			if vault, _, _ := strings.Cut(d.thing, " "); d.who == id && d.what == "vault" {
+				own[vault] = true
+			}
+		}
+		for _, d := range right.did {
+			if vault, _, _ := strings.Cut(d.thing, " "); d.who == id && (d.what == "vault" || d.what == "beside") && own[vault] {
 				if !slices.ContainsFunc(right.did, func(e deed) bool { return e.who == id && e.what == "erases" && e.thing == vault && e.at.After(d.at) }) {
 					want = d.thing
 				}
 			}
+		}
+		// Every other is still beside, with its newest keys.
+		there := map[string]string{}
+		for _, d := range right.did {
+			vault, _, _ := strings.Cut(d.thing, " ")
+			switch {
+			case d.who == id && d.what == "beside" && !own[vault]:
+				there[vault] = d.thing
+			case d.who == id && d.what == "erases":
+				delete(there, d.thing)
+			}
+		}
+		have := map[string]string{}
+		for _, b := range right.besides(id) {
+			have[b.ID] = b.ID + " " + tokenIn(b.Keys)
+		}
+		if !maps.Equal(have, there) {
+			g.wrong("beside %s stand %v and not %v", id, have, there)
 		}
 		got := ""
 		if p.VaultID != nil {
@@ -614,7 +782,11 @@ func (g *game) check(right, late, wrong *life, notes string) {
 			}
 		}
 		for i, w := range wishes {
-			ended := w.was.What == "vault" && got == "" || w.was.What == p.Email || i < 2 && last(id, "moves to", "dropped").at.After(w.was.AskedAt) && !slices.Contains([]string{"vault", "account"}, w.was.What)
+			erased := func(l *life) bool { // what the wish was about
+				q := l.people[id]
+				return q != nil && l.removal[id] == w.was && q.VaultID != nil && slices.ContainsFunc(right.did, func(d deed) bool { return d.what == "erases" && d.thing == *q.VaultID })
+			}
+			ended := w.was.What == "vault" && (got == "" || erased(late) || erased(wrong)) || w.was.What == p.Email || i < 2 && last(id, "moves to", "dropped").at.After(w.was.AskedAt) && !slices.Contains([]string{"vault", "account"}, w.was.What)
 			if w.was.User != "" && w.is.User == "" && !ended && !isNamed(p.Email) {
 				g.wrong("what %s wanted (%s) is dropped, and nothing says so\n%s", id, w.was.What, notes)
 			}
@@ -625,7 +797,8 @@ func (g *game) check(right, late, wrong *life, notes string) {
 				g.wrong("%s wanted to leave, and only %q waits", id, right.removal[id].What)
 			}
 		}
-		if w := right.removal[id]; w.User != "" && w != late.removal[id] && w != wrong.removal[id] {
+		if w := right.removal[id]; w.User != "" && w != late.removal[id] && w != wrong.removal[id] &&
+			w.AskedAt != late.removal[id+"+"+*p.VaultID].AskedAt && w.AskedAt != wrong.removal[id+"+"+*p.VaultID].AskedAt { // or when it stood beside
 			g.wrong("nobody wanted this: %v", w)
 		}
 		if w := right.address[id]; w.User != "" && last(id, "moves to", "dropped").at.After(w.AskedAt) {

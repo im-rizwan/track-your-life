@@ -6,6 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"muhasabah/server/migrations"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -16,7 +18,7 @@ type reader interface {
 }
 
 func look(ctx context.Context, db reader) (*side, error) {
-	s := &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}}
+	s := &side{people: map[string]*person{}, holds: map[string]time.Time{}, removal: map[string]wish{}, address: map[string]wish{}, beside: map[string]*beside{}, kept: map[string]time.Time{}}
 	// each asks, and calls row for every row that it puts into to.
 	each := func(sql string, to []any, row func()) error {
 		rows, err := db.Query(ctx, sql)
@@ -26,12 +28,13 @@ func look(ctx context.Context, db reader) (*side, error) {
 		_, err = pgx.ForEachRow(rows, to, func() error { row(); return nil })
 		return err
 	}
+	const asLine = `jsonb_build_object('vault_id', v.vault_id, 'version', v.version, 'key_number', v.key_number,
+					'recovery_wrap', encode(v.recovery_wrap, 'base64'), 'previous_wrap', encode(v.previous_wrap, 'base64'), 'write_token_hash', encode(v.write_token_hash, 'base64'),
+					'previous_token_hash', encode(v.previous_token_hash, 'base64'), 'last_next', encode(v.last_next, 'base64'), 'wraps', v.earlier_wraps)::text`
 	var p person
 	var keys *string
 	if err := each(`SELECT a.id, a.email, a.password, a.email_verified, a.active, a.token_version, a.created_at, to_jsonb(a)->>'agreed', v.vault_id::text, v.write_token_hash,
-				CASE WHEN v.vault_id IS NOT NULL THEN jsonb_build_object('vault_id', v.vault_id, 'version', v.version, 'key_number', v.key_number,
-					'recovery_wrap', encode(v.recovery_wrap, 'base64'), 'previous_wrap', encode(v.previous_wrap, 'base64'), 'write_token_hash', encode(v.write_token_hash, 'base64'),
-					'previous_token_hash', encode(v.previous_token_hash, 'base64'), 'last_next', encode(v.last_next, 'base64'), 'wraps', v.earlier_wraps)::text END
+				CASE WHEN v.vault_id IS NOT NULL THEN `+asLine+` END
 			FROM accounts.account a LEFT JOIN vault.vault v ON v.user_id = a.id`,
 		[]any{&p.ID, &p.Email, &p.Password, &p.Confirmed, &p.Active, &p.TokenVersion, &p.CreatedAt, &p.Agreed, &p.VaultID, &p.WriteTokenHash, &keys},
 		func() {
@@ -41,6 +44,25 @@ func look(ctx context.Context, db reader) (*side, error) {
 				q.Keys = []byte(*keys)
 			}
 			s.people[p.ID] = &q
+		}); err != nil {
+		return nil, err
+	}
+	// Either database can be from before migration 011, and then it has none beside.
+	var b beside
+	var besideKeys string
+	var kept *time.Time
+	if err := each(`SELECT v.vault_id::text, split_part(v.user_id, '+', 1), v.user_id, (to_jsonb(v)->>'turn')::int, (to_jsonb(v)->>'kept_until')::timestamptz, `+asLine+`
+			FROM vault.vault v WHERE strpos(v.user_id, '+') > 0 OR to_jsonb(v)->>'kept_until' IS NOT NULL`,
+		[]any{&b.ID, &b.Account, &b.Place, &b.Turn, &kept, &besideKeys}, func() {
+			if kept != nil {
+				s.kept[b.Account+"+"+b.ID] = *kept
+			}
+			if b.Place == b.Account { // it stood beside once
+				return
+			}
+			c := b
+			c.Keys = []byte(besideKeys)
+			s.beside[b.ID] = &c
 		}); err != nil {
 		return nil, err
 	}
@@ -71,6 +93,14 @@ func (r *result) apply(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `ALTER TABLE accounts.account ADD COLUMN IF NOT EXISTS agreed text`); err != nil {
 		return err
 	}
+	// The same for vaults beside. The whole of 011 runs twice without harm.
+	besideTables, err := migrations.Files.ReadFile("011_beside.sql")
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, string(besideTables)); err != nil {
+		return err
+	}
 	all := &pgx.Batch{} // sent in one go, because the database may be far away
 	do := func(sql string, args ...any) { all.Queue(sql, args...) }
 	do(`DELETE FROM accounts.account WHERE id = ANY($1)`, r.delete)
@@ -86,13 +116,23 @@ func (r *result) apply(ctx context.Context, tx pgx.Tx) error {
 	}
 
 	do(`DELETE FROM vault.vault WHERE user_id = ANY($1)`, r.noVault)
+	do(`DELETE FROM vault.vault WHERE vault_id = ANY($1::text[]::uuid[]) AND user_id <> account`, r.besideGone)
 	for _, x := range r.erased {
 		if x.onPurpose() {
-			do(`INSERT INTO vault.gone (user_id, vault_id, removed_at) VALUES ($1, $2::uuid, $3) ON CONFLICT DO NOTHING`, x.User, x.text("vault_id"), x.CreatedAt)
+			do(`INSERT INTO vault.gone (user_id, vault_id, removed_at) VALUES ($1, $2::uuid, $3) ON CONFLICT DO NOTHING`, accountOf(x.User), x.text("vault_id"), x.CreatedAt)
 		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(r.vaults)) {
-		state := string(r.vaults[id].State)
+	put := map[string]string{} // the keys that count, by account, or by the place of a vault beside
+	for id, x := range r.vaults {
+		put[id] = string(x.State)
+		// One that stood beside may have taken its account's place since the copy.
+		do(`UPDATE vault.vault SET user_id = $1, turn = 0 WHERE account = $1 AND user_id <> $1 AND vault_id = $2::uuid`, id, x.text("vault_id"))
+	}
+	for _, b := range r.besidePut {
+		put[b.Place] = string(b.Keys)
+	}
+	for _, id := range slices.Sorted(maps.Keys(put)) {
+		state := put[id]
 		// A box with the number of the present key, or a higher one, and yet of another key: nothing opens it again.
 		for _, table := range []string{"record", "older", "now", "now_older"} {
 			do(`DELETE FROM vault.`+table+` b USING vault.vault v, (SELECT $2::text::jsonb AS s) x WHERE v.user_id = $1 AND b.user_id = $1
@@ -105,7 +145,13 @@ func (r *result) apply(ctx context.Context, tx pgx.Tx) error {
 			ON CONFLICT (user_id) DO UPDATE SET version = excluded.version, key_number = excluded.key_number, recovery_wrap = excluded.recovery_wrap,
 				write_token_hash = excluded.write_token_hash, previous_token_hash = excluded.previous_token_hash,
 				previous_wrap = excluded.previous_wrap, last_next = excluded.last_next, earlier_wraps = excluded.earlier_wraps`, id, state)
-		do(`DELETE FROM vault.gone g USING vault.vault v WHERE v.user_id = $1 AND g.user_id = $1 AND g.vault_id = v.vault_id`, id)
+		do(`DELETE FROM vault.gone g USING vault.vault v WHERE v.user_id = $1 AND g.user_id = v.account AND g.vault_id = v.vault_id`, id)
+	}
+	for _, b := range r.besidePut {
+		do(`UPDATE vault.vault SET turn = $2 WHERE user_id = $1`, b.Place, b.Turn)
+	}
+	for place, until := range r.kept {
+		do(`UPDATE vault.vault SET kept_until = $2 WHERE account || '+' || vault_id = $1`, place, until)
 	}
 	for id, until := range r.holds {
 		do(`INSERT INTO vault.hold (user_id, until) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET until = excluded.until`, id, until)

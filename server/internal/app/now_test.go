@@ -162,7 +162,7 @@ func TestNothingShowsHowOftenSomebodySaves(t *testing.T) {
 		t.Fatal("only", len(tables), "tables were compared")
 	}
 	// Random, or when this device signed in: set apart by hand, so that a new column has to be thought about.
-	random := []string{"user_id", "id", "vault_id", "tag", "box", "token_hash", "recovery_wrap", "write_token_hash", "created_at", "state", "last_next"}
+	random := []string{"user_id", "account", "id", "vault_id", "tag", "box", "token_hash", "recovery_wrap", "write_token_hash", "created_at", "state", "last_next"}
 	seen := func(p *person) string {
 		all := []string{}
 		for _, table := range tables {
@@ -207,7 +207,7 @@ func TestNoTimesBesideTheRecords(t *testing.T) {
 	p.save(k, change(id, 1, k, box(4096))).saved()
 	if got := one[[]string](w, `SELECT array_agg(table_name || '.' || column_name ORDER BY table_name, column_name) FROM information_schema.columns
 		WHERE table_schema = 'vault' AND (data_type LIKE '%time%' OR data_type = 'date')`); !slices.Equal(got, []string{
-		"aside.since", "gone.removed_at", "hold.until", "next.begun", "removal.due_at", "removal.notified_at", "removal.requested_at", "transfer.expires_at"}) {
+		"aside.since", "gone.removed_at", "hold.until", "next.begun", "removal.due_at", "removal.notified_at", "removal.requested_at", "transfer.expires_at", "vault.kept_until"}) {
 		t.Fatal("a time or a date was added: ", got)
 	}
 	// A device renews its sign-in every quarter of an hour while it is used.

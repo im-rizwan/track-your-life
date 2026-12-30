@@ -23,11 +23,13 @@ type vaultAnswer struct {
 	RemovalDue   *platform.Time  `json:"removalDue"`
 	EmailDue     *platform.Time  `json:"emailChangeDue"`
 	Generation   string          `json:"generation"`
+	// Those beside it (beside.go), only with the account's own vault. An app knows by it that this server can have them.
+	Beside *[]vaultAnswer `json:"beside,omitempty"`
 }
 
 func (v *vaultRow) answer(generation string) vaultAnswer {
 	return vaultAnswer{v.id, v.version, v.keyNumber, v.recoveryWrap, v.previousWrap, v.wayBack(),
-		platform.TimeOrNull(v.removalDue), platform.TimeOrNull(v.emailDue), generation}
+		platform.TimeOrNull(v.removalDue), platform.TimeOrNull(v.emailDue), generation, nil}
 }
 
 // earlierWrap is the way from one key to the one before it, as the journal kept it.
@@ -55,7 +57,15 @@ func (v *vaultRow) wayBack() []earlierAnswer {
 }
 
 func (s *Service) readVault(c *call) error {
-	v, err := scanVault(s.db.QueryRow(c.ctx(), `SELECT `+vaultColumns+` FROM vault.vault v WHERE v.user_id = $1`, c.user))
+	read := func() (*vaultRow, error) {
+		return scanVault(s.db.QueryRow(c.ctx(), `SELECT `+vaultColumns+` FROM vault.vault v WHERE v.account = $1 AND CASE WHEN $2 = '' THEN v.user_id = $1 ELSE v.vault_id::text = $2 END`, c.user, c.vaultID))
+	}
+	v, err := read()
+	if v == nil && err == nil {
+		if err = s.fillPlace(c.ctx(), c.user); err == nil {
+			v, err = read()
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -66,7 +76,15 @@ func (s *Service) readVault(c *call) error {
 	if err != nil {
 		return err
 	}
-	return platform.OK(c.w, v.answer(g), "")
+	answer := v.answer(g)
+	if !v.beside() {
+		list, err := s.allBeside(c.ctx(), c.user, g)
+		if err != nil {
+			return err
+		}
+		answer.Beside = &list
+	}
+	return platform.OK(c.w, answer, "")
 }
 
 // keysBody is what a device sends about its keys, in PUT /v2/vault and in POST /v2/next.
@@ -124,9 +142,13 @@ func (b keysBody) check() (k keys, err error) {
 //
 // The key's number is usually 1. It may be higher when a device puts back a vault that a restore from a
 // backup has lost. Changing one that is there goes through next.go.
+//
+// With "beside" it is for somebody who starts again without their key: the vault there is stays, and this one stands
+// beside it (beside.go). Without another vault it is simply the account's.
 func (s *Service) putVault(c *call) error {
 	var body struct {
 		VaultID *string `json:"vaultId"`
+		Beside  bool    `json:"beside"`
 		keysBody
 	}
 	if err := platform.ReadStrict(c.w, c.r, 8<<10, &body); err != nil {
@@ -145,10 +167,28 @@ func (s *Service) putVault(c *call) error {
 	}
 	ctx := c.ctx()
 	var saved vaultAnswer
+	if err := s.fillPlace(ctx, c.user); err != nil {
+		return err
+	}
 	err = s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) error {
 		exists := platform.Conflict("VAULT_EXISTS", "This account already has a vault")
+		place, turn := c.user, 0
 		if v != nil {
-			return exists
+			if !body.Beside {
+				return exists
+			}
+			var there bool
+			var vaults int
+			if err := tx.QueryRow(ctx, `SELECT count(*), max(turn) + 1, coalesce(bool_or(vault_id = $2), false) FROM vault.vault WHERE account = $1`, c.user, id).Scan(&vaults, &turn, &there); err != nil {
+				return err
+			}
+			if there {
+				return exists
+			}
+			if vaults >= mostVaults {
+				return platform.Conflict("BESIDE_FULL", "This account was started again too often in the last days. There is room once one of its vaults is erased")
+			}
+			place = c.user + "+" + id
 		}
 		var gone bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vault.gone WHERE user_id = $1 AND vault_id = $2)`, c.user, id).Scan(&gone); err != nil {
@@ -168,15 +208,15 @@ func (s *Service) putVault(c *call) error {
 		}
 		// It begins with the line before the present one. Otherwise an app that counts wrongly could go through
 		// many low ones, and each would push out good copies.
-		tag, err := tx.Exec(ctx, `INSERT INTO vault.vault (user_id, vault_id, key_number, recovery_wrap, previous_wrap, write_token_hash, line)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`, c.user, id, k.number, k.recoveryWrap, k.previousWrap, k.tokenHash, time.Now().Unix()/86400/28-1)
+		tag, err := tx.Exec(ctx, `INSERT INTO vault.vault (user_id, vault_id, key_number, recovery_wrap, previous_wrap, write_token_hash, line, turn)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`, place, id, k.number, k.recoveryWrap, k.previousWrap, k.tokenHash, time.Now().Unix()/86400/28-1, turn)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return exists
 		}
-		saved, err = noteKeys(ctx, tx, c.user)
+		saved, err = noteKeys(ctx, tx, place)
 		return err
 	})
 	if err != nil {

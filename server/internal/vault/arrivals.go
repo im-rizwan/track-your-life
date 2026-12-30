@@ -217,7 +217,7 @@ func (s *Service) letIn(c *call) error {
 	}
 	var vaultID string
 	var keyNumber int
-	err := s.inOneStep(c.ctx(), c.user, func(_ pgx.Tx, v *vaultRow) error {
+	err := s.inVault(c, func(_ pgx.Tx, v *vaultRow) error {
 		if v == nil {
 			return errNoVault
 		}

@@ -30,10 +30,12 @@ An error is `{ "success": false, "error": { "code", "message", "details"? } }`. 
 | 404 | `TRANSFER_NOT_FOUND` | This code is wrong or has run out |
 | 404 | `VAULT_NOT_FOUND` | There is no vault yet |
 | 409 | `ARRIVAL_EXISTS` | This QR code is already waiting |
+| 409 | `BESIDE_FULL` | This account was started again too often in the last days. There is room once one of its vaults is erased |
 | 409 | `CURSOR_AHEAD` | The server was restored from a backup. Read everything from the beginning |
 | 409 | `EMAIL_TAKEN` | You already have an account with this email address. Please sign in |
 | 409 | `KEY_CHANGED` | The vault has another key now |
 | 409 | `NEXT_CHANGED` | Something else is ready than this device believes. Make it ready again |
+| 409 | `NOT_BESIDE` | This is the account's own vault |
 | 409 | `RECORDS_CHANGED` | Another device saved something meanwhile. Read it first |
 | 409 | `RECORDS_MISSING` | Fewer records are ready than there are now |
 | 409 | `REMOVAL_HELD` | A device that holds your key stopped this a short while ago. Use that device, or write to support |

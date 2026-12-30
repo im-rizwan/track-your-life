@@ -210,7 +210,7 @@ func afterwards(ctx context.Context, tx pgx.Tx, earlier map[string]lived) error 
 		`DELETE FROM vault.next`,
 		`DELETE FROM vault.removal WHERE put_back IS NOT NULL`,
 		`UPDATE vault.removal SET due_at = date_trunc('second', now()) + interval '14 days', notified_at = NULL`,
-		`INSERT INTO mail.outbox (user_id, kind, params) SELECT user_id, CASE kind WHEN 'account' THEN 'account_deletion_waiting' ELSE 'vault_removal_waiting' END,
+		`INSERT INTO mail.outbox (user_id, kind, params) SELECT DISTINCT split_part(user_id, '+', 1), CASE kind WHEN 'account' THEN 'account_deletion_waiting' ELSE 'vault_removal_waiting' END,
 			jsonb_build_object('due', to_char(due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) FROM vault.removal`,
 		// Numbers given out after the copy must not be given out again.
 		`UPDATE vault.vault SET last_revision = last_revision + 1000000`,

@@ -88,7 +88,7 @@ func (s *Service) beginNext(c *call) error {
 	}
 	ctx := c.ctx()
 	var g string
-	err = s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) error {
+	err = s.inVault(c, func(tx pgx.Tx, v *vaultRow) error {
 		if v == nil {
 			return errNoVault
 		}
@@ -140,8 +140,8 @@ func (s *Service) beginNext(c *call) error {
 			return err
 		}
 		if *body.SignOutOthers {
-			s.arrivals.forget(v.user)
-			_, err = tx.Exec(ctx, `SELECT accounts.sign_out_others($1, $2)`, v.user, c.session)
+			s.arrivals.forget(v.account)
+			_, err = tx.Exec(ctx, `SELECT accounts.sign_out_others($1, $2)`, v.account, c.session)
 		}
 		return err
 	})
@@ -193,7 +193,7 @@ func (s *Service) fillNext(c *call) error {
 	}
 	ctx := c.ctx()
 	var there int
-	err = s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) error {
+	err = s.inVault(c, func(tx pgx.Tx, v *vaultRow) error {
 		if v == nil {
 			return errNoVault
 		}
@@ -301,7 +301,7 @@ func (s *Service) takeNext(c *call) error {
 	ctx := c.ctx()
 	var saved vaultAnswer
 	newKey := false
-	err = s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) error {
+	err = s.inVault(c, func(tx pgx.Tx, v *vaultRow) error {
 		if v == nil {
 			return errNoVault
 		}

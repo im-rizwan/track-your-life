@@ -344,10 +344,10 @@ func TestTheVaultHasNoReadableColumn(t *testing.T) {
 		"now_older.box", "now_older.key_number", "now_older.kind", "now_older.line", "now_older.user_id",
 		"older.box", "older.id", "older.key_number", "older.kind", "older.line", "older.user_id",
 		"record.box", "record.id", "record.key_number", "record.revision", "record.user_id",
-		"removal.due_at", "removal.kind", "removal.notified_at", "removal.put_back", "removal.requested_at", "removal.user_id",
+		"removal.account", "removal.due_at", "removal.kind", "removal.notified_at", "removal.put_back", "removal.requested_at", "removal.user_id",
 		"transfer.box", "transfer.expires_at", "transfer.id", "transfer.user_id",
-		"vault.earlier_wraps", "vault.key_number", "vault.last_next", "vault.last_revision", "vault.line", "vault.previous_token_hash", "vault.previous_wrap",
-		"vault.recovery_wrap", "vault.user_id", "vault.vault_id", "vault.version", "vault.write_token_hash",
+		"vault.account", "vault.earlier_wraps", "vault.kept_until", "vault.key_number", "vault.last_next", "vault.last_revision", "vault.line", "vault.previous_token_hash", "vault.previous_wrap",
+		"vault.recovery_wrap", "vault.turn", "vault.user_id", "vault.vault_id", "vault.version", "vault.write_token_hash",
 	}
 	rows, err := w.db.Query(context.Background(), `SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'vault'`)
 	must(t, err)

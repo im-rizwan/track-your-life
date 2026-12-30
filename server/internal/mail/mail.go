@@ -361,8 +361,13 @@ func (s *Service) sendOne(ctx context.Context, n notice) error {
 	}
 	return platform.InTransaction(ctx, s.db, func(tx pgx.Tx) error {
 		// The wait counts from here. Only for the date that this notice names: another may have taken its place.
+		// Of one account several vaults can wait for the same day (internal/vault/beside.go), and this notice is about all.
 		if waits && n.userID != nil {
-			if _, err := tx.Exec(ctx, `UPDATE `+table+` SET notified_at = now(), due_at = $3::timestamptz WHERE user_id = $1 AND due_at = $2::timestamptz`, *n.userID, asked, n.params["due"]); err != nil {
+			whose := "user_id"
+			if table == "vault.removal" {
+				whose = "account"
+			}
+			if _, err := tx.Exec(ctx, `UPDATE `+table+` SET notified_at = now(), due_at = $3::timestamptz WHERE `+whose+` = $1 AND due_at = $2::timestamptz`, *n.userID, asked, n.params["due"]); err != nil {
 				return err
 			}
 		}

@@ -27,7 +27,8 @@ A part never imports another part, and signs in to the database with a user of i
 3. **Nothing in the database may show how often or when somebody saves.** It would show who prays when, and who doesn't. So there is no time and no date beside a box, no count of saves, and one request is one revision. `TestNothingShowsHowOftenSomebodySaves` compares a quiet day with a busy one in every table. What the server has to count for a day, it counts in memory.
 4. **Whether an address has an account is said in one way only:** `internal/accounts/taken.go`, and so often a day. An account here says something about a person's religion. Every other request gives the same answer for every address, after the same work. `internal/app/stranger_test.go` tries it.
 5. **New devices that show a QR code are only in memory** (`internal/vault/arrivals.go`). While one copy of the server runs, that is enough. Before there are two side by side, they need a table.
-6. **Never keep the server awake on purpose** while it is on a free plan: no "is it up?" service that calls every few minutes.
+6. **A key that somebody made without the account's key has no say over the account.** Whoever starts again gets a new vault at once, beside the one that waits to be erased (`internal/vault/beside.go`). Somebody who only knows the password can do that too. So its key counts for that vault alone. `TestAKeyBesideHasNoSay` tries everything else with it.
+7. **Never keep the server awake on purpose** while it is on a free plan: no "is it up?" service that calls every few minutes.
 
 ## Run it on your computer
 
@@ -72,7 +73,7 @@ Each test gets an empty database of its own. If your Postgres is somewhere else,
 | `TRUSTED_PROXIES` | How many addresses the hosting company adds. See "Go live" |
 | `EMAIL_EVERY_MS` | The time between two emails, because EmailJS takes one a second. 1250 if left out, in test mode 10. An email leaves up to 3 seconds after the request, later if others wait (`internal/mail/line.go`) |
 | `VAULT_MAX_MB` | Space for one account. 20 fits the free database |
-| `VAULT_NEW_MB` | The same in an account's first week. 5 if left out, so that made-up accounts can't fill the database in an evening |
+| `VAULT_NEW_MB` | The same in an account's first week, and for a vault beside the account's own. 5 if left out, so that made-up accounts can't fill the database in an evening |
 | `DATABASE_MAX_MB` | Size of the database plan. At 70% the log says so. At 90% nobody new can set up a vault |
 | `PASSWORD_CHECKS` | How many passwords are checked at once. 2 is right for the smallest server |
 
@@ -124,6 +125,7 @@ TO_DATABASE_URL=… PRESENT_DATABASE_URL=… BACKUP_SECRET_KEY=AGE-SECRET-KEY-�
 | Password | The newest |
 | Address | The newest. If two people want the same, one goes back to the address in the copy. Somebody new who has no other address isn't taken over. **It names them** |
 | Vault and keys | The newest keys. What was erased stays erased |
+| A vault beside the account's | The same: what was erased or joined stays gone, and one from since the copy comes over with its keys. If it has taken the account's place since, it does so here |
 | Entries | Those of the copy. The phones send the rest |
 | What waits 14 days | Goes on, and the 14 days begin again. Not if a device stopped it, or if the person has another vault now. If they couldn't know that, **it names them** |
 | Emails | Those that the present database still had to send |

@@ -33,7 +33,7 @@ type People interface {
 	newcomers
 }
 
-// Service answers the vault's 22 requests.
+// Service answers the vault's 23 requests.
 type Service struct {
 	cfg    platform.Config
 	db     *pgxpool.Pool
@@ -78,6 +78,7 @@ func (s *Service) Routes(web *platform.Web) {
 	web.Handle("POST /api/v2/vault/removal", s.signedIn(s.startAgain))
 	web.Handle("GET /api/v2/vault/removal", s.readRemoval) // these two need the key, not a session
 	web.Handle("DELETE /api/v2/vault/removal", s.stopRemoval)
+	web.Handle("POST /api/v2/vault/joined", s.signedIn(s.joined))
 }
 
 // call is one request from someone who is signed in.
@@ -87,6 +88,9 @@ type call struct {
 	user, session string
 	email         string // the address now, for a notice that may leave later
 	knowsPassword bool
+
+	place   string // the user_id of the vault that this is about: the account's id, or that of one beside it
+	vaultID string // the vault that the request names, if there is one
 }
 
 func (c *call) ctx() context.Context { return c.r.Context() }
@@ -97,7 +101,11 @@ func (s *Service) signedIn(h func(c *call) error) platform.Handler {
 		if err != nil {
 			return err
 		}
-		return h(&call{w, r, who.UserID, who.Session, who.Email, who.KnowsPassword})
+		c := &call{w: w, r: r, user: who.UserID, session: who.Session, email: who.Email, knowsPassword: who.KnowsPassword}
+		if err := c.named(r.Context(), s); err != nil {
+			return err
+		}
+		return h(c)
 	}
 }
 
@@ -116,7 +124,8 @@ func (s *Service) inOneStep(ctx context.Context, user string, fn func(tx pgx.Tx,
 
 // vaultRow is one vault as it is stored.
 type vaultRow struct {
-	user, id                        string
+	user, id                        string // user is the account's id, or of a vault beside it a longer one (beside.go)
+	account                         string
 	version, keyNumber              int
 	recoveryWrap, previousWrap      []byte
 	tokenHash, previousTokenHash    []byte
@@ -130,14 +139,15 @@ type vaultRow struct {
 }
 
 const vaultColumns = `v.user_id, v.vault_id::text, v.version, v.key_number, v.recovery_wrap, v.previous_wrap,
-	v.write_token_hash, v.previous_token_hash, v.last_revision, v.line, v.last_next, (SELECT until FROM vault.hold h WHERE h.user_id = v.user_id),
-	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id), accounts.is_new(v.user_id), v.earlier_wraps,
+	v.write_token_hash, v.previous_token_hash, v.last_revision, v.line, v.last_next,
+	CASE WHEN v.user_id = v.account THEN (SELECT until FROM vault.hold h WHERE h.user_id = v.account) ELSE v.kept_until END,
+	(SELECT due_at FROM vault.removal r WHERE r.user_id = v.user_id), accounts.email_change_due(v.user_id), accounts.is_new(v.account), v.earlier_wraps, v.account,
 	CASE WHEN v.earlier_wraps IS NOT NULL THEN least((SELECT min(key_number) FROM vault.record r WHERE r.user_id = v.user_id), (SELECT key_number FROM vault.now n WHERE n.user_id = v.user_id)) END`
 
 func scanVault(row pgx.Row) (*vaultRow, error) {
 	var v vaultRow
 	err := row.Scan(&v.user, &v.id, &v.version, &v.keyNumber, &v.recoveryWrap, &v.previousWrap,
-		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.line, &v.lastNext, &v.heldUntil, &v.removalDue, &v.emailDue, &v.isNew, &v.earlierWraps, &v.lowestKey)
+		&v.tokenHash, &v.previousTokenHash, &v.lastRevision, &v.line, &v.lastNext, &v.heldUntil, &v.removalDue, &v.emailDue, &v.isNew, &v.earlierWraps, &v.account, &v.lowestKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -145,9 +155,9 @@ func scanVault(row pgx.Row) (*vaultRow, error) {
 }
 
 // room is what an account may hold. In its first week it is less: otherwise a few made-up accounts could fill
-// the free database in an evening, and nobody could save any more.
+// the free database in an evening, and nobody could save any more. One beside the account's never has more either.
 func (s *Service) room(v *vaultRow) int64 {
-	if v.isNew {
+	if v.isNew || v.beside() {
 		return min(s.cfg.VaultNewBytes, s.cfg.VaultMaxBytes)
 	}
 	return s.cfg.VaultMaxBytes

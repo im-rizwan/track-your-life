@@ -1305,6 +1305,8 @@ paths:
         Called before anything else on a device. If a vault exists, the app must never make a new account key. The 404 says why there is none: `details.lastRemovalAt` is set if one was removed on purpose. A device that holds a key and gets a 404 without it knows that a restore lost the vault, and sets the same vault up again with the same key. A device that gets one with it must not send its copy back: the history was erased. It keeps it until the person decides.
       security:
       - BearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       responses:
         '200':
           description: The vault
@@ -1337,6 +1339,11 @@ paths:
         In its first week an account may hold less (`VAULT_NEW_MB`).
 
         Changing a vault that is there goes through `POST /v2/next`.
+
+        **A vault beside.** Whoever starts again without their key (`POST /v2/vault/removal` without the token) can have a new vault at once, with a key and a recovery code of its own: with `"beside": true` it is set up beside the one that waits to be erased. Then requests about it carry `Vault-Id`.
+        - When the account's own vault is erased, the oldest one beside it takes its place. From then on it is found with the header and without it.
+        - Whoever knows only the password can make one, so its key says nothing about the account. Deleting the account or changing its address takes 14 days with it, as without any key.
+        - It holds as much as a vault in an account's first week. An account has at most three vaults, or 409 `BESIDE_FULL`.
       security:
       - BearerAuth: []
       requestBody:
@@ -1361,7 +1368,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '409':
-          description: '`VAULT_EXISTS` or `VAULT_REMOVED`'
+          description: '`VAULT_EXISTS`, `VAULT_REMOVED` or `BESIDE_FULL`'
           content:
             application/json:
               schema:
@@ -1383,7 +1390,9 @@ paths:
       - Vault
       summary: Start again (removes every record, older copy, transfer and wrapped key)
       description: |-
-        With the write token and the password, at once. Without the token, 14 days later, and an email goes out first; that needs no password. Nothing is removed until the notice has really been sent and 14 days have passed since. Asking again while one is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting removal of the vault, and starts 14 days of its own.
+        With the write token and the password, at once, and then the oldest vault beside it takes its place. Without the token, 14 days later, and an email goes out first; that needs no password. Nothing is removed until the notice has really been sent and 14 days have passed since. Asking again while one is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting removal of the vault, and starts 14 days of its own.
+
+        Without the token it is about every vault of the account, those beside it too, since nobody could open them. The date is that of the account's own.
 
         For 30 days after a device with the key has stopped a removal, a request without the token gets 409 `REMOVAL_HELD`. That holds for the account, also when it has a new vault by then. The request has no body.
 
@@ -1392,6 +1401,8 @@ paths:
       - BearerAuth: []
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       responses:
         '200':
           description: Removed
@@ -1478,6 +1489,8 @@ paths:
       summary: Stop everything that waits, a removal and a change of the email address
       description: |-
         Needs the key, not a session. Always the person's own press, never done by the app by itself. If something was waiting, removals and changes of address without the token are held for 30 days. If nothing was, nothing changes and no hold starts. Someone who has lost every key and is blocked by a person who has the phone has to write to support.
+
+        The key of a vault beside the account's stops only the removal of that vault, and only with a session: anyone else gets 401.
       security:
       - VaultWriteToken: []
         VaultId: []
@@ -1490,6 +1503,63 @@ paths:
                 $ref: '#/components/schemas/SuccessResponse'
         '403':
           $ref: '#/components/responses/WriteTokenRefused'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v2/vault/joined:
+    post:
+      operationId: joinedVaults
+      tags:
+      - Vault
+      summary: One vault beside goes, because everything in it was sent to another
+      description: |-
+        For a device that has opened the earlier vault again, with its code or another device, and has sent there everything that it had in the one beside. It shows both write tokens: in the header that of the vault that stays, and in the body that of the one that goes. The one beside goes at once. If the vault that stays was waiting to be erased, that ends, as with `DELETE /v2/vault/removal`. A deletion of the account goes on waiting.
+
+        Needs no password, since whoever has both keys has everything that is in either. Asking again changes nothing.
+      security:
+      - BearerAuth: []
+        VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [vaultId, writeToken]
+              properties:
+                vaultId:
+                  type: string
+                  format: uuid
+                  description: The one that goes
+                writeToken:
+                  type: string
+                  format: byte
+                  minLength: 44
+                  maxLength: 44
+                  description: Its write token. Never logged
+      responses:
+        '200':
+          description: Gone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/WriteTokenRefused'
+        '404':
+          $ref: '#/components/responses/NoVault'
+        '409':
+          description: '`NOT_BESIDE`: that is the account''s own vault, which goes only with `POST /v2/vault/removal`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/Invalid'
         '429':
           $ref: '#/components/responses/RateLimited'
   /v2/next:
@@ -1508,6 +1578,8 @@ paths:
       security:
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -1584,6 +1656,8 @@ paths:
       security:
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -1678,6 +1752,8 @@ paths:
       security:
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -1764,6 +1840,7 @@ paths:
       security:
       - BearerAuth: []
       parameters:
+      - $ref: '#/components/parameters/WhichVault'
       - in: header
         name: Vault-After
         required: false
@@ -1857,6 +1934,8 @@ paths:
       security:
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -1953,6 +2032,8 @@ paths:
       security:
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -2023,6 +2104,8 @@ paths:
         There is no date in the answer, because the server keeps none. The box itself knows.
       security:
       - BearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -2083,6 +2166,8 @@ paths:
       security:
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -2139,6 +2224,8 @@ paths:
         Can be repeated until the device says that it has the key or the code has run out, so a lost answer doesn't lose the key.
       security:
       - BearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -2193,6 +2280,8 @@ paths:
         Removing one that is already gone is fine.
       security:
       - BearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -2322,6 +2411,8 @@ paths:
       security:
       - BearerAuth: []
         VaultWriteToken: []
+      parameters:
+      - $ref: '#/components/parameters/WhichVault'
       requestBody:
         required: true
         content:
@@ -2703,7 +2794,16 @@ components:
       type: apiKey
       in: header
       name: Vault-Id
-      description: Only for reading and stopping a removal, which work without being signed in. Never logged.
+      description: Which vault this is about. Reading and stopping a removal need it, because they work without being signed in. Never logged.
+  parameters:
+    WhichVault:
+      name: Vault-Id
+      in: header
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Only for a vault beside the account's own, see `PUT /v2/vault`. Without it, and when it fits none, the request is about the account's own vault. Never logged.
   responses:
     NoVault:
       description: No vault (`VAULT_NOT_FOUND`)
@@ -3009,6 +3109,11 @@ components:
           type: string
           format: uuid
           description: Changes when the database is restored from a backup
+        beside:
+          type: array
+          description: The vaults beside this one, the earliest first, each without a `beside` of its own. Only with the account's own vault. An empty list says that there are none and that the server can have them. An older server leaves the field out
+          items:
+            $ref: '#/components/schemas/Vault'
     VaultWrite:
       type: object
       additionalProperties: false
@@ -3038,6 +3143,10 @@ components:
           description: SHA-256 of the write token of this `keyNumber`, base64
           minLength: 44
           maxLength: 44
+        beside:
+          type: boolean
+          default: false
+          description: For somebody who starts again without their key. If the account has a vault, this one is set up beside it
     CatalogueItem:
       type: object
       required:

@@ -72,7 +72,7 @@ func (s *Service) putNow(c *call) error {
 	ctx := c.ctx()
 	var tag []byte
 	var g string
-	err := s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) (err error) {
+	err := s.inVault(c, func(tx pgx.Tx, v *vaultRow) (err error) {
 		if v == nil {
 			return errNoVault
 		}

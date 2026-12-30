@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"time"
 
@@ -31,29 +32,28 @@ func (s *Service) startAgain(c *call) error {
 	ctx := c.ctx()
 	token := c.r.Header.Get(tokenHeader)
 	var due time.Time
-	now := false
-	err := s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) (err error) {
+	erase := func(tx pgx.Tx, v *vaultRow) error {
 		if v == nil {
 			return errNoVault
 		}
-		if token != "" {
-			if err := checkToken(v, token); err != nil {
-				return err
-			}
-			if err := c.needPassword(); err != nil {
-				return err
-			}
-			now = true
-			return removeVault(ctx, tx, v, true)
+		if err := checkToken(v, token); err != nil {
+			return err
 		}
-		if v.removalDue == nil && !v.held() { // it will send a warning
-			if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, v.user); err != nil {
-				return err
-			}
+		if err := c.needPassword(); err != nil {
+			return err
 		}
-		due, err = letWait(ctx, tx, v, "vault")
-		return err
-	})
+		return removeVault(ctx, tx, v, true)
+	}
+	now := token != ""
+	err := error(nil)
+	if now {
+		err = s.inVault(c, erase)
+	} else {
+		err = platform.InTransaction(ctx, s.db, func(tx pgx.Tx) (err error) {
+			due, err = s.letAllWait(c, tx)
+			return err
+		})
+	}
 	if err != nil {
 		return s.explain(ctx, c.user, err)
 	}
@@ -64,18 +64,72 @@ func (s *Service) startAgain(c *call) error {
 	return platform.Answer(c.w, http.StatusAccepted, map[string]any{"removalDue": platform.Time(due)}, "")
 }
 
+// letAllWait is starting again without a key: whoever asks can open none of the account's vaults. So each of them waits,
+// those beside it too, and any device can stop it for the one whose key it has. There is one email for all.
+func (s *Service) letAllWait(c *call, tx pgx.Tx) (due time.Time, err error) {
+	ctx := c.ctx()
+	all, err := lockAll(ctx, tx, c.user)
+	if err != nil {
+		return due, err
+	}
+	if len(all) == 0 || all[0].beside() {
+		return due, errNoVault
+	}
+	own, some := all[0], false
+	if own.held() {
+		return due, errHeld()
+	}
+	for _, v := range all {
+		some = some || v.removalDue == nil && !v.held()
+	}
+	if some { // it will send a warning
+		if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user); err != nil {
+			return due, err
+		}
+	}
+	if due, err = letWait(ctx, tx, own, "vault"); err != nil {
+		return due, err
+	}
+	ownDue := due
+	told := own.removalDue == nil || !own.removalDue.Equal(ownDue)
+	for _, v := range all[1:] {
+		if v.removalDue != nil || v.held() {
+			continue
+		}
+		// The same day as the others that begin to wait now, because the email names one.
+		until := time.Now().UTC().Add(removalWait).Truncate(time.Second)
+		if told {
+			until = due
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO vault.removal (user_id, kind, due_at) VALUES ($1, 'vault', $2)`, v.user, until); err != nil {
+			return due, err
+		}
+		if !told {
+			if err := leaveNotice(ctx, tx, c.user, "vault_removal_waiting", map[string]string{"due": until.Format(time.RFC3339)}); err != nil {
+				return due, err
+			}
+			told, due = true, until
+		}
+	}
+	return ownDue, nil // what the answer names is the account's own vault
+}
+
 // removeVault erases every record, older copy, transfer and wrapped key. onPurpose is remembered, so
-// that a phone that was offline doesn't send the history back.
+// that a phone that was offline doesn't send the history back. If it was the account's own, the oldest one beside it
+// takes its place.
 func removeVault(ctx context.Context, tx pgx.Tx, v *vaultRow, onPurpose bool) error {
 	if onPurpose {
-		if _, err := tx.Exec(ctx, `INSERT INTO vault.gone (user_id, vault_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, v.user, v.id); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO vault.gone (user_id, vault_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, v.account, v.id); err != nil {
 			return err
 		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM vault.vault WHERE user_id = $1`, v.user); err != nil {
 		return err
 	}
-	return journal(ctx, tx, v.user, "vault_removed", map[string]any{"vault_id": v.id, "on_purpose": onPurpose})
+	if err := journal(ctx, tx, v.user, "vault_removed", map[string]any{"vault_id": v.id, "on_purpose": onPurpose}); err != nil || v.beside() {
+		return err
+	}
+	return takePlace(ctx, tx, v.account)
 }
 
 // letWait notes a removal for later and leaves the notice about it. Asking again changes nothing and
@@ -112,7 +166,20 @@ func (s *Service) MayActNow(ctx context.Context, user, token string) (bool, erro
 		return err == nil, err
 	}
 	if token != "" {
-		return true, checkToken(v, token)
+		wrong := checkToken(v, token)
+		if wrong == nil {
+			return true, nil
+		}
+		// A key beside says nothing about the account: somebody who only knows the password can have made it. So it is
+		// as if there were none.
+		var beside bool
+		raw, _ := base64.StdEncoding.DecodeString(token)
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vault.vault WHERE account = $1 AND user_id <> $1 AND write_token_hash = sha256($2))`, user, raw).Scan(&beside); err != nil || !beside {
+			if err == nil {
+				err = wrong
+			}
+			return false, err
+		}
 	}
 	if v.held() {
 		return false, errHeld()
@@ -181,6 +248,9 @@ func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	stopped := false
 	err := s.byKey(r, func(tx pgx.Tx, v *vaultRow) error {
+		if v.beside() {
+			return s.stopBeside(r, tx, v)
+		}
 		tag, err := tx.Exec(ctx, `DELETE FROM vault.removal WHERE user_id = $1`, v.user)
 		if err != nil {
 			return err
@@ -192,11 +262,7 @@ func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
 		if stopped = address || tag.RowsAffected() > 0; !stopped {
 			return nil
 		}
-		until := time.Now().UTC().Add(holdAfter)
-		if _, err := tx.Exec(ctx, `INSERT INTO vault.hold (user_id, until) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET until = $2`, v.user, until); err != nil {
-			return err
-		}
-		return leaveNotice(ctx, tx, v.user, "removal_stopped", nil)
+		return hold(ctx, tx, v)
 	})
 	if err != nil {
 		return err
@@ -205,6 +271,15 @@ func (s *Service) stopRemoval(w http.ResponseWriter, r *http.Request) error {
 		s.notify()
 	}
 	return platform.OK(w, nil, "")
+}
+
+// hold lets nothing begin to wait for 30 days, and leaves the notice that something was stopped.
+func hold(ctx context.Context, tx pgx.Tx, v *vaultRow) error {
+	until := time.Now().UTC().Add(holdAfter)
+	if _, err := tx.Exec(ctx, `INSERT INTO vault.hold (user_id, until) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET until = $2`, v.account, until); err != nil {
+		return err
+	}
+	return leaveNotice(ctx, tx, v.account, "removal_stopped", nil)
 }
 
 // RemoveDue is a job: it removes what has waited long enough. Not only the date counts: the notice
@@ -246,6 +321,9 @@ func (s *Service) RemoveDue(ctx context.Context) error {
 	}
 	if len(users) > 0 {
 		s.log.Info("removals done", "count", len(users))
+	}
+	if err := s.takePlaces(ctx); err != nil {
+		return err
 	}
 	s.notify() // also for a notice that `backup put-back` has left
 	var late int

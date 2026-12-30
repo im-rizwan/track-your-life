@@ -45,7 +45,7 @@ func (s *Service) leaveTransfer(c *call) error {
 	}
 	ctx := c.ctx()
 	expires := time.Now().UTC().Add(transferTTL)
-	err := s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) error {
+	err := s.inVault(c, func(tx pgx.Tx, v *vaultRow) error {
 		if v == nil {
 			return errNoVault
 		}
@@ -55,10 +55,10 @@ func (s *Service) leaveTransfer(c *call) error {
 		if err := c.needPassword(); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM vault.transfer WHERE user_id = $1 AND expires_at <= now()`, c.user); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM vault.transfer WHERE user_id = $1 AND expires_at <= now()`, v.user); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO vault.transfer (user_id, id, box, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, c.user, id, box, expires)
+		tag, err := tx.Exec(ctx, `INSERT INTO vault.transfer (user_id, id, box, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, v.user, id, box, expires)
 		if err != nil {
 			return err
 		}
@@ -67,7 +67,7 @@ func (s *Service) leaveTransfer(c *call) error {
 		}
 		// At most three wait. A fourth replaces the oldest.
 		_, err = tx.Exec(ctx, `DELETE FROM vault.transfer WHERE user_id = $1 AND id NOT IN
-			(SELECT id FROM vault.transfer WHERE user_id = $1 ORDER BY expires_at DESC LIMIT $2)`, c.user, mostTransfers)
+			(SELECT id FROM vault.transfer WHERE user_id = $1 ORDER BY expires_at DESC LIMIT $2)`, v.user, mostTransfers)
 		return err
 	})
 	if err != nil {
@@ -87,7 +87,7 @@ func (s *Service) collectTransfer(c *call) error {
 		return err
 	}
 	var box []byte
-	err = s.db.QueryRow(c.ctx(), `SELECT box FROM vault.transfer WHERE user_id = $1 AND id = $2 AND expires_at > now()`, c.user, id).Scan(&box)
+	err = s.db.QueryRow(c.ctx(), `SELECT box FROM vault.transfer WHERE user_id = $1 AND id = $2 AND expires_at > now()`, c.place, id).Scan(&box)
 	if err == pgx.ErrNoRows {
 		// Unknown, expired, used or somebody else's: all look the same.
 		return platform.NotFound("TRANSFER_NOT_FOUND", "This code is wrong or has run out")
@@ -104,7 +104,7 @@ func (s *Service) transferDone(c *call) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(c.ctx(), `DELETE FROM vault.transfer WHERE user_id = $1 AND id = $2`, c.user, id); err != nil {
+	if _, err := s.db.Exec(c.ctx(), `DELETE FROM vault.transfer WHERE user_id = $1 AND id = $2`, c.place, id); err != nil {
 		return err
 	}
 	return platform.OK(c.w, nil, "")
