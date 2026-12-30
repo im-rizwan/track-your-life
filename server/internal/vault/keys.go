@@ -170,6 +170,7 @@ func (s *Service) putVault(c *call) error {
 	if err := s.fillPlace(ctx, c.user); err != nil {
 		return err
 	}
+	told := false
 	err = s.inOneStep(ctx, c.user, func(tx pgx.Tx, v *vaultRow) error {
 		exists := platform.Conflict("VAULT_EXISTS", "This account already has a vault")
 		place, turn := c.user, 0
@@ -179,7 +180,7 @@ func (s *Service) putVault(c *call) error {
 			}
 			var there bool
 			var vaults int
-			if err := tx.QueryRow(ctx, `SELECT count(*), max(turn) + 1, coalesce(bool_or(vault_id = $2), false) FROM vault.vault WHERE account = $1`, c.user, id).Scan(&vaults, &turn, &there); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT count(*), max(turn) FILTER (WHERE turn < $3) + 1, coalesce(bool_or(vault_id = $2), false) FROM vault.vault WHERE account = $1`, c.user, id, laterTurn).Scan(&vaults, &turn, &there); err != nil {
 				return err
 			}
 			if there {
@@ -189,6 +190,15 @@ func (s *Service) putVault(c *call) error {
 				return platform.Conflict("BESIDE_FULL", "This account was started again too often in the last days. There is room once one of its vaults is erased")
 			}
 			place = c.user + "+" + id
+			if v.removalDue == nil { // otherwise the owner has been told that somebody starts again
+				if _, err := s.limits.Take(ctx, c.w.Header(), platform.Warnings, c.user); err != nil {
+					return err
+				}
+				if err := leaveNotice(ctx, tx, c.user, "began_beside", nil); err != nil {
+					return err
+				}
+				told = true
+			}
 		}
 		var gone bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vault.gone WHERE user_id = $1 AND vault_id = $2)`, c.user, id).Scan(&gone); err != nil {
@@ -221,6 +231,9 @@ func (s *Service) putVault(c *call) error {
 	})
 	if err != nil {
 		return err
+	}
+	if told {
+		s.notify()
 	}
 	return platform.Answer(c.w, http.StatusCreated, saved, "")
 }

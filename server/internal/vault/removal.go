@@ -92,6 +92,11 @@ func (s *Service) letAllWait(c *call, tx pgx.Tx) (due time.Time, err error) {
 	}
 	ownDue := due
 	told := own.removalDue == nil || !own.removalDue.Equal(ownDue)
+	if own.removalDue == nil {
+		if _, err := tx.Exec(ctx, `UPDATE vault.vault SET turn = turn + $2 WHERE account = $1 AND turn BETWEEN 1 AND $2 - 1`, own.account, laterTurn); err != nil {
+			return due, err
+		}
+	}
 	for _, v := range all[1:] {
 		if v.removalDue != nil || v.held() {
 			continue
@@ -115,7 +120,7 @@ func (s *Service) letAllWait(c *call, tx pgx.Tx) (due time.Time, err error) {
 }
 
 // removeVault erases every record, older copy, transfer and wrapped key. onPurpose is remembered, so
-// that a phone that was offline doesn't send the history back. If it was the account's own, the oldest one beside it
+// that a phone that was offline doesn't send the history back. If it was the account's own, one beside it
 // takes its place.
 func removeVault(ctx context.Context, tx pgx.Tx, v *vaultRow, onPurpose bool) error {
 	if onPurpose {

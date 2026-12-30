@@ -299,21 +299,23 @@ func TestLosingTheSecondCodeToo(t *testing.T) {
 		t.Fatal("it has 14 days of its own: ", d)
 	}
 
-	// The first is erased, the second takes its place and goes on waiting.
+	// The first is erased. The third takes its place, because nobody could open the second, and that goes on waiting.
 	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '10 days', requested_at = requested_at - interval '10 days', notified_at = notified_at - interval '10 days'`)
 	w.runJobs()
 	d = p.send("GET", "/api/v2/vault", nil).is(200).data()
-	if d["vaultId"] != second || d["removalDue"] == nil || !slices.Equal(p.seesBeside(), []string{third}) {
+	if d["vaultId"] != third || d["removalDue"] != nil || !slices.Equal(p.seesBeside(), []string{second}) {
 		t.Fatal(d)
 	}
-	// It is found again after all: its own device stops it, now that it is the account's.
-	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(second, secondKey)).is(200)
+	// It is found again after all: its own device keeps it.
+	p.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(second, secondKey)).is(200)
 	w.week()
 	w.runJobs()
-	if d := p.send("GET", "/api/v2/vault", nil).is(200).data(); d["vaultId"] != second {
+	if d := p.send("GET", "/api/v2/vault", nil).is(200).data(); d["vaultId"] != third || !slices.Equal(p.seesBeside(), []string{second}) {
 		t.Fatal(d)
 	}
-	_ = first
+	if one[int](w, `SELECT count(*) FROM vault.gone WHERE vault_id = $1`, first) != 1 {
+		t.Fatal("the first isn't noted as erased")
+	}
 }
 
 // The device of a vault beside is told that somebody else started again, and keeps its own.
@@ -804,4 +806,48 @@ func TestTheStepToVaultsBeside(t *testing.T) {
 	p.w = back
 	p.signIn()
 	p.vaultIs(vault, k)
+}
+
+// Somebody who knows the password puts a vault beside the owner's, long before the owner loses their key. It must not be
+// the account's one day, because then its key could delete the account and change its address at once.
+func TestAStrangersVaultIsNotNext(t *testing.T) {
+	w := start(t)
+	p, _, _ := w.withVault()
+	strangers, strangersKey := platform.NewUUID(), newKey(1)
+	p.send("PUT", "/api/v2/vault", besideOf(strangers, strangersKey)).is(201)
+	// The owner hears of it, because nothing else has told them.
+	w.sendMail()
+	if l := w.mail.to(p.email); len(l) != 1 || !strings.Contains(l[0].Subject, "A new beginning on your account") {
+		t.Fatal(l)
+	}
+	own, _ := p.startsAgain()
+	w.sendMail()
+	if l := w.mail.to(p.email); len(l) != 2 || !strings.Contains(l[1].Subject, "will be erased") {
+		t.Fatal("one more, and not one for the new vault too: ", l)
+	}
+	p.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(strangers, strangersKey)).is(200) // and keeps theirs
+	w.week()
+	w.runJobs()
+	if d := p.send("GET", "/api/v2/vault", nil).is(200).data(); d["vaultId"] != own {
+		t.Fatal("the stranger's vault is the account's now")
+	}
+	if !slices.Equal(p.seesBeside(), []string{strangers}) {
+		t.Fatal(p.seesBeside())
+	}
+	// Without a session its key does nothing, and with one it has no more say than before.
+	w.send("DELETE", "/api/v2/vault/removal", nil, byKeyHeader(strangers, strangersKey)).is(401)
+	p.send("POST", "/api/v1/auth/delete-account/confirm", object{"otp": p.askToDelete()}, strangersKey.header()).is(202)
+
+	// One that waits to be erased itself never takes the place while there is another, whoever came first.
+	q, _, _ := w.withVault()
+	first, _ := q.startsAgain()
+	q.send("POST", "/api/v2/vault/removal", nil).is(202) // nobody could open the first one either
+	second := platform.NewUUID()
+	q.send("PUT", "/api/v2/vault", besideOf(second, newKey(1))).is(201)
+	w.sendMail()
+	w.sql(`UPDATE vault.removal SET due_at = due_at - interval '15 days', notified_at = notified_at - interval '15 days' WHERE user_id = $1`, q.id)
+	w.runJobs()
+	if d := q.send("GET", "/api/v2/vault", nil).is(200).data(); d["vaultId"] != second || !slices.Equal(q.seesBeside(), []string{first}) {
+		t.Fatal(d)
+	}
 }

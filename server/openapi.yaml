@@ -1341,7 +1341,8 @@ paths:
         Changing a vault that is there goes through `POST /v2/next`.
 
         **A vault beside.** Whoever starts again without their key (`POST /v2/vault/removal` without the token) can have a new vault at once, with a key and a recovery code of its own: with `"beside": true` it is set up beside the one that waits to be erased. Then requests about it carry `Vault-Id`.
-        - When the account's own vault is erased, the oldest one beside it takes its place. From then on it is found with the header and without it.
+        - When the account's own vault is erased, one beside it takes its place: the first that was begun since the own one waits, and one that doesn't wait to be erased itself before one that does. From then on it is found with the header and without it.
+        - If the account's own vault isn't waiting to be erased, an email tells about the new one. It counts as a warning (six a day).
         - Whoever knows only the password can make one, so its key says nothing about the account. Deleting the account or changing its address takes 14 days with it, as without any key.
         - It holds as much as a vault in an account's first week. An account has at most three vaults, or 409 `BESIDE_FULL`.
       security:
@@ -1390,7 +1391,7 @@ paths:
       - Vault
       summary: Start again (removes every record, older copy, transfer and wrapped key)
       description: |-
-        With the write token and the password, at once, and then the oldest vault beside it takes its place. Without the token, 14 days later, and an email goes out first; that needs no password. Nothing is removed until the notice has really been sent and 14 days have passed since. Asking again while one is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting removal of the vault, and starts 14 days of its own.
+        With the write token and the password, at once, and then one beside it takes its place. Without the token, 14 days later, and an email goes out first; that needs no password. Nothing is removed until the notice has really been sent and 14 days have passed since. Asking again while one is waiting changes nothing and does not move the date. Deleting the account takes the place of a waiting removal of the vault, and starts 14 days of its own.
 
         Without the token it is about every vault of the account, those beside it too, since nobody could open them. The date is that of the account's own.
 

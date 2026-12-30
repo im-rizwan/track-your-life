@@ -120,6 +120,7 @@ type result struct {
 	besideGone []string          // vaults beside of the copy that go, by their id
 	besidePut  map[string]beside // those that come over, or have newer keys in the present one
 	kept       map[string]time.Time
+	turns      map[string]int // of those beside, by place, as in the present database
 
 	hidden []string // addresses whose entries could be lost without a word, see lives.go
 	notes  []string
@@ -140,7 +141,7 @@ func (r *result) say(n int, format string, names []string) {
 // decide works out the rules above. It changes nothing. common is the last moment up to which both
 // know what people did.
 func decide(here, there *side, common, now time.Time) *result {
-	r := &result{changed: map[string]*person{}, vaults: map[string]line{}, holds: map[string]time.Time{}, besidePut: map[string]beside{}, kept: map[string]time.Time{}}
+	r := &result{changed: map[string]*person{}, vaults: map[string]line{}, holds: map[string]time.Time{}, besidePut: map[string]beside{}, kept: map[string]time.Time{}, turns: map[string]int{}}
 	lines := oneHistory(here.lines, there.lines)
 	newest := map[string]line{} // by kind and account
 	for _, x := range lines {
@@ -470,6 +471,9 @@ func (r *result) besides(here, there *side, final map[string]*person, vaultOf ma
 				continue
 			}
 			remains[b.Place] = true
+			if s == there {
+				r.turns[b.Place] = b.Turn
+			}
 			x, noted := put[id]
 			switch {
 			case noted && x.present:

@@ -186,6 +186,12 @@ func (l *life) takePlace(at time.Time, id string) {
 		return
 	}
 	b := list[0]
+	for _, other := range list { // the first that doesn't wait itself, if there is one
+		if l.removal[other.Place].User == "" {
+			b = other
+			break
+		}
+	}
 	token := tokenIn(b.Keys)
 	p.VaultID, p.WriteTokenHash = &b.ID, []byte(token)
 	delete(l.beside, b.ID)
@@ -258,6 +264,13 @@ func (g *game) act(l *life) {
 		l.takePlace(at, id)
 	}
 	list := l.besides(id)
+	later := func() { // the account's begins to wait: letAllWait in internal/vault/removal.go
+		for _, b := range list {
+			if b.Turn < 1000 {
+				b.Turn += 1000
+			}
+		}
+	}
 	putBeside := func(vault, token string, turn int) {
 		l.note(at, id+"+"+vault, "vault_put", besideState(vault, token, turn))
 		l.beside[vault] = &beside{ID: vault, Account: id, Place: id + "+" + vault, Turn: turn, Keys: l.lines[len(l.lines)-1].State}
@@ -322,6 +335,9 @@ func (g *game) act(l *life) {
 		}
 	case 6:
 		if what := []string{"vault", "account"}[r.IntN(2)]; p.VaultID != nil && !held && l.removal[id].What != what && l.removal[id].What != "account" {
+			if l.removal[id].User == "" && what == "vault" {
+				later()
+			}
 			l.removal[id] = wish{id, what, at}
 			did(id, "wants to end", what)
 		}
@@ -346,13 +362,16 @@ func (g *game) act(l *life) {
 		}
 	case 10: // starts again without a key
 		if p.VaultID != nil && len(list) < 2 && !held {
-			turn := 1
-			if len(list) > 0 {
-				turn = list[len(list)-1].Turn + 1
-			}
 			if l.removal[id].User == "" {
+				later()
 				l.removal[id] = wish{id, "vault", at}
 				did(id, "wants to end", "vault")
+			}
+			turn := 1
+			for _, b := range list {
+				if b.Turn < 1000 {
+					turn = max(turn, b.Turn+1)
+				}
 			}
 			putBeside(g.name("vault"), g.name("key"), turn)
 		}
@@ -435,6 +454,11 @@ func (g *game) restore(old, present *life) (*life, *result) {
 			}
 		}
 		c.beside[id] = &b
+	}
+	for place, turn := range r.turns {
+		if _, id, _ := strings.Cut(place, "+"); c.beside[id] != nil {
+			c.beside[id].Turn = turn
+		}
 	}
 	c.kept = map[string]time.Time{}
 	for place, until := range r.kept {

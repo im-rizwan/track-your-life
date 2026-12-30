@@ -31,7 +31,7 @@ func TestAnEmailWithoutACodeShowsNone(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"email_changed", "account_deleted", "account_deletion_waiting", "vault_removal_waiting",
-		"vault_put_back_waiting", "email_change_waiting", "removal_stopped", aboutTheKey} {
+		"vault_put_back_waiting", "email_change_waiting", "removal_stopped", "began_beside", aboutTheKey} {
 		subject, text, err := notice{kind: kind, params: noted, present: &address}.words()
 		if err != nil {
 			t.Fatal(err)

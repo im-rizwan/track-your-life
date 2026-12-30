@@ -155,6 +155,9 @@ func (n notice) words() (subject, text string, err error) {
 	case "email_change_waiting":
 		return "Your account will get another email address - Muhasabah",
 			fmt.Sprintf("Someone signed in to your Muhasabah account asked to give it another email address, on a device that doesn't have your key. It will change on %s.\n\nIf this wasn't you, open Muhasabah on a phone or browser that you have used before and stop it there. Then choose a new password for your account and for this mailbox.", n.day()), nil
+	case "began_beside":
+		return "A new beginning on your account - Muhasabah",
+			"Someone signed in to your Muhasabah account began again with nothing logged, on a device that doesn't have your key. Your history stays as it is, and nobody can read it.\n\nIf that was you, there's nothing to do. If it wasn't, choose a new password for your account and for this mailbox.", nil
 	case "removal_stopped":
 		return "Stopped, nothing changes - Muhasabah",
 			"A device that has your key stopped what was waiting. Your account and your history stay as they are.", nil

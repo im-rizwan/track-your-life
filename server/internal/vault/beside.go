@@ -24,6 +24,10 @@ import (
 // mostVaults an account can have: its own and two beside. A few, because somebody can lose the second code as well.
 const mostVaults = 3
 
+// laterTurn is added to the turn of those that were there before the account's vault began to wait. If they were first, a
+// stranger with the password could put one there today, and it would be the account's when the owner starts again some day.
+const laterTurn = 1000
+
 func (v *vaultRow) beside() bool { return v.user != v.account }
 
 // named reads which vault a request is about. Without the header it is the account's, and so it is when the header fits
@@ -77,10 +81,12 @@ func lockAll(ctx context.Context, tx pgx.Tx, account string) (list []*vaultRow, 
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*vaultRow, error) { return scanVault(row) })
 }
 
-// takePlace gives the account's place to the oldest vault beside it, once that is empty. All of its rows follow.
+// takePlace gives the account's place to one beside it, once that is empty. All of its rows follow. One that nobody could
+// open, and that waits to be erased itself, is no good as the account's. Of the others the one whose turn it is.
 func takePlace(ctx context.Context, tx pgx.Tx, account string) error {
 	tag, err := tx.Exec(ctx, `UPDATE vault.vault SET user_id = $1, turn = 0
-		WHERE user_id = (SELECT user_id FROM vault.vault WHERE account = $1 ORDER BY turn, user_id LIMIT 1)
+		WHERE user_id = (SELECT user_id FROM vault.vault v WHERE account = $1
+				ORDER BY EXISTS (SELECT 1 FROM vault.removal r WHERE r.user_id = v.user_id), turn, user_id LIMIT 1)
 			AND NOT EXISTS (SELECT 1 FROM vault.vault WHERE user_id = $1)`, account)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err

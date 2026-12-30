@@ -155,8 +155,12 @@ func scanVault(row pgx.Row) (*vaultRow, error) {
 }
 
 // room is what an account may hold. In its first week it is less: otherwise a few made-up accounts could fill
-// the free database in an evening, and nobody could save any more. One beside the account's never has more either.
+// the free database in an evening, and nobody could save any more. One beside the account's never has more either, and
+// those of a new account much less, or each could fill three times as much.
 func (s *Service) room(v *vaultRow) int64 {
+	if v.isNew && v.beside() {
+		return min(s.cfg.VaultNewBytes/5, s.cfg.VaultMaxBytes)
+	}
 	if v.isNew || v.beside() {
 		return min(s.cfg.VaultNewBytes, s.cfg.VaultMaxBytes)
 	}

@@ -147,8 +147,8 @@ func (r *result) apply(ctx context.Context, tx pgx.Tx) error {
 				previous_wrap = excluded.previous_wrap, last_next = excluded.last_next, earlier_wraps = excluded.earlier_wraps`, id, state)
 		do(`DELETE FROM vault.gone g USING vault.vault v WHERE v.user_id = $1 AND g.user_id = v.account AND g.vault_id = v.vault_id`, id)
 	}
-	for _, b := range r.besidePut {
-		do(`UPDATE vault.vault SET turn = $2 WHERE user_id = $1`, b.Place, b.Turn)
+	for place, turn := range r.turns {
+		do(`UPDATE vault.vault SET turn = $2 WHERE user_id = $1`, place, turn)
 	}
 	for place, until := range r.kept {
 		do(`UPDATE vault.vault SET kept_until = $2 WHERE account || '+' || vault_id = $1`, place, until)

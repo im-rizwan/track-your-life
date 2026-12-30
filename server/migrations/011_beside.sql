@@ -2,13 +2,13 @@
 -- vault still waits 14 days. So until then an account can have a second vault beside it (internal/vault/beside.go).
 --
 -- It lies in the same tables. The user_id of a vault beside is the account's id, a plus sign and the vault's own id, and
--- account says whose it is. When the account's vault is erased, the oldest one beside it takes over its user_id, and the
+-- account says whose it is. When the account's vault is erased, one beside it takes over its user_id, and the
 -- rows in the other tables follow. For the server's version before this one, nothing has changed.
 --
 -- IF NOT EXISTS and IF EXISTS, because bringing back a copy from before this runs it too (internal/backup/join.go).
 
 ALTER TABLE vault.vault ADD COLUMN IF NOT EXISTS account text NOT NULL GENERATED ALWAYS AS (split_part(user_id, '+', 1)) STORED;
-ALTER TABLE vault.vault ADD COLUMN IF NOT EXISTS turn int NOT NULL DEFAULT 0;     -- 0 for the account's vault, and which of those beside it came first
+ALTER TABLE vault.vault ADD COLUMN IF NOT EXISTS turn int NOT NULL DEFAULT 0;     -- 0 for the account's vault, and which of those beside it is next. From 1000 on they are from before it began to wait
 ALTER TABLE vault.vault ADD COLUMN IF NOT EXISTS kept_until timestamptz;          -- of one beside: its own device stopped its erasing, and until then nobody asks again. It stays when it moves, for a restore
 ALTER TABLE vault.vault DROP CONSTRAINT IF EXISTS vault_user_id_fkey, DROP CONSTRAINT IF EXISTS vault_account_fkey;
 ALTER TABLE vault.vault ADD CONSTRAINT vault_account_fkey FOREIGN KEY (account) REFERENCES accounts.account(id) ON DELETE CASCADE;
@@ -38,6 +38,11 @@ ALTER TABLE vault.transfer DROP CONSTRAINT IF EXISTS transfer_user_id_fkey,
 -- One email tells about all of an account's vaults that are to be erased on the same day, and Mail notes it for each.
 ALTER TABLE vault.removal ADD COLUMN IF NOT EXISTS account text NOT NULL GENERATED ALWAYS AS (split_part(user_id, '+', 1)) STORED;
 GRANT SELECT (account) ON vault.removal TO mail_app;
+
+-- A new one began beside a vault that isn't waiting to be erased. So no other email has told the account's owner.
+ALTER TABLE mail.outbox DROP CONSTRAINT IF EXISTS outbox_kind_check;
+ALTER TABLE mail.outbox ADD CONSTRAINT outbox_kind_check CHECK (kind IN ('email_changed','account_deleted','account_deletion_waiting',
+  'vault_removal_waiting','email_change_waiting','vault_put_back_waiting','removal_stopped','key_changed','began_beside'));
 
 -- The journal: as in 001, and a vault that has moved to its account's place leaves no line behind under its earlier one.
 -- Otherwise an old recovery code could be tried on what lies here.
