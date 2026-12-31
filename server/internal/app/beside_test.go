@@ -138,9 +138,21 @@ func TestLettingInToAVaultBeside(t *testing.T) {
 	p, _, _ := w.withVault()
 	id, k := p.startsAgain()
 	n := w.arrives()
-	p.scans(n).is(200)
+	// An app from before this doesn't say that it knows such a vault, so the phone can tell the person
+	if p.scans(n).is(200).data()["beside"] != false {
+		t.Error("an earlier app is taken for one that knows")
+	}
+	n = &newcomer{w: w, id: newID(), claim: claim(), from: header{}}
+	n.ask("?beside=1").is(201)
+	if p.scans(n).is(200).data()["beside"] != true {
+		t.Error("the phone doesn't hear that the app knows")
+	}
 	p.at(id).typesPassword()
 	p.at(id).letsIn(n, k, scanBox()).is(200)
+	if d := n.ask("/collect").is(200).data(); d["state"] != "ready" || d["vaultId"] != id {
+		t.Error("it got another vault", d)
+	}
+	n.ask("/enter").is(200)
 }
 
 func TestTheOneBesideTakesThePlace(t *testing.T) {

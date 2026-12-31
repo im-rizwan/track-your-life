@@ -2317,6 +2317,12 @@ paths:
         For a device that is not signed in. The QR holds a public key made for this one time. The server gets an id worked out from it, and a claim that is not in the QR.
         Runs out after two minutes, or five after a phone has scanned it. Only in memory. Refused with 415 when it is not sent as JSON.
       security: []
+      parameters:
+      - name: beside
+        in: query
+        description: '`1` when this app can open a vault that stands beside the account''s own. In the address and not in the body, because an earlier server passes over it there'
+        schema:
+          type: string
       requestBody:
         required: true
         content:
@@ -2381,7 +2387,7 @@ paths:
                     type: boolean
                   data:
                     type: object
-                    required: [device, near]
+                    required: [device, near, beside]
                     properties:
                       device:
                         type: string
@@ -2389,6 +2395,9 @@ paths:
                       near:
                         type: boolean
                         description: Both come from the same network
+                      beside:
+                        type: boolean
+                        description: Its app can open a vault that stands beside the account's own. If not, a phone with such a vault says so, and doesn't let it in
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':

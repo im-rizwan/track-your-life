@@ -40,6 +40,7 @@ const (
 type arrival struct {
 	claim   [sha256.Size]byte
 	device  string // from a fixed list of words, see accounts.DeviceKind
+	beside  bool   // its app knows vaults that stand beside the account's own. Those before 1.5 don't, and would find nothing
 	address string
 	wide    string // the ranges around it
 	company string
@@ -137,7 +138,7 @@ func (s *Service) beginArrival(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = s.arrivals.add(id, &arrival{claim: claim, device: s.people.DeviceKind(r.UserAgent()), address: platform.AddressKey(r), expires: time.Now().Add(arrivalTTL)})
+	err = s.arrivals.add(id, &arrival{claim: claim, device: s.people.DeviceKind(r.UserAgent()), beside: r.URL.Query().Get("beside") == "1", address: platform.AddressKey(r), expires: time.Now().Add(arrivalTTL)})
 	if err != nil {
 		return err
 	}
@@ -151,7 +152,7 @@ func (s *Service) lookAtArrival(c *call) error {
 		return err
 	}
 	var device string
-	var near bool
+	var near, beside bool
 	err = s.arrivals.with(string(id), func(a *arrival) error {
 		if a.user == "" {
 			a.user, a.expires = c.user, time.Now().Add(scannedTTL)
@@ -159,13 +160,13 @@ func (s *Service) lookAtArrival(c *call) error {
 		if a.user != c.user || a.box != nil {
 			return errNoArrival() // as if there were none
 		}
-		device, near = a.device, a.address == platform.AddressKey(c.r)
+		device, near, beside = a.device, a.address == platform.AddressKey(c.r), a.beside
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	return platform.OK(c.w, map[string]any{"device": device, "near": near}, "")
+	return platform.OK(c.w, map[string]any{"device": device, "near": near, "beside": beside}, "")
 }
 
 // turnAway is the phone's no. The new device then hears at once that this code is over.
