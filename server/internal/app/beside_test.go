@@ -142,8 +142,7 @@ func TestLettingInToAVaultBeside(t *testing.T) {
 	if p.scans(n).is(200).data()["beside"] != false {
 		t.Error("an earlier app is taken for one that knows")
 	}
-	n = &newcomer{w: w, id: newID(), claim: claim(), from: header{}}
-	n.ask("?beside=1").is(201)
+	n = w.arrives(header{"Vault-Id": "any"})
 	if p.scans(n).is(200).data()["beside"] != true {
 		t.Error("the phone doesn't hear that the app knows")
 	}

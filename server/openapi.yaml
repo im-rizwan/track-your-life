@@ -2318,11 +2318,12 @@ paths:
         Runs out after two minutes, or five after a phone has scanned it. Only in memory. Refused with 415 when it is not sent as JSON.
       security: []
       parameters:
-      - name: beside
-        in: query
-        description: '`1` when this app can open a vault that stands beside the account''s own. In the address and not in the body, because an earlier server passes over it there'
+      - name: Vault-Id
+        in: header
+        description: '`any` when this app can open a vault that stands beside the account''s own. Not in the body, because an earlier server refuses what it doesn''t know there'
         schema:
           type: string
+          enum: [any]
       requestBody:
         required: true
         content:

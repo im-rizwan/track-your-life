@@ -26,6 +26,8 @@ import (
 // Arrivals are only in memory. They live for minutes, and a table would keep, and copy, who added a device and when.
 // After a restart the new device shows another QR. With a second copy of this server they would need a table.
 
+const anyVault = "any" // in Vault-Id, from an app that can name a vault. An earlier server passes over it here
+
 const (
 	arrivalTTL      = 2 * time.Minute // until somebody scans it
 	scannedTTL      = 5 * time.Minute // from then on: to read who is asking, and to type the password
@@ -138,7 +140,7 @@ func (s *Service) beginArrival(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = s.arrivals.add(id, &arrival{claim: claim, device: s.people.DeviceKind(r.UserAgent()), beside: r.URL.Query().Get("beside") == "1", address: platform.AddressKey(r), expires: time.Now().Add(arrivalTTL)})
+	err = s.arrivals.add(id, &arrival{claim: claim, device: s.people.DeviceKind(r.UserAgent()), beside: r.Header.Get("Vault-Id") == anyVault, address: platform.AddressKey(r), expires: time.Now().Add(arrivalTTL)})
 	if err != nil {
 		return err
 	}
